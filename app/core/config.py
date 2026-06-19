@@ -1,6 +1,9 @@
 import os
 from dataclasses import dataclass, field
 from functools import lru_cache
+from pathlib import Path
+
+from dotenv import dotenv_values
 
 
 @dataclass(frozen=True)
@@ -9,10 +12,15 @@ class Settings:
     app_env: str = "local"
     api_prefix: str = "/api/v1"
     cors_origins: list[str] = field(default_factory=lambda: ["http://localhost:3000"])
+    database_url: str | None = None
+    database_username: str | None = None
+    database_password: str | None = None
+    database_connect_timeout_seconds: int = 5
+    search_repository_backend: str = "auto"
 
 
 def _csv_env(name: str, default: list[str]) -> list[str]:
-    value = os.getenv(name)
+    value = _env(name)
     if not value:
         return default
     return [item.strip() for item in value.split(",") if item.strip()]
@@ -20,9 +28,73 @@ def _csv_env(name: str, default: list[str]) -> list[str]:
 
 @lru_cache
 def get_settings() -> Settings:
+    app_env = _env("APP_ENV", "local")
     return Settings(
-        app_name=os.getenv("APP_NAME", "Catch Next Moving API"),
-        app_env=os.getenv("APP_ENV", "local"),
-        api_prefix=os.getenv("API_PREFIX", "/api/v1"),
+        app_name=_env("APP_NAME", "Catch Next Moving API"),
+        app_env=app_env,
+        api_prefix=_env("API_PREFIX", "/api/v1"),
         cors_origins=_csv_env("CORS_ORIGINS", ["http://localhost:3000"]),
+        database_url=_database_url(app_env),
+        database_username=_database_username(app_env),
+        database_password=_database_password(app_env),
+        database_connect_timeout_seconds=int(_env("DATABASE_CONNECT_TIMEOUT_SECONDS", "5")),
+        search_repository_backend=_env("SEARCH_REPOSITORY_BACKEND", "auto"),
     )
+
+
+def _database_url(app_env: str) -> str | None:
+    explicit = _env("SEARCH_DATABASE_URL") or _env("DATABASE_URL")
+    if explicit:
+        return _normalize_database_url(explicit)
+    if app_env == "prod":
+        value = _env("DB_PROD_URL")
+    else:
+        value = _env("DB_LOCAL_URL") or _env("TEST_DB_URL")
+    return _normalize_database_url(value) if value else None
+
+
+def _database_username(app_env: str) -> str | None:
+    return (
+        _env("SEARCH_DATABASE_USERNAME")
+        or _env("DATABASE_USERNAME")
+        or (_env("DB_PROD_USERNAME") if app_env == "prod" else _env("DB_LOCAL_USERNAME"))
+        or _env("TEST_DB_USERNAME")
+    )
+
+
+def _database_password(app_env: str) -> str | None:
+    return (
+        _env("SEARCH_DATABASE_PASSWORD")
+        or _env("DATABASE_PASSWORD")
+        or (_env("DB_PROD_PASSWORD") if app_env == "prod" else _env("DB_LOCAL_PASSWORD"))
+        or _env("TEST_DB_PASSWORD")
+    )
+
+
+def _normalize_database_url(value: str) -> str:
+    if value.startswith("jdbc:"):
+        return value.removeprefix("jdbc:")
+    return value
+
+
+@lru_cache
+def _file_env_values() -> dict[str, str]:
+    root = Path(__file__).resolve().parents[2]
+    base_values = _read_env_file(root / ".env")
+    app_env = os.getenv("APP_ENV") or base_values.get("APP_ENV") or "local"
+    profile_values = _read_env_file(root / f".env.{app_env}")
+    return {**base_values, **profile_values}
+
+
+def _read_env_file(path: Path) -> dict[str, str]:
+    if not path.exists():
+        return {}
+    return {
+        key: value
+        for key, value in dotenv_values(path).items()
+        if value is not None
+    }
+
+
+def _env(name: str, default: str | None = None) -> str | None:
+    return os.getenv(name) or _file_env_values().get(name) or default

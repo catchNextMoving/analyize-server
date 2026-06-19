@@ -1,0 +1,230 @@
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+from app.domain.enums import CandleInterval
+from app.domain.models import CandidateSegment, Candle, FEATURE_VERSION, SearchOptions, WindowFeature
+from app.features.candle_window import build_candle_window_feature
+from app.repositories.postgres import PostgresConnectionFactory
+from app.repositories.market_data import build_fixture_candles
+from app.search.similarity import l2_distance
+
+
+class CandidateSearchRepository:
+    def search(
+        self,
+        query_feature: WindowFeature,
+        interval: CandleInterval,
+        options: SearchOptions,
+    ) -> list[CandidateSegment]:
+        raise NotImplementedError
+
+
+class InMemoryCandidateSearchRepository(CandidateSearchRepository):
+    """Development adapter that mirrors the future pgvector repository contract."""
+
+    def search(
+        self,
+        query_feature: WindowFeature,
+        interval: CandleInterval,
+        options: SearchOptions,
+    ) -> list[CandidateSegment]:
+        candidates = [
+            self._candidate("fixture-btc-2024-01", "BTCUSDT", interval, query_feature.window_size, 0.95, 0.7),
+            self._candidate("fixture-eth-2024-03", "ETHUSDT", interval, query_feature.window_size, 0.75, 1.2),
+            self._candidate("fixture-btc-2023-11", "BTCUSDT", interval, query_feature.window_size, -0.15, 1.8),
+        ]
+        scored_candidates = [
+            self._with_distance(candidate, query_feature)
+            for candidate in candidates
+        ]
+        filtered = [
+            candidate
+            for candidate in scored_candidates
+            if candidate.symbol not in options.exclude_symbols
+            and _passes_quote_volume(candidate, options.min_quote_volume)
+        ]
+        return sorted(filtered, key=lambda candidate: candidate.vector_distance)[: options.top_k]
+
+    def _candidate(
+        self,
+        candidate_id: str,
+        symbol: str,
+        interval: CandleInterval,
+        window_size: int,
+        drift: float,
+        wave: float,
+    ) -> CandidateSegment:
+        candles = build_fixture_candles(
+            symbol=symbol,
+            interval=interval,
+            start_time=datetime(2023, 1, 1, tzinfo=timezone.utc) + timedelta(days=len(candidate_id)),
+            count=window_size,
+            drift=drift,
+            wave=wave,
+        )
+        return CandidateSegment(
+            candidate_id=candidate_id,
+            symbol=symbol,
+            interval=interval,
+            window_size=window_size,
+            start_time=candles[0].open_time,
+            end_time=candles[-1].close_time,
+            vector_distance=0.0,
+            candles=candles,
+        )
+
+    def _with_distance(
+        self,
+        candidate: CandidateSegment,
+        query_feature: WindowFeature,
+    ) -> CandidateSegment:
+        feature = build_candle_window_feature(candidate.candles, window_size=query_feature.window_size)
+        return CandidateSegment(
+            candidate_id=candidate.candidate_id,
+            symbol=candidate.symbol,
+            interval=candidate.interval,
+            window_size=candidate.window_size,
+            start_time=candidate.start_time,
+            end_time=candidate.end_time,
+            vector_distance=l2_distance(query_feature.vector, feature.vector),
+            candles=candidate.candles,
+        )
+
+
+def _passes_quote_volume(candidate: CandidateSegment, min_quote_volume: float | None) -> bool:
+    if min_quote_volume is None:
+        return True
+    max_quote_volume = max(candle.quote_volume for candle in candidate.candles)
+    return max_quote_volume >= min_quote_volume
+
+
+class PostgresCandidateSearchRepository(CandidateSearchRepository):
+    def __init__(self, connection_factory: PostgresConnectionFactory) -> None:
+        self.connection_factory = connection_factory
+
+    def search(
+        self,
+        query_feature: WindowFeature,
+        interval: CandleInterval,
+        options: SearchOptions,
+    ) -> list[CandidateSegment]:
+        table_name = _feature_table_name(query_feature.window_size)
+        vector_literal = _vector_literal(query_feature.vector)
+        conditions = [
+            "feature_version = %s",
+            "interval_code = %s",
+        ]
+        filter_params: list[Any] = []
+
+        if options.min_quote_volume is not None:
+            conditions.append("max_quote_volume >= %s")
+            filter_params.append(options.min_quote_volume)
+        if options.exclude_symbols:
+            placeholders = ", ".join(["%s"] * len(options.exclude_symbols))
+            conditions.append(f"symbol not in ({placeholders})")
+            filter_params.extend(options.exclude_symbols)
+
+        sql = f"""
+            select
+                market_symbol_id,
+                symbol,
+                interval_code,
+                window_size,
+                window_start_time,
+                window_end_time,
+                embedding <-> %s::vector as vector_distance
+            from {table_name}
+            where {" and ".join(conditions)}
+            order by embedding <-> %s::vector
+            limit %s
+        """
+        params = [
+            vector_literal,
+            FEATURE_VERSION,
+            interval.value,
+            *filter_params,
+            vector_literal,
+            options.top_k,
+        ]
+
+        with self.connection_factory.connect() as connection:
+            rows = connection.execute(sql, tuple(params)).fetchall()
+            candidates = [self._row_to_candidate(connection, row) for row in rows]
+            return [candidate for candidate in candidates if candidate.candles]
+
+    def _row_to_candidate(self, connection: Any, row: dict[str, Any]) -> CandidateSegment:
+        candles = _fetch_candidate_candles(
+            connection=connection,
+            market_symbol_id=row["market_symbol_id"],
+            interval_code=row["interval_code"],
+            start_time=row["window_start_time"],
+            end_time=row["window_end_time"],
+        )
+        return CandidateSegment(
+            candidate_id=(
+                f"{row['market_symbol_id']}:{row['interval_code']}:"
+                f"{row['window_start_time'].isoformat()}:{FEATURE_VERSION}"
+            ),
+            symbol=row["symbol"],
+            interval=CandleInterval(row["interval_code"]),
+            window_size=row["window_size"],
+            start_time=row["window_start_time"],
+            end_time=row["window_end_time"],
+            vector_distance=float(row["vector_distance"]),
+            candles=candles,
+        )
+
+
+def _feature_table_name(window_size: int) -> str:
+    return {
+        12: "chart_window_feature_12",
+        24: "chart_window_feature_24",
+        48: "chart_window_feature_48",
+        96: "chart_window_feature_96",
+    }[window_size]
+
+
+def _vector_literal(values: list[float]) -> str:
+    return "[" + ",".join(str(float(value)) for value in values) + "]"
+
+
+def _fetch_candidate_candles(
+    connection: Any,
+    market_symbol_id: int,
+    interval_code: str,
+    start_time: datetime,
+    end_time: datetime,
+) -> list[Candle]:
+    rows = connection.execute(
+        """
+        select
+            open_time,
+            close_time,
+            open_price,
+            high_price,
+            low_price,
+            close_price,
+            volume,
+            quote_asset_volume
+        from kline_candle
+        where market_symbol_id = %s
+          and interval_code = %s
+          and open_time >= %s
+          and open_time < %s
+        order by open_time
+        """,
+        (market_symbol_id, interval_code, start_time, end_time),
+    ).fetchall()
+    return [
+        Candle(
+            open_time=row["open_time"],
+            close_time=row["close_time"],
+            open=float(row["open_price"]),
+            high=float(row["high_price"]),
+            low=float(row["low_price"]),
+            close=float(row["close_price"]),
+            volume=float(row["volume"] or 0.0),
+            quote_volume=float(row["quote_asset_volume"] or 0.0),
+        )
+        for row in rows
+    ]
