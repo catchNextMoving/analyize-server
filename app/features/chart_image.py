@@ -17,6 +17,9 @@ class ExtractedChartMetadata:
     chart_type: str | None = None
     confidence: float | None = None
     uncertain_fields: tuple[str, ...] = ()
+    visible_time_ticks: tuple[str, ...] = ()
+    date_range_is_inferred: bool = False
+    date_range_inference_reason: str | None = None
 
     @property
     def missing_fields(self) -> list[str]:
@@ -120,7 +123,9 @@ class ImageShapeExtractor:
         if image is None:
             return _failed_shape_extraction("OpenCV could not decode image")
 
-        points = _extract_colored_candle_points(cv2, np, image, target_window_size)
+        points = _extract_binned_candle_points(cv2, np, image, target_window_size)
+        if not points:
+            points = _extract_colored_candle_points(cv2, np, image, target_window_size)
         quality = ImageExtractionQuality(
             chart_region_detected=bool(points),
             candle_count_estimate=len(points) or None,
@@ -130,7 +135,7 @@ class ImageShapeExtractor:
         )
         if quality.quality_score < 0.35:
             return ImageShapeExtractionResult(
-                points=[],
+                points=points,
                 quality=quality,
                 warnings=[
                     WarningMessage(
@@ -144,6 +149,135 @@ class ImageShapeExtractor:
             quality=quality,
             warnings=[],
         )
+
+
+def _extract_binned_candle_points(cv2, np, image, target_window_size: int) -> list[CandleFeaturePoint]:
+    height, width = image.shape[:2]
+    y_start = int(height * 0.34)
+    y_end = int(height * 0.69)
+    x_start = int(width * 0.02)
+    x_end = int(width * 0.86)
+    if y_end <= y_start or x_end <= x_start:
+        return []
+
+    crop = image[y_start:y_end, x_start:x_end]
+    crop_height, crop_width = crop.shape[:2]
+    hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
+    green_mask = cv2.inRange(hsv, np.array([35, 25, 25]), np.array([95, 255, 255]))
+    red_mask_low = cv2.inRange(hsv, np.array([0, 25, 25]), np.array([15, 255, 255]))
+    red_mask_high = cv2.inRange(hsv, np.array([155, 25, 25]), np.array([179, 255, 255]))
+    red_mask = cv2.bitwise_or(red_mask_low, red_mask_high)
+    candle_mask = cv2.bitwise_or(green_mask, red_mask)
+
+    candle_mask = _remove_large_overlay_components(cv2, np, candle_mask, target_window_size)
+    bin_width = max(1, crop_width / target_window_size)
+    raw_points: list[CandleFeaturePoint | None] = []
+    valid_count = 0
+    for index in range(target_window_size):
+        left = int(round(index * bin_width))
+        right = int(round((index + 1) * bin_width))
+        if right <= left:
+            right = left + 1
+        right = min(crop_width, right)
+        mask_slice = candle_mask[:, left:right]
+        ys, xs = np.where(mask_slice > 0)
+        if len(ys) < 3:
+            raw_points.append(None)
+            continue
+        green_count = int(cv2.countNonZero(green_mask[:, left:right]))
+        red_count = int(cv2.countNonZero(red_mask[:, left:right]))
+        is_bullish = green_count >= red_count
+        dominant_mask = green_mask[:, left:right] if is_bullish else red_mask[:, left:right]
+        body_ys, _ = np.where(dominant_mask > 0)
+        if len(body_ys) < 2:
+            body_ys = ys
+
+        wick_top = int(np.min(ys))
+        wick_bottom = int(np.max(ys))
+        body_top = int(np.percentile(body_ys, 10))
+        body_bottom = int(np.percentile(body_ys, 90))
+        total_range = max(1, wick_bottom - wick_top)
+        close_y = body_top if is_bullish else body_bottom
+        price_level = 1.0 - (close_y / max(1, crop_height - 1))
+        signed_body_ratio = (body_bottom - body_top) / total_range
+        if not is_bullish:
+            signed_body_ratio *= -1
+
+        raw_points.append(
+            CandleFeaturePoint(
+                price_level=float(price_level),
+                signed_body_ratio=_clamp(float(signed_body_ratio), -1.0, 1.0),
+                upper_wick_ratio=_clamp((body_top - wick_top) / total_range, 0.0, 1.0),
+                lower_wick_ratio=_clamp((wick_bottom - body_bottom) / total_range, 0.0, 1.0),
+            )
+        )
+        valid_count += 1
+
+    if valid_count < max(3, target_window_size // 8):
+        return []
+    return _fill_missing_feature_points(raw_points)
+
+
+def _remove_large_overlay_components(cv2, np, mask, target_window_size: int):
+    component_count, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    cleaned = np.zeros_like(mask)
+    max_component_width = max(8, mask.shape[1] // max(8, target_window_size // 2))
+    for label in range(1, component_count):
+        x, _y, width, height, area = stats[label]
+        if area < 2:
+            continue
+        if width > max_component_width and width > height * 2:
+            continue
+        if x == 0 and width > max_component_width:
+            continue
+        cleaned[labels == label] = 255
+    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (1, 2))
+    return cv2.morphologyEx(cleaned, cv2.MORPH_OPEN, kernel)
+
+
+def _fill_missing_feature_points(points: list[CandleFeaturePoint | None]) -> list[CandleFeaturePoint]:
+    valid_indices = [index for index, point in enumerate(points) if point is not None]
+    if not valid_indices:
+        return []
+    filled: list[CandleFeaturePoint] = []
+    for index, point in enumerate(points):
+        if point is not None:
+            filled.append(point)
+            continue
+        previous_indices = [valid_index for valid_index in valid_indices if valid_index < index]
+        next_indices = [valid_index for valid_index in valid_indices if valid_index > index]
+        if not previous_indices:
+            filled.append(points[next_indices[0]])  # type: ignore[arg-type]
+            continue
+        if not next_indices:
+            filled.append(points[previous_indices[-1]])  # type: ignore[arg-type]
+            continue
+        previous_index = previous_indices[-1]
+        next_index = next_indices[0]
+        previous_point = points[previous_index]
+        next_point = points[next_index]
+        assert previous_point is not None
+        assert next_point is not None
+        ratio = (index - previous_index) / (next_index - previous_index)
+        filled.append(_interpolate_feature_point(previous_point, next_point, ratio))
+    return filled
+
+
+def _interpolate_feature_point(
+    left: CandleFeaturePoint,
+    right: CandleFeaturePoint,
+    ratio: float,
+) -> CandleFeaturePoint:
+    return CandleFeaturePoint(
+        price_level=_lerp(left.price_level, right.price_level, ratio),
+        signed_body_ratio=_lerp(left.signed_body_ratio, right.signed_body_ratio, ratio),
+        upper_wick_ratio=_lerp(left.upper_wick_ratio, right.upper_wick_ratio, ratio),
+        lower_wick_ratio=_lerp(left.lower_wick_ratio, right.lower_wick_ratio, ratio),
+    )
+
+
+def _lerp(left: float, right: float, ratio: float) -> float:
+    return left + (right - left) * ratio
 
 
 def _failed_shape_extraction(message: str) -> ImageShapeExtractionResult:

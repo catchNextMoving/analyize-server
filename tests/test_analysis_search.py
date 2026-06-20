@@ -1,3 +1,5 @@
+from datetime import datetime, timedelta, timezone
+
 from fastapi.testclient import TestClient
 
 from app.core.config import get_settings
@@ -372,3 +374,197 @@ def test_db_miss_can_use_image_shape_points_without_fake_ohlcv() -> None:
     assert response.query is not None
     assert response.query.detected_candle_count == 48
     assert "volume and volatility weights disabled" in (response.results[0].explanation or "")
+
+
+def test_partial_db_coverage_falls_back_to_image_shape_points() -> None:
+    class PartialMarketDataRepository(MarketDataRepository):
+        def get_candles(self, symbol, interval, start_time, end_time):
+            return build_fixture_candles(
+                symbol="GUAUSDT",
+                interval=CandleInterval.ONE_DAY,
+                start_time=datetime(2026, 4, 12, 9, tzinfo=timezone.utc),
+                step=timedelta(days=1),
+                count=19,
+            )
+
+    class FixtureImageShapeExtractor(ImageShapeExtractor):
+        def extract_shape_points(self, metadata, image_bytes, target_window_size):
+            return ImageShapeExtractionResult(
+                points=[
+                    CandleFeaturePoint(
+                        price_level=index / 47,
+                        signed_body_ratio=0.2,
+                        upper_wick_ratio=0.1,
+                        lower_wick_ratio=0.1,
+                    )
+                    for index in range(48)
+                ],
+                quality=ImageExtractionQuality(
+                    chart_region_detected=True,
+                    candle_count_estimate=48,
+                    body_detection_ratio=1.0,
+                    wick_detection_ratio=1.0,
+                    quality_score=1.0,
+                ),
+                warnings=[],
+            )
+
+    service = AnalysisService(
+        market_data=PartialMarketDataRepository(),
+        image_shape_extractor=FixtureImageShapeExtractor(),
+    )
+
+    response = service.search(
+        AnalysisSearchRequest.model_validate(
+            {
+                "request_id": "req-partial-db",
+                "symbol": "GUAUSDT",
+                "interval": "1d",
+                "date_range": {
+                    "start_time": "2026-04-12T09:00:00+00:00",
+                    "end_time": "2026-06-19T09:00:00+00:00",
+                },
+                "search_options": {
+                    "search_profile": "fixed_window",
+                    "window_size": 48,
+                    "top_k": 3,
+                },
+            }
+        ),
+        image_bytes=b"image",
+    )
+
+    assert response.status == "ok"
+    assert response.query_source == "image_extracted"
+    assert [warning.code for warning in response.warnings][:2] == [
+        "db_ohlcv_partial_coverage",
+        "image_extracted_fallback",
+    ]
+
+
+def test_recent_db_lag_within_tolerance_patches_tail_from_image() -> None:
+    class RecentLagMarketDataRepository(MarketDataRepository):
+        def get_candles(self, symbol, interval, start_time, end_time):
+            return build_fixture_candles(
+                symbol="BTCUSDT",
+                interval=CandleInterval.ONE_HOUR,
+                start_time=start_time,
+                step=timedelta(hours=1),
+                count=46,
+            )
+
+    class FixtureImageShapeExtractor(ImageShapeExtractor):
+        def extract_shape_points(self, metadata, image_bytes, target_window_size):
+            assert image_bytes == b"image"
+            return ImageShapeExtractionResult(
+                points=[
+                    CandleFeaturePoint(
+                        price_level=index / 47,
+                        signed_body_ratio=0.25,
+                        upper_wick_ratio=0.1,
+                        lower_wick_ratio=0.1,
+                    )
+                    for index in range(48)
+                ],
+                quality=ImageExtractionQuality(
+                    chart_region_detected=True,
+                    candle_count_estimate=48,
+                    body_detection_ratio=1.0,
+                    wick_detection_ratio=1.0,
+                    quality_score=1.0,
+                ),
+                warnings=[],
+            )
+
+    service = AnalysisService(
+        market_data=RecentLagMarketDataRepository(),
+        image_shape_extractor=FixtureImageShapeExtractor(),
+    )
+
+    response = service.search(
+        AnalysisSearchRequest.model_validate(
+            {
+                "request_id": "req-recent-lag",
+                "symbol": "BTCUSDT",
+                "interval": "1h",
+                "date_range": {
+                    "start_time": "2024-01-01T00:00:00+00:00",
+                    "end_time": "2024-01-03T00:00:00+00:00",
+                },
+                "search_options": {
+                    "search_profile": "fixed_window",
+                    "window_size": 48,
+                    "top_k": 3,
+                },
+            }
+        ),
+        image_bytes=b"image",
+    )
+
+    assert response.status == "ok"
+    assert response.query_source == "db_ohlcv_with_image_tail"
+    assert [warning.code for warning in response.warnings[:2]] == [
+        "db_ohlcv_recent_lag",
+        "image_tail_patched",
+    ]
+    assert response.query is not None
+    assert response.query.detected_candle_count == 48
+
+
+def test_recent_tail_patch_failure_does_not_full_image_fallback() -> None:
+    class RecentLagMarketDataRepository(MarketDataRepository):
+        def get_candles(self, symbol, interval, start_time, end_time):
+            return build_fixture_candles(
+                symbol="BTCUSDT",
+                interval=CandleInterval.ONE_HOUR,
+                start_time=start_time,
+                step=timedelta(hours=1),
+                count=46,
+            )
+
+    class EmptyImageShapeExtractor(ImageShapeExtractor):
+        def extract_shape_points(self, metadata, image_bytes, target_window_size):
+            return ImageShapeExtractionResult(
+                points=[],
+                quality=ImageExtractionQuality(),
+                warnings=[],
+            )
+
+    class ForbiddenImageCandleExtractor(ImageCandleExtractor):
+        def extract_candles(self, metadata, image_bytes, target_window_size):
+            raise AssertionError("recent tail patch failure must not trigger full image fallback")
+
+    service = AnalysisService(
+        market_data=RecentLagMarketDataRepository(),
+        image_shape_extractor=EmptyImageShapeExtractor(),
+        image_candle_extractor=ForbiddenImageCandleExtractor(),
+    )
+
+    response = service.search(
+        AnalysisSearchRequest.model_validate(
+            {
+                "request_id": "req-tail-patch-failed",
+                "symbol": "BTCUSDT",
+                "interval": "1h",
+                "date_range": {
+                    "start_time": "2024-01-01T00:00:00+00:00",
+                    "end_time": "2024-01-03T00:00:00+00:00",
+                },
+                "search_options": {
+                    "search_profile": "fixed_window",
+                    "window_size": 48,
+                    "top_k": 3,
+                },
+            }
+        ),
+        image_bytes=b"image",
+    )
+
+    assert response.status == "not_found"
+    assert response.query_source == "db_ohlcv_with_image_tail"
+    assert [warning.code for warning in response.warnings] == [
+        "db_ohlcv_recent_lag",
+        "image_tail_patch_failed",
+    ]
+    assert response.query is not None
+    assert response.query.detected_candle_count == 48

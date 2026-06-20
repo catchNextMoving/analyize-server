@@ -124,9 +124,94 @@ ImageExtractionQuality
 - quality_score
 ```
 
-If quality is insufficient or no points are detected, the server stops with `image_candle_extraction_failed`.
+If no points are detected, the server stops with `image_candle_extraction_failed`. If quality is low but some points exist, the extractor returns them with a warning, and the search pipeline decides whether to use them for tail patching or full fallback based on the query source situation.
 
-The current first-pass implementation detects body and wick candidates from green/red candle color masks. Production quality still requires chart-region cropping, theme-specific color threshold calibration, and monochrome candle support.
+The current first-pass implementation crops the chart region for mobile dark charts, splits green/red candle color masks into target window bins, and creates normalized structure points. Empty bins are interpolated from nearby feature points. Contour-based candle separation remains as a secondary fallback.
+
+Production quality still requires theme-specific color threshold calibration, automatic chart-region detection, indicator/overlay removal, and monochrome candle support.
+
+## 9. OpenAI Metadata Smoke Test
+
+To test only OpenAI metadata extraction, set these values in `.env`.
+
+```text
+METADATA_EXTRACTOR_BACKEND=openai
+OPENAI_API_KEY=...
+OPENAI_METADATA_MODEL=gpt-5.5
+OPENAI_REQUEST_TIMEOUT_SECONDS=20
+```
+
+Run the smoke test with one image file.
+
+```powershell
+.venv\Scripts\python.exe scripts\openai_metadata_smoke.py C:\path\to\chart.png
+```
+
+The output includes:
+
+```text
+symbol
+exchange
+interval
+date_range
+chart_type
+confidence
+uncertain_fields
+visible_time_ticks
+date_range_is_inferred
+date_range_inference_reason
+missing_fields
+warnings
+```
+
+If `missing_fields` is empty, the search pipeline can proceed to DB OHLCV lookup. Warnings such as `low_metadata_confidence`, `partial_date_range`, or `missing_chart_metadata` mean the user should clarify the request or provide a better image/prompt.
+
+Date ranges are the one field where approximate inference is allowed. If the chart interval and at least one x-axis date tick are visible, and candle spacing/count makes the visible range reasonably recoverable, the extractor may estimate `visible_start_time` and `visible_end_time`. In that case it returns `date_range_is_inferred=true` and includes `date_range_inference_reason`.
+
+When the chart image does not explicitly show a timezone, the default timezone is `OPENAI_METADATA_TIMEZONE`. The default is `Asia/Seoul`. Daily candles shown as `09:00` in mobile Binance-style screenshots are interpreted with this default timezone.
+
+## 10. DB OHLCV Coverage Policy
+
+The server does not use `db_ohlcv` source merely because at least one candle was returned. It validates DB candle coverage against the requested range.
+
+Settings:
+
+```text
+DB_MIN_COVERAGE_RATIO=0.8
+DB_ALLOWED_RECENT_MISSING_INTERVALS=2
+DB_START_TOLERANCE_INTERVALS=2
+```
+
+Policy:
+
+```text
+DB coverage is sufficient and only the latest 1-2 intervals are missing
+-> add db_ohlcv_recent_lag warning
+-> extract the missing tail candle structure with the OpenCV image shape extractor
+-> append image tail points after DB candle feature points to create the query embedding
+-> query_source = db_ohlcv_with_image_tail
+-> add image_tail_patched warning
+
+Recent tail patch fails
+-> add image_tail_patch_failed warning
+-> query_source = db_ohlcv_with_image_tail
+-> return not_found
+-> do not reroute to full image_extracted fallback
+
+DB coverage is low, or a large historical/middle/tail range is missing
+-> add db_ohlcv_partial_coverage warning
+-> try image_extracted fallback
+
+No DB candles exist
+-> add db_ohlcv_not_found warning
+-> try image_extracted fallback
+```
+
+In production, market collection may lag by the current day or the latest 1-2 intervals. The search server does not drop those missing candles. Instead, it extracts the recent tail structure from the submitted image and appends it to the DB-based query feature.
+
+This patch is not handled by immediate exchange API calls on the request path. High request volume would quickly create rate-limit and cost pressure. Exchange API backfill belongs in a separate batch/collection layer; the search-engine request path first uses image-based tail patching.
+
+A test DB missing all May/June data is not treated as recent lag and must not be used as the DB query source. It falls through to full image fallback.
 
 ## 5. Fixed Window Feature Creation
 
@@ -220,7 +305,14 @@ price_shape + candle_shape + wick + volume_pattern + volatility
 price_shape + candle_shape + wick
 ```
 
-For image fallback, `volume_pattern` and `volatility` weights are zero because those values are not reliable.
+`db_ohlcv_with_image_tail` query source:
+
+```text
+DB OHLCV feature + recent tail structure extracted from the image
+price_shape + candle_shape + wick
+```
+
+For image fallback or image tail patching, `volume_pattern` and `volatility` weights are zero because those values are not reliable end to end.
 
 ## 8. Response
 
@@ -229,7 +321,7 @@ Successful response:
 ```text
 status = ok
 search_profile = fixed_window
-query_source = db_ohlcv | image_extracted
+query_source = db_ohlcv | db_ohlcv_with_image_tail | image_extracted
 query = QuerySummary
 results = ranked SearchResult[]
 ```
@@ -247,4 +339,12 @@ When image fallback also fails:
 status = not_found
 query_source = image_extracted
 warning = image_candle_extraction_failed
+```
+
+When recent tail patching fails:
+
+```text
+status = not_found
+query_source = db_ohlcv_with_image_tail
+warning = image_tail_patch_failed
 ```

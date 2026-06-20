@@ -21,6 +21,10 @@ class Settings:
     openai_api_key: str | None = None
     openai_metadata_model: str = "gpt-5.5"
     openai_request_timeout_seconds: int = 20
+    openai_metadata_timezone: str = "Asia/Seoul"
+    db_min_coverage_ratio: float = 0.8
+    db_allowed_recent_missing_intervals: int = 2
+    db_start_tolerance_intervals: int = 2
 
 
 def _csv_env(name: str, default: list[str]) -> list[str]:
@@ -47,6 +51,10 @@ def get_settings() -> Settings:
         openai_api_key=_env("OPENAI_API_KEY"),
         openai_metadata_model=_env("OPENAI_METADATA_MODEL", "gpt-5.5"),
         openai_request_timeout_seconds=int(_env("OPENAI_REQUEST_TIMEOUT_SECONDS", "20")),
+        openai_metadata_timezone=_env("OPENAI_METADATA_TIMEZONE", "Asia/Seoul"),
+        db_min_coverage_ratio=float(_env("DB_MIN_COVERAGE_RATIO", "0.8")),
+        db_allowed_recent_missing_intervals=int(_env("DB_ALLOWED_RECENT_MISSING_INTERVALS", "2")),
+        db_start_tolerance_intervals=int(_env("DB_START_TOLERANCE_INTERVALS", "2")),
     )
 
 

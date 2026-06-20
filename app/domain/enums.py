@@ -28,6 +28,7 @@ class SearchProfile(StrEnum):
 
 class QuerySourceType(StrEnum):
     DB_OHLCV = "db_ohlcv"
+    DB_OHLCV_WITH_IMAGE_TAIL = "db_ohlcv_with_image_tail"
     IMAGE_EXTRACTED = "image_extracted"
 
 
@@ -37,6 +38,10 @@ class WarningCode(StrEnum):
     METADATA_EXTRACTION_FAILED = "metadata_extraction_failed"
     LOW_METADATA_CONFIDENCE = "low_metadata_confidence"
     DB_OHLCV_NOT_FOUND = "db_ohlcv_not_found"
+    DB_OHLCV_PARTIAL_COVERAGE = "db_ohlcv_partial_coverage"
+    DB_OHLCV_RECENT_LAG = "db_ohlcv_recent_lag"
+    IMAGE_TAIL_PATCHED = "image_tail_patched"
+    IMAGE_TAIL_PATCH_FAILED = "image_tail_patch_failed"
     IMAGE_EXTRACTED_FALLBACK = "image_extracted_fallback"
     IMAGE_CANDLE_EXTRACTION_FAILED = "image_candle_extraction_failed"
     UNSUPPORTED_SYMBOL = "unsupported_symbol"

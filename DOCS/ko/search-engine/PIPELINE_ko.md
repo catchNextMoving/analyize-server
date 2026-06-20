@@ -124,9 +124,94 @@ ImageExtractionQuality
 - quality_score
 ```
 
-품질 기준 미달 또는 포인트가 없으면 `image_candle_extraction_failed`로 종료한다.
+포인트가 전혀 없으면 `image_candle_extraction_failed`로 종료한다. 품질이 낮지만 일부 포인트가 있으면 warning을 포함해 반환하고, 검색 파이프라인은 요청 source 상황에 따라 tail patch 또는 fallback 사용 여부를 결정한다.
 
-현재 1차 구현은 초록/빨강 candle 색상 mask로 body와 wick 후보를 찾는다. 실제 운영 품질을 위해서는 chart 영역 crop, 테마별 색상 threshold, 흑백 candle 대응을 추가로 보강해야 한다.
+현재 1차 구현은 모바일 다크 차트 기준으로 chart 영역을 crop하고, 초록/빨강 candle 색상 mask를 target window bin으로 나눠 normalized 구조 point를 만든다. 빈 bin은 주변 feature point로 보간한다. contour 기반 candle 분리는 보조 fallback으로 유지한다.
+
+실제 운영 품질을 위해서는 테마별 색상 threshold, chart 영역 자동 탐지, 지표선/오버레이 제거, 흑백 candle 대응을 추가로 보강해야 한다.
+
+## 9. OpenAI Metadata Smoke Test
+
+OpenAI metadata extraction만 단독으로 확인하려면 아래 환경값을 `.env`에 넣는다.
+
+```text
+METADATA_EXTRACTOR_BACKEND=openai
+OPENAI_API_KEY=...
+OPENAI_METADATA_MODEL=gpt-5.5
+OPENAI_REQUEST_TIMEOUT_SECONDS=20
+```
+
+이미지 파일 하나로 smoke test를 실행한다.
+
+```powershell
+.venv\Scripts\python.exe scripts\openai_metadata_smoke.py C:\path\to\chart.png
+```
+
+출력에는 아래 값이 포함된다.
+
+```text
+symbol
+exchange
+interval
+date_range
+chart_type
+confidence
+uncertain_fields
+visible_time_ticks
+date_range_is_inferred
+date_range_inference_reason
+missing_fields
+warnings
+```
+
+`missing_fields`가 비어 있으면 검색 파이프라인에서 DB OHLCV 조회 단계로 넘어갈 수 있다. `low_metadata_confidence`, `partial_date_range`, `missing_chart_metadata` warning이 있으면 사용자 보완 또는 prompt/이미지 품질 보강이 필요하다.
+
+날짜 구간은 예외적으로 추정값을 허용한다. 이미지에서 봉 interval과 하나 이상의 x축 날짜 tick을 확인할 수 있고, 보이는 candle spacing/count로 좌우 구간을 합리적으로 복원할 수 있으면 `visible_start_time`, `visible_end_time`을 대략 추정한다. 이 경우 `date_range_is_inferred=true`와 `date_range_inference_reason`을 함께 반환한다.
+
+차트 이미지에 timezone이 명시되지 않으면 기본 timezone은 `OPENAI_METADATA_TIMEZONE`을 사용한다. 기본값은 `Asia/Seoul`이다. Binance 모바일 앱처럼 날짜축이 `09:00`으로 표시되는 daily candle은 이 기본 timezone을 기준으로 해석한다.
+
+## 10. DB OHLCV Coverage Policy
+
+DB 조회 결과가 일부라도 있다고 무조건 `db_ohlcv` source로 사용하지 않는다. 요청 구간 대비 DB candle coverage를 검사한다.
+
+환경값:
+
+```text
+DB_MIN_COVERAGE_RATIO=0.8
+DB_ALLOWED_RECENT_MISSING_INTERVALS=2
+DB_START_TOLERANCE_INTERVALS=2
+```
+
+정책:
+
+```text
+DB coverage가 충분하고, 마지막 구간만 최근 1~2봉 정도 비어 있음
+-> db_ohlcv_recent_lag warning 추가
+-> OpenCV image shape extractor로 누락 꼬리 candle 구조 추출
+-> DB candle feature point 뒤에 image tail point를 붙여 query embedding 생성
+-> query_source = db_ohlcv_with_image_tail
+-> image_tail_patched warning 추가
+
+최근 꼬리 보강이 실패함
+-> image_tail_patch_failed warning
+-> query_source = db_ohlcv_with_image_tail
+-> not_found 반환
+-> 전체 image_extracted fallback으로 우회하지 않음
+
+DB coverage가 낮거나, 과거/중간/긴 tail 구간이 크게 비어 있음
+-> db_ohlcv_partial_coverage warning
+-> image_extracted fallback 시도
+
+DB candle이 아예 없음
+-> db_ohlcv_not_found warning
+-> image_extracted fallback 시도
+```
+
+운영에서는 수집 지연으로 당일 또는 최근 1~2봉이 없을 수 있다. 이 경우에도 누락 봉을 버리지 않고, 사용자가 보낸 이미지에서 최근 꼬리 구조를 추출해 DB 기반 query feature 뒤에 붙인다.
+
+이 보강은 거래소 API 즉시 호출로 처리하지 않는다. 요청량이 커지면 외부 API rate limit과 비용 문제가 커지기 때문이다. 거래소 API 기반 backfill은 별도 배치/수집 계층에서 다루고, 검색엔진 요청 경로에서는 이미지 기반 꼬리 보강을 우선한다.
+
+반대로 테스트 DB처럼 5~6월 전체가 비어 있는 경우는 단순 최근 지연이 아니므로 DB source로 사용하지 않고 전체 image fallback으로 내려간다.
 
 ## 5. Fixed Window Feature 생성
 
@@ -220,7 +305,14 @@ price_shape + candle_shape + wick + volume_pattern + volatility
 price_shape + candle_shape + wick
 ```
 
-이미지 fallback에서는 거래량/변동성을 신뢰할 수 없으므로 `volume_pattern`과 `volatility` weight를 0으로 둔다.
+`db_ohlcv_with_image_tail` query source:
+
+```text
+DB OHLCV로 만든 feature + 이미지에서 추출한 최근 꼬리 구조
+price_shape + candle_shape + wick
+```
+
+이미지 fallback 또는 이미지 꼬리 보강에서는 거래량/변동성을 끝까지 신뢰할 수 없으므로 `volume_pattern`과 `volatility` weight를 0으로 둔다.
 
 ## 8. 응답
 
@@ -229,7 +321,7 @@ price_shape + candle_shape + wick
 ```text
 status = ok
 search_profile = fixed_window
-query_source = db_ohlcv | image_extracted
+query_source = db_ohlcv | db_ohlcv_with_image_tail | image_extracted
 query = QuerySummary
 results = ranked SearchResult[]
 ```
@@ -247,4 +339,12 @@ warning = feature_table_not_found
 status = not_found
 query_source = image_extracted
 warning = image_candle_extraction_failed
+```
+
+최근 tail patch 실패:
+
+```text
+status = not_found
+query_source = db_ohlcv_with_image_tail
+warning = image_tail_patch_failed
 ```

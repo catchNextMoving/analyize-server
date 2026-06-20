@@ -1,3 +1,7 @@
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from math import ceil
+
 from app.core.config import Settings, get_settings
 from app.clients.openai_metadata import OpenAIChartMetadataExtractor
 from app.domain.enums import QuerySourceType, SearchProfile, SearchStatus, WarningCode
@@ -11,6 +15,7 @@ from app.features.chart_image import (
 from app.features.candle_window import (
     build_candle_window_feature,
     build_feature_point_window_feature,
+    candle_feature_points,
     choose_window_size,
 )
 from app.repositories.market_data import InMemoryMarketDataRepository, MarketDataRepository, PostgresMarketDataRepository
@@ -39,6 +44,9 @@ class AnalysisService:
         metadata_extractor: ChartMetadataExtractor | None = None,
         image_candle_extractor: ImageCandleExtractor | None = None,
         image_shape_extractor: ImageShapeExtractor | None = None,
+        db_min_coverage_ratio: float = 0.8,
+        db_allowed_recent_missing_intervals: int = 2,
+        db_start_tolerance_intervals: int = 2,
     ) -> None:
         self.market_data = market_data or InMemoryMarketDataRepository()
         self.candidate_search = candidate_search or InMemoryCandidateSearchRepository()
@@ -46,6 +54,9 @@ class AnalysisService:
         self.metadata_extractor = metadata_extractor or ChartMetadataExtractor()
         self.image_candle_extractor = image_candle_extractor or ImageCandleExtractor()
         self.image_shape_extractor = image_shape_extractor or ImageShapeExtractor()
+        self.db_min_coverage_ratio = db_min_coverage_ratio
+        self.db_allowed_recent_missing_intervals = db_allowed_recent_missing_intervals
+        self.db_start_tolerance_intervals = db_start_tolerance_intervals
 
     def search(
         self,
@@ -121,14 +132,68 @@ class AnalysisService:
         source_warnings = list(metadata.warnings)
         query_feature: WindowFeature | None = None
         detected_candle_count = len(query_candles)
+        if query_candles:
+            coverage = _db_coverage(
+                candles=query_candles,
+                requested_start=metadata.date_range.start_time,
+                requested_end=metadata.date_range.end_time,
+                interval=metadata.interval,
+                min_coverage_ratio=self.db_min_coverage_ratio,
+                allowed_recent_missing_intervals=self.db_allowed_recent_missing_intervals,
+                start_tolerance_intervals=self.db_start_tolerance_intervals,
+            )
+            if coverage.warning is not None:
+                source_warnings.append(coverage.warning)
+            if coverage.usable and coverage.missing_tail_intervals > 0:
+                patched_feature = self._patch_recent_tail_from_image(
+                    metadata=metadata,
+                    query_candles=query_candles,
+                    image_bytes=image_bytes,
+                    requested_window_size=request.search_options.window_size,
+                    missing_tail_intervals=coverage.missing_tail_intervals,
+                    source_warnings=source_warnings,
+                )
+                if patched_feature is not None:
+                    query_feature = patched_feature
+                    query_source = QuerySourceType.DB_OHLCV_WITH_IMAGE_TAIL
+                    detected_candle_count = len(query_candles) + coverage.missing_tail_intervals
+                else:
+                    window_size = request.search_options.window_size or choose_window_size(
+                        len(query_candles) + coverage.missing_tail_intervals
+                    )
+                    validation_response = _validate_window_size(request, window_size)
+                    if validation_response is not None:
+                        return validation_response
+                    return AnalysisSearchResponse(
+                        status=SearchStatus.NOT_FOUND,
+                        request_id=request.request_id,
+                        search_profile=request.search_options.search_profile,
+                        query_source=QuerySourceType.DB_OHLCV_WITH_IMAGE_TAIL,
+                        query=_query_summary(
+                            request=request,
+                            metadata=metadata,
+                            detected_candle_count=len(query_candles) + coverage.missing_tail_intervals,
+                            window_size=window_size,
+                        ),
+                        search_options=request.search_options,
+                        warnings=source_warnings,
+                    )
+            elif not coverage.usable:
+                query_candles = []
+                detected_candle_count = 0
         if not query_candles:
             fallback_window_size = request.search_options.window_size or 48
             query_source = QuerySourceType.IMAGE_EXTRACTED
-            source_warnings.extend(
-                [
-                    _warning(WarningCode.DB_OHLCV_NOT_FOUND, "db_ohlcv source returned no candles"),
-                    _warning(WarningCode.IMAGE_EXTRACTED_FALLBACK, "using image-extracted candle fallback"),
-                ]
+            if not any(
+                warning.code in {WarningCode.DB_OHLCV_PARTIAL_COVERAGE, WarningCode.DB_OHLCV_RECENT_LAG}
+                for warning in source_warnings
+            ):
+                source_warnings.append(_warning(WarningCode.DB_OHLCV_NOT_FOUND, "db_ohlcv source returned no candles"))
+            source_warnings.append(
+                _warning(
+                    WarningCode.IMAGE_EXTRACTED_FALLBACK,
+                    "using image-extracted candle fallback",
+                )
             )
             shape_result = self.image_shape_extractor.extract_shape_points(
                 metadata=metadata,
@@ -250,6 +315,160 @@ class AnalysisService:
             warnings=[*source_warnings, *_backend_warnings(self.market_data, self.candidate_search)],
         )
 
+    def _patch_recent_tail_from_image(
+        self,
+        metadata: ExtractedChartMetadata,
+        query_candles,
+        image_bytes: bytes | None,
+        requested_window_size: int | None,
+        missing_tail_intervals: int,
+        source_warnings: list[WarningMessage],
+    ) -> WindowFeature | None:
+        if missing_tail_intervals <= 0:
+            return None
+        target_window_size = requested_window_size or choose_window_size(len(query_candles) + missing_tail_intervals)
+        shape_result = self.image_shape_extractor.extract_shape_points(
+            metadata=metadata,
+            image_bytes=image_bytes,
+            target_window_size=target_window_size,
+        )
+        if shape_result.warnings:
+            source_warnings.extend(shape_result.warnings)
+        if len(shape_result.points) < missing_tail_intervals:
+            source_warnings.append(
+                _warning(
+                    WarningCode.IMAGE_TAIL_PATCH_FAILED,
+                    f"image tail patch requires {missing_tail_intervals} points but got {len(shape_result.points)}",
+                )
+            )
+            return None
+
+        db_points = candle_feature_points(query_candles)
+        image_tail_points = _aligned_image_tail_points(
+            db_points=db_points,
+            image_points=shape_result.points,
+            missing_tail_intervals=missing_tail_intervals,
+        )
+        combined_points = [*db_points, *image_tail_points]
+        source_warnings.append(
+            _warning(
+                WarningCode.IMAGE_TAIL_PATCHED,
+                f"patched {missing_tail_intervals} recent missing intervals from image-extracted candle structure",
+            )
+        )
+        return build_feature_point_window_feature(combined_points, window_size=target_window_size)
+
+
+@dataclass(frozen=True)
+class DbCoverage:
+    usable: bool
+    warning: WarningMessage | None = None
+    missing_tail_intervals: int = 0
+
+
+def _db_coverage(
+    candles,
+    requested_start: datetime,
+    requested_end: datetime,
+    interval,
+    min_coverage_ratio: float,
+    allowed_recent_missing_intervals: int,
+    start_tolerance_intervals: int,
+) -> DbCoverage:
+    if not candles:
+        return DbCoverage(usable=False)
+
+    interval_duration = _interval_duration(interval)
+    expected_count = max(1, int((requested_end - requested_start) / interval_duration))
+    actual_count = len(candles)
+    coverage_ratio = actual_count / expected_count
+    first_open = candles[0].open_time
+    last_close = candles[-1].close_time
+    start_gap = max(timedelta(0), first_open - requested_start)
+    end_gap = max(timedelta(0), requested_end - last_close)
+    start_tolerance = interval_duration * start_tolerance_intervals
+    recent_lag_tolerance = interval_duration * allowed_recent_missing_intervals
+    missing_tail_intervals = ceil(end_gap / interval_duration) if end_gap > timedelta(0) else 0
+
+    if start_gap > start_tolerance or coverage_ratio < min_coverage_ratio:
+        return DbCoverage(
+            usable=False,
+            missing_tail_intervals=missing_tail_intervals,
+            warning=_warning(
+                WarningCode.DB_OHLCV_PARTIAL_COVERAGE,
+                (
+                    "db_ohlcv coverage is insufficient: "
+                    f"actual={actual_count}, expected~={expected_count}, "
+                    f"coverage={coverage_ratio:.2f}, start_gap={start_gap}, end_gap={end_gap}"
+                ),
+            ),
+        )
+
+    if end_gap > recent_lag_tolerance:
+        return DbCoverage(
+            usable=False,
+            missing_tail_intervals=missing_tail_intervals,
+            warning=_warning(
+                WarningCode.DB_OHLCV_PARTIAL_COVERAGE,
+                (
+                    "db_ohlcv tail gap is larger than allowed recent lag: "
+                    f"actual={actual_count}, expected~={expected_count}, end_gap={end_gap}"
+                ),
+            ),
+        )
+
+    if end_gap > timedelta(0):
+        return DbCoverage(
+            usable=True,
+            missing_tail_intervals=max(1, missing_tail_intervals),
+            warning=_warning(
+                WarningCode.DB_OHLCV_RECENT_LAG,
+                f"db_ohlcv is missing recent tail data within tolerance: end_gap={end_gap}",
+            ),
+        )
+
+    return DbCoverage(usable=True)
+
+
+def _aligned_image_tail_points(
+    db_points,
+    image_points,
+    missing_tail_intervals: int,
+):
+    image_tail = image_points[-missing_tail_intervals:]
+    db_min = min(point.price_level for point in db_points)
+    db_max = max(point.price_level for point in db_points)
+    image_min = min(point.price_level for point in image_points)
+    image_max = max(point.price_level for point in image_points)
+
+    aligned = []
+    for point in image_tail:
+        if image_max == image_min:
+            price_level = db_points[-1].price_level
+        else:
+            normalized_price = (point.price_level - image_min) / (image_max - image_min)
+            price_level = db_min + normalized_price * (db_max - db_min)
+        aligned.append(
+            type(point)(
+                price_level=price_level,
+                signed_body_ratio=point.signed_body_ratio,
+                upper_wick_ratio=point.upper_wick_ratio,
+                lower_wick_ratio=point.lower_wick_ratio,
+                volume_ratio=point.volume_ratio,
+            )
+        )
+    return aligned
+
+
+def _interval_duration(interval) -> timedelta:
+    return {
+        "1h": timedelta(hours=1),
+        "4h": timedelta(hours=4),
+        "1d": timedelta(days=1),
+        "3d": timedelta(days=3),
+        "1w": timedelta(days=7),
+    }[interval.value]
+
 
 def _validate_window_size(
     request: AnalysisSearchRequest,
@@ -303,9 +522,17 @@ def create_analysis_service(settings: Settings | None = None) -> AnalysisService
             market_data=PostgresMarketDataRepository(connection_factory),
             candidate_search=PostgresCandidateSearchRepository(connection_factory),
             metadata_extractor=_metadata_extractor(resolved_settings),
+            db_min_coverage_ratio=resolved_settings.db_min_coverage_ratio,
+            db_allowed_recent_missing_intervals=resolved_settings.db_allowed_recent_missing_intervals,
+            db_start_tolerance_intervals=resolved_settings.db_start_tolerance_intervals,
         )
 
-    return AnalysisService(metadata_extractor=_metadata_extractor(resolved_settings))
+    return AnalysisService(
+        metadata_extractor=_metadata_extractor(resolved_settings),
+        db_min_coverage_ratio=resolved_settings.db_min_coverage_ratio,
+        db_allowed_recent_missing_intervals=resolved_settings.db_allowed_recent_missing_intervals,
+        db_start_tolerance_intervals=resolved_settings.db_start_tolerance_intervals,
+    )
 
 
 def _metadata_extractor(settings: Settings) -> ChartMetadataExtractor:
@@ -319,6 +546,7 @@ def _metadata_extractor(settings: Settings) -> ChartMetadataExtractor:
             api_key=settings.openai_api_key,
             model=settings.openai_metadata_model,
             timeout_seconds=settings.openai_request_timeout_seconds,
+            default_timezone=settings.openai_metadata_timezone,
         )
     raise ValueError(f"unsupported METADATA_EXTRACTOR_BACKEND: {backend}")
 

@@ -550,6 +550,7 @@ searchProfile:
 
 querySource:
   db_ohlcv
+  db_ohlcv_with_image_tail
   image_extracted
 ```
 
@@ -568,6 +569,10 @@ Use the following initial values for `warnings[].code`.
 low_image_quality
 missing_chart_metadata
 db_ohlcv_not_found
+db_ohlcv_partial_coverage
+db_ohlcv_recent_lag
+image_tail_patched
+image_tail_patch_failed
 image_extracted_fallback
 unsupported_symbol
 partial_date_range
@@ -743,6 +748,7 @@ user image + natural-language/settings input
 -> extract symbol/interval/range metadata from the image
 -> return needs_clarification if required metadata is missing
 -> load original OHLCV for the query range from DB
+-> if only the latest 1-2 candles are missing, patch the DB feature with image-extracted tail structure
 -> if DB data is missing, fall back to image-based candle count/body/wick/direction extraction
 -> determine SearchOption searchProfile
 -> FIXED_WINDOW: map detected/loaded candle count to one of 12/24/48/96

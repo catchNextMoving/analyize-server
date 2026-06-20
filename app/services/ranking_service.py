@@ -171,6 +171,8 @@ def _effective_weights(weights: RerankWeights, query_source: QuerySourceType) ->
 
 
 def _explanation(query_source: QuerySourceType) -> str:
+    if query_source == QuerySourceType.DB_OHLCV_WITH_IMAGE_TAIL:
+        return "Fixed-window price shape and candle structure were reranked with recent missing tail candles patched from image structure; volume and volatility weights were disabled."
     if query_source == QuerySourceType.IMAGE_EXTRACTED:
         return "Fixed-window price shape and candle structure were reranked with image-extracted volume and volatility weights disabled."
     return "Fixed-window price shape and candle structure were reranked from source OHLCV."

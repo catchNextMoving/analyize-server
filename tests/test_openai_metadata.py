@@ -10,6 +10,9 @@ def test_metadata_from_payload_parses_structured_output() -> None:
             "interval": "1h",
             "visible_start_time": "2024-01-01T00:00:00Z",
             "visible_end_time": "2024-01-03T00:00:00Z",
+            "visible_time_ticks": ["2024-01-01", "2024-01-02", "2024-01-03"],
+            "date_range_is_inferred": False,
+            "date_range_inference_reason": None,
             "chart_type": "candlestick",
             "confidence": 0.92,
             "uncertain_fields": ["exchange"],
@@ -20,11 +23,13 @@ def test_metadata_from_payload_parses_structured_output() -> None:
     assert metadata.exchange == "Binance"
     assert metadata.interval == "1h"
     assert metadata.date_range is not None
-    assert metadata.date_range.start_time.isoformat() == "2024-01-01T00:00:00+00:00"
-    assert metadata.date_range.end_time.isoformat() == "2024-01-03T00:00:00+00:00"
+    assert metadata.date_range.start_time.isoformat() == "2024-01-01T09:00:00+09:00"
+    assert metadata.date_range.end_time.isoformat() == "2024-01-03T09:00:00+09:00"
     assert metadata.chart_type == "candlestick"
     assert metadata.confidence == 0.92
     assert metadata.uncertain_fields == ("exchange",)
+    assert metadata.visible_time_ticks == ("2024-01-01", "2024-01-02", "2024-01-03")
+    assert metadata.date_range_is_inferred is False
 
 
 def test_metadata_from_payload_does_not_guess_invalid_values() -> None:
@@ -35,6 +40,9 @@ def test_metadata_from_payload_does_not_guess_invalid_values() -> None:
             "interval": "2h",
             "visible_start_time": "not-a-date",
             "visible_end_time": None,
+            "visible_time_ticks": "not-a-list",
+            "date_range_is_inferred": True,
+            "date_range_inference_reason": "",
             "chart_type": None,
             "confidence": 10,
             "uncertain_fields": "symbol",
@@ -46,6 +54,7 @@ def test_metadata_from_payload_does_not_guess_invalid_values() -> None:
     assert metadata.date_range is None
     assert metadata.confidence == 1.0
     assert metadata.uncertain_fields == ()
+    assert metadata.visible_time_ticks == ()
 
 
 def test_openai_extractor_ignores_low_confidence_required_fields() -> None:
@@ -57,6 +66,9 @@ def test_openai_extractor_ignores_low_confidence_required_fields() -> None:
                 "interval": "1h",
                 "visible_start_time": "2024-01-01T00:00:00Z",
                 "visible_end_time": "2024-01-03T00:00:00Z",
+                "visible_time_ticks": [],
+                "date_range_is_inferred": False,
+                "date_range_inference_reason": None,
                 "chart_type": "candlestick",
                 "confidence": 0.4,
                 "uncertain_fields": [],
@@ -84,6 +96,9 @@ def test_openai_extractor_ignores_uncertain_required_fields_and_warns_partial_da
                 "interval": "1h",
                 "visible_start_time": "2024-01-01T00:00:00Z",
                 "visible_end_time": None,
+                "visible_time_ticks": ["2024-01-01"],
+                "date_range_is_inferred": False,
+                "date_range_inference_reason": None,
                 "chart_type": "candlestick",
                 "confidence": 0.9,
                 "uncertain_fields": ["symbol", "interval"],
@@ -99,3 +114,33 @@ def test_openai_extractor_ignores_uncertain_required_fields_and_warns_partial_da
         "partial_date_range",
         "missing_chart_metadata",
     ]
+
+
+def test_openai_extractor_allows_inferred_date_range_from_visible_ticks() -> None:
+    class FakeOpenAIExtractor(OpenAIChartMetadataExtractor):
+        def _request_metadata(self, image_bytes, image_filename):
+            return {
+                "symbol": "GUAUSDT",
+                "exchange": "Binance",
+                "interval": "1d",
+                "visible_start_time": "2026-04-12T09:00:00Z",
+                "visible_end_time": "2026-06-21T09:00:00Z",
+                "visible_time_ticks": ["2026-05-10 09:00", "2026-06-07 09:00"],
+                "date_range_is_inferred": True,
+                "date_range_inference_reason": "Estimated from visible 1D interval and x-axis ticks.",
+                "chart_type": "candlestick",
+                "confidence": 0.9,
+                "uncertain_fields": ["visible_start_time", "visible_end_time"],
+            }
+
+    metadata = FakeOpenAIExtractor(api_key="test", model="test").extract(
+        AnalysisSearchRequest.model_validate({"request_id": "req-inferred-date"}),
+        image_bytes=b"image",
+    )
+
+    assert metadata.missing_fields == []
+    assert metadata.symbol == "GUAUSDT"
+    assert metadata.interval == "1d"
+    assert metadata.date_range is not None
+    assert metadata.date_range_is_inferred is True
+    assert metadata.visible_time_ticks == ("2026-05-10 09:00", "2026-06-07 09:00")

@@ -551,6 +551,7 @@ searchProfile:
 
 querySource:
   db_ohlcv
+  db_ohlcv_with_image_tail
   image_extracted
 ```
 
@@ -569,6 +570,10 @@ missingFields:
 low_image_quality
 missing_chart_metadata
 db_ohlcv_not_found
+db_ohlcv_partial_coverage
+db_ohlcv_recent_lag
+image_tail_patched
+image_tail_patch_failed
 image_extracted_fallback
 unsupported_symbol
 partial_date_range
@@ -744,6 +749,7 @@ metadata.featureVersion
 -> 이미지에서 symbol/interval/기간 메타정보 추출
 -> 필수 메타정보가 없으면 needs_clarification 반환
 -> DB에서 query 구간 원본 OHLCV 조회
+-> 최근 1~2봉만 누락된 경우 이미지 기반 tail 구조를 DB feature 뒤에 붙여 보강
 -> DB 데이터가 없으면 이미지 기반 캔들 수/몸통/꼬리/방향 추출로 fallback
 -> SearchOption의 searchProfile 결정
 -> FIXED_WINDOW: 인식/조회된 캔들 수를 12/24/48/96 중 하나로 매핑

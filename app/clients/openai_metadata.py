@@ -2,6 +2,7 @@ import base64
 import json
 from datetime import datetime, timezone
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.domain.enums import CandleInterval, WarningCode
 from app.features.chart_image import ChartMetadataExtractor, ExtractedChartMetadata
@@ -10,18 +11,31 @@ from app.schemas.analysis import AnalysisSearchRequest, DateRange, WarningMessag
 
 CHART_METADATA_PROMPT = """\
 This image is a cryptocurrency chart screenshot.
-Extract the following fields:
+Extract chart metadata for a crypto chart search pipeline.
 
-- symbol
-- exchange
-- interval
-- visible_start_time
-- visible_end_time
-- chart_type
-- confidence
+Fields:
+- symbol: trading pair, e.g. BTCUSDT
+- exchange: exchange or app source, e.g. Binance
+- interval: one of 1h, 4h, 1d, 3d, 1w
+- visible_start_time: ISO 8601 timestamp for the left edge of the visible chart range
+- visible_end_time: ISO 8601 timestamp for the right edge of the visible chart range
+- visible_time_ticks: date/time tick labels visible on the x-axis
+- date_range_is_inferred: true when start/end are estimated from visible ticks, interval, and candle spacing
+- date_range_inference_reason: concise reason for date range inference, or null
+- chart_type: e.g. candlestick
+- confidence: 0.0 to 1.0
 - uncertain_fields
 
-Do not guess unknown values. Return null for unknown values.
+Do not guess symbol or interval when unknown.
+For visible_start_time and visible_end_time, infer an approximate range when:
+- at least one full x-axis date/time tick is visible, and
+- the interval is visible, and
+- the candle spacing/count makes the range reasonably inferable.
+
+If date/time labels are partially cropped, use the visible ticks plus candle count and interval to estimate the left/right visible range. Set date_range_is_inferred=true and include visible_start_time or visible_end_time in uncertain_fields when approximate.
+Never infer visible_start_time or visible_end_time later than the current date supplied below. If the right edge looks like the latest live market candle, visible_end_time should be at or before the supplied current date.
+If the chart does not explicitly show a timezone, use the default chart timezone supplied below. Include timezone offsets in visible_start_time and visible_end_time.
+If there is not enough evidence to infer the range, return null.
 Return only JSON matching the schema.
 """
 
@@ -33,12 +47,14 @@ class OpenAIChartMetadataExtractor(ChartMetadataExtractor):
         model: str,
         timeout_seconds: int = 20,
         confidence_threshold: float = 0.65,
+        default_timezone: str = "Asia/Seoul",
         fallback_extractor: ChartMetadataExtractor | None = None,
     ) -> None:
         self.api_key = api_key
         self.model = model
         self.timeout_seconds = timeout_seconds
         self.confidence_threshold = confidence_threshold
+        self.default_timezone = _zoneinfo(default_timezone)
         self.fallback_extractor = fallback_extractor or ChartMetadataExtractor()
 
     def extract(
@@ -73,9 +89,12 @@ class OpenAIChartMetadataExtractor(ChartMetadataExtractor):
                 chart_type=fallback.chart_type,
                 confidence=fallback.confidence,
                 uncertain_fields=fallback.uncertain_fields,
+                visible_time_ticks=fallback.visible_time_ticks,
+                date_range_is_inferred=fallback.date_range_is_inferred,
+                date_range_inference_reason=fallback.date_range_inference_reason,
             )
 
-        parsed = _metadata_from_payload(payload)
+        parsed = _metadata_from_payload(payload, default_timezone=self.default_timezone)
         warnings = [*fallback.warnings, *parsed.warnings]
         low_confidence = parsed.confidence is not None and parsed.confidence < self.confidence_threshold
         if low_confidence:
@@ -96,11 +115,7 @@ class OpenAIChartMetadataExtractor(ChartMetadataExtractor):
         warnings.extend(_uncertain_field_warnings(uncertain_fields))
         parsed_symbol = None if low_confidence or "symbol" in uncertain_fields else parsed.symbol
         parsed_interval = None if low_confidence or "interval" in uncertain_fields else parsed.interval
-        parsed_date_range = (
-            None
-            if low_confidence or uncertain_fields.intersection({"date_range", "visible_start_time", "visible_end_time"})
-            else parsed.date_range
-        )
+        parsed_date_range = None if low_confidence or "date_range" in uncertain_fields else parsed.date_range
 
         return ExtractedChartMetadata(
             symbol=request.symbol or fallback.symbol or parsed_symbol,
@@ -111,6 +126,9 @@ class OpenAIChartMetadataExtractor(ChartMetadataExtractor):
             chart_type=parsed.chart_type or fallback.chart_type,
             confidence=parsed.confidence,
             uncertain_fields=parsed.uncertain_fields,
+            visible_time_ticks=parsed.visible_time_ticks,
+            date_range_is_inferred=parsed.date_range_is_inferred,
+            date_range_inference_reason=parsed.date_range_inference_reason,
         )
 
     def _request_metadata(self, image_bytes: bytes, image_filename: str | None) -> dict[str, Any]:
@@ -124,6 +142,14 @@ class OpenAIChartMetadataExtractor(ChartMetadataExtractor):
                     "role": "user",
                     "content": [
                         {"type": "input_text", "text": CHART_METADATA_PROMPT},
+                        {
+                            "type": "input_text",
+                            "text": (
+                                "Current date in default chart timezone: "
+                                f"{datetime.now(self.default_timezone).date().isoformat()}\n"
+                                f"Default chart timezone: {self.default_timezone.key}"
+                            ),
+                        },
                         {
                             "type": "input_image",
                             "image_url": _data_url(image_bytes, image_filename),
@@ -146,15 +172,23 @@ class OpenAIChartMetadataExtractor(ChartMetadataExtractor):
         return json.loads(output_text)
 
 
-def _metadata_from_payload(payload: dict[str, Any]) -> ExtractedChartMetadata:
+def _metadata_from_payload(
+    payload: dict[str, Any],
+    default_timezone: ZoneInfo | None = None,
+) -> ExtractedChartMetadata:
+    resolved_timezone = default_timezone or ZoneInfo("Asia/Seoul")
     interval = _parse_interval(payload.get("interval"))
     date_range = _parse_date_range(
         payload.get("visible_start_time"),
         payload.get("visible_end_time"),
+        default_timezone=resolved_timezone,
     )
     uncertain_fields = payload.get("uncertain_fields") or []
     if not isinstance(uncertain_fields, list):
         uncertain_fields = []
+    visible_time_ticks = payload.get("visible_time_ticks") or []
+    if not isinstance(visible_time_ticks, list):
+        visible_time_ticks = []
 
     return ExtractedChartMetadata(
         symbol=_normalize_symbol(payload.get("symbol")),
@@ -165,6 +199,9 @@ def _metadata_from_payload(payload: dict[str, Any]) -> ExtractedChartMetadata:
         chart_type=_normalize_optional_string(payload.get("chart_type")),
         confidence=_normalize_confidence(payload.get("confidence")),
         uncertain_fields=tuple(str(field) for field in uncertain_fields),
+        visible_time_ticks=tuple(str(tick) for tick in visible_time_ticks),
+        date_range_is_inferred=bool(payload.get("date_range_is_inferred")),
+        date_range_inference_reason=_normalize_optional_string(payload.get("date_range_inference_reason")),
     )
 
 
@@ -199,6 +236,12 @@ def _metadata_schema() -> dict[str, Any]:
             "interval": {"type": ["string", "null"], "enum": ["1h", "4h", "1d", "3d", "1w", None]},
             "visible_start_time": {"type": ["string", "null"]},
             "visible_end_time": {"type": ["string", "null"]},
+            "visible_time_ticks": {
+                "type": "array",
+                "items": {"type": "string"},
+            },
+            "date_range_is_inferred": {"type": "boolean"},
+            "date_range_inference_reason": {"type": ["string", "null"]},
             "chart_type": {"type": ["string", "null"]},
             "confidence": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
             "uncertain_fields": {
@@ -212,6 +255,9 @@ def _metadata_schema() -> dict[str, Any]:
             "interval",
             "visible_start_time",
             "visible_end_time",
+            "visible_time_ticks",
+            "date_range_is_inferred",
+            "date_range_inference_reason",
             "chart_type",
             "confidence",
             "uncertain_fields",
@@ -228,15 +274,19 @@ def _parse_interval(value: Any) -> CandleInterval | None:
         return None
 
 
-def _parse_date_range(start_value: Any, end_value: Any) -> DateRange | None:
-    start = _parse_datetime(start_value)
-    end = _parse_datetime(end_value)
+def _parse_date_range(
+    start_value: Any,
+    end_value: Any,
+    default_timezone: ZoneInfo,
+) -> DateRange | None:
+    start = _parse_datetime(start_value, default_timezone)
+    end = _parse_datetime(end_value, default_timezone)
     if start is None or end is None or end <= start:
         return None
     return DateRange(start_time=start, end_time=end)
 
 
-def _parse_datetime(value: Any) -> datetime | None:
+def _parse_datetime(value: Any, default_timezone: ZoneInfo) -> datetime | None:
     if not isinstance(value, str) or not value:
         return None
     try:
@@ -244,8 +294,15 @@ def _parse_datetime(value: Any) -> datetime | None:
     except ValueError:
         return None
     if parsed.tzinfo is None:
-        return parsed.replace(tzinfo=timezone.utc)
-    return parsed.astimezone(timezone.utc)
+        return parsed.replace(tzinfo=default_timezone)
+    return parsed.astimezone(default_timezone)
+
+
+def _zoneinfo(name: str) -> ZoneInfo:
+    try:
+        return ZoneInfo(name)
+    except ZoneInfoNotFoundError:
+        return ZoneInfo("Asia/Seoul")
 
 
 def _normalize_symbol(value: Any) -> str | None:
