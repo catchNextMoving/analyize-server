@@ -1,16 +1,32 @@
 from app.core.config import Settings, get_settings
-from app.domain.enums import QuerySourceType, SearchStatus
-from app.domain.models import SUPPORTED_WINDOW_SIZES, SearchOptions
-from app.features.candle_window import build_candle_window_feature, choose_window_size
+from app.clients.openai_metadata import OpenAIChartMetadataExtractor
+from app.domain.enums import QuerySourceType, SearchProfile, SearchStatus, WarningCode
+from app.domain.models import SUPPORTED_WINDOW_SIZES, SearchOptions, WindowFeature
+from app.features.chart_image import (
+    ChartMetadataExtractor,
+    ExtractedChartMetadata,
+    ImageCandleExtractor,
+    ImageShapeExtractor,
+)
+from app.features.candle_window import (
+    build_candle_window_feature,
+    build_feature_point_window_feature,
+    choose_window_size,
+)
 from app.repositories.market_data import InMemoryMarketDataRepository, MarketDataRepository, PostgresMarketDataRepository
 from app.repositories.postgres import PostgresConnectionFactory
 from app.schemas.analysis import (
     AnalysisSearchRequest,
     AnalysisSearchResponse,
-    DetectedMetadata,
-    QueryFeatureSummary,
+    QuerySummary,
+    WarningMessage,
 )
-from app.search.candidates import CandidateSearchRepository, InMemoryCandidateSearchRepository, PostgresCandidateSearchRepository
+from app.search.candidates import (
+    CandidateSearchRepository,
+    FeatureTableNotFoundError,
+    InMemoryCandidateSearchRepository,
+    PostgresCandidateSearchRepository,
+)
 from app.services.ranking_service import RankingService
 
 
@@ -20,74 +36,147 @@ class AnalysisService:
         market_data: MarketDataRepository | None = None,
         candidate_search: CandidateSearchRepository | None = None,
         ranking_service: RankingService | None = None,
+        metadata_extractor: ChartMetadataExtractor | None = None,
+        image_candle_extractor: ImageCandleExtractor | None = None,
+        image_shape_extractor: ImageShapeExtractor | None = None,
     ) -> None:
         self.market_data = market_data or InMemoryMarketDataRepository()
         self.candidate_search = candidate_search or InMemoryCandidateSearchRepository()
         self.ranking_service = ranking_service or RankingService()
+        self.metadata_extractor = metadata_extractor or ChartMetadataExtractor()
+        self.image_candle_extractor = image_candle_extractor or ImageCandleExtractor()
+        self.image_shape_extractor = image_shape_extractor or ImageShapeExtractor()
 
-    def search(self, request: AnalysisSearchRequest) -> AnalysisSearchResponse:
-        missing_fields = _missing_required_fields(request)
-        detected_metadata = DetectedMetadata(
-            symbol=request.symbol,
-            interval=request.interval,
-            date_range=request.date_range,
+    def search(
+        self,
+        request: AnalysisSearchRequest,
+        image_bytes: bytes | None = None,
+        image_filename: str | None = None,
+    ) -> AnalysisSearchResponse:
+        metadata = self.metadata_extractor.extract(
+            request=request,
+            image_bytes=image_bytes,
+            image_filename=image_filename,
         )
+        missing_fields = metadata.missing_fields
         if missing_fields:
             return AnalysisSearchResponse(
                 status=SearchStatus.NEEDS_CLARIFICATION,
                 request_id=request.request_id,
+                search_profile=request.search_options.search_profile,
+                search_options=request.search_options,
                 missing_fields=missing_fields,
-                detected_metadata=detected_metadata,
-                warnings=["required chart metadata is missing"],
+                warnings=[
+                    *metadata.warnings,
+                    _warning(WarningCode.MISSING_CHART_METADATA, "required chart metadata is missing"),
+                ],
             )
 
-        if request.date_range and request.date_range.end_time <= request.date_range.start_time:
+        if request.search_options.search_profile is None:
             return AnalysisSearchResponse(
                 status=SearchStatus.INVALID_REQUEST,
                 request_id=request.request_id,
-                detected_metadata=detected_metadata,
-                warnings=["date_range.end_time must be after date_range.start_time"],
+                search_options=request.search_options,
+                warnings=[_warning(WarningCode.INVALID_SEARCH_OPTION, "search_options.search_profile is required")],
             )
 
-        assert request.symbol is not None
-        assert request.interval is not None
-        assert request.date_range is not None
+        if request.search_options.search_profile != SearchProfile.FIXED_WINDOW:
+            return AnalysisSearchResponse(
+                status=SearchStatus.INVALID_REQUEST,
+                request_id=request.request_id,
+                search_profile=request.search_options.search_profile,
+                search_options=request.search_options,
+                warnings=[_warning(WarningCode.INVALID_SEARCH_OPTION, "only fixed_window search is enabled in MVP")],
+            )
+
+        if metadata.date_range and metadata.date_range.end_time <= metadata.date_range.start_time:
+            return AnalysisSearchResponse(
+                status=SearchStatus.INVALID_REQUEST,
+                request_id=request.request_id,
+                search_profile=request.search_options.search_profile,
+                search_options=request.search_options,
+                warnings=[_warning(WarningCode.INVALID_SEARCH_OPTION, "date_range.end_time must be after date_range.start_time")],
+            )
+
+        assert metadata.symbol is not None
+        assert metadata.interval is not None
+        assert metadata.date_range is not None
 
         try:
             query_candles = self.market_data.get_candles(
-                symbol=request.symbol,
-                interval=request.interval,
-                start_time=request.date_range.start_time,
-                end_time=request.date_range.end_time,
+                symbol=metadata.symbol,
+                interval=metadata.interval,
+                start_time=metadata.date_range.start_time,
+                end_time=metadata.date_range.end_time,
             )
         except Exception:
             return AnalysisSearchResponse(
                 status=SearchStatus.FAILED,
                 request_id=request.request_id,
-                detected_metadata=detected_metadata,
-                warnings=["market_data_lookup_failed"],
+                search_profile=request.search_options.search_profile,
+                search_options=request.search_options,
+                warnings=[_warning(WarningCode.MARKET_DATA_LOOKUP_FAILED)],
             )
+        query_source = QuerySourceType.DB_OHLCV
+        source_warnings = list(metadata.warnings)
+        query_feature: WindowFeature | None = None
+        detected_candle_count = len(query_candles)
         if not query_candles:
-            return AnalysisSearchResponse(
-                status=SearchStatus.NOT_FOUND,
-                request_id=request.request_id,
-                detected_metadata=detected_metadata,
-                warnings=[
-                    "db_ohlcv source returned no candles",
-                    "image_extracted fallback is not implemented yet",
-                ],
+            fallback_window_size = request.search_options.window_size or 48
+            query_source = QuerySourceType.IMAGE_EXTRACTED
+            source_warnings.extend(
+                [
+                    _warning(WarningCode.DB_OHLCV_NOT_FOUND, "db_ohlcv source returned no candles"),
+                    _warning(WarningCode.IMAGE_EXTRACTED_FALLBACK, "using image-extracted candle fallback"),
+                ]
             )
+            shape_result = self.image_shape_extractor.extract_shape_points(
+                metadata=metadata,
+                image_bytes=image_bytes,
+                target_window_size=fallback_window_size,
+            )
+            source_warnings.extend(shape_result.warnings)
+            if shape_result.points:
+                detected_candle_count = len(shape_result.points)
+                window_size = request.search_options.window_size or choose_window_size(detected_candle_count)
+                validation_response = _validate_window_size(request, window_size)
+                if validation_response is not None:
+                    return validation_response
+                query_feature = build_feature_point_window_feature(
+                    shape_result.points,
+                    window_size=window_size,
+                )
+            else:
+                query_candles = self.image_candle_extractor.extract_candles(
+                    metadata=metadata,
+                    image_bytes=image_bytes,
+                    target_window_size=fallback_window_size,
+                )
+                if not query_candles:
+                    return AnalysisSearchResponse(
+                        status=SearchStatus.NOT_FOUND,
+                        request_id=request.request_id,
+                        search_profile=request.search_options.search_profile,
+                        query_source=query_source,
+                        search_options=request.search_options,
+                        warnings=[
+                            *source_warnings,
+                            _warning(WarningCode.IMAGE_CANDLE_EXTRACTION_FAILED, "image extraction returned no usable candle structure"),
+                        ],
+                    )
+                detected_candle_count = len(query_candles)
 
-        window_size = request.search_options.window_size or choose_window_size(len(query_candles))
-        if window_size not in SUPPORTED_WINDOW_SIZES:
-            return AnalysisSearchResponse(
-                status=SearchStatus.INVALID_REQUEST,
-                request_id=request.request_id,
-                detected_metadata=detected_metadata,
-                warnings=[f"unsupported window_size: {window_size}"],
-            )
-        query_feature = build_candle_window_feature(query_candles, window_size=window_size)
+        if query_feature is None:
+            window_size = request.search_options.window_size or choose_window_size(len(query_candles))
+            validation_response = _validate_window_size(request, window_size)
+            if validation_response is not None:
+                return validation_response
+            query_feature = build_candle_window_feature(query_candles, window_size=window_size)
+        else:
+            window_size = query_feature.window_size
+        query_summary = _query_summary(request, metadata, detected_candle_count, window_size)
         options = SearchOptions(
+            search_profile=request.search_options.search_profile,
             top_k=request.search_options.top_k,
             distance_metric=request.search_options.distance_metric,
             min_quote_volume=request.search_options.filters.min_quote_volume,
@@ -97,73 +186,101 @@ class AnalysisService:
         try:
             candidates = self.candidate_search.search(
                 query_feature=query_feature,
-                interval=request.interval,
+                interval=metadata.interval,
                 options=options,
+            )
+        except FeatureTableNotFoundError:
+            return AnalysisSearchResponse(
+                status=SearchStatus.NOT_FOUND,
+                request_id=request.request_id,
+                search_profile=request.search_options.search_profile,
+                query_source=query_source,
+                query=query_summary,
+                search_options=request.search_options,
+                warnings=[
+                    *source_warnings,
+                    _warning(WarningCode.FEATURE_TABLE_NOT_FOUND, "fixed_window feature table is not available yet"),
+                ],
             )
         except Exception:
             return AnalysisSearchResponse(
                 status=SearchStatus.FAILED,
                 request_id=request.request_id,
-                detected_metadata=detected_metadata,
-                query_features=QueryFeatureSummary(
-                    source=QuerySourceType.DB_OHLCV,
-                    window_size=query_feature.window_size,
-                    dimension=query_feature.dimension,
-                    feature_version=query_feature.feature_version,
-                    candle_count=len(query_candles),
-                ),
-                warnings=["candidate_search_failed"],
+                search_profile=request.search_options.search_profile,
+                query_source=query_source,
+                query=query_summary,
+                search_options=request.search_options,
+                warnings=[*source_warnings, _warning(WarningCode.CANDIDATE_SEARCH_FAILED)],
             )
 
         if not candidates:
             return AnalysisSearchResponse(
                 status=SearchStatus.NOT_FOUND,
                 request_id=request.request_id,
-                detected_metadata=detected_metadata,
-                query_features=QueryFeatureSummary(
-                    source=QuerySourceType.DB_OHLCV,
-                    window_size=query_feature.window_size,
-                    dimension=query_feature.dimension,
-                    feature_version=query_feature.feature_version,
-                    candle_count=len(query_candles),
-                ),
-                warnings=["primary_candidate_search_returned_no_results"],
+                search_profile=request.search_options.search_profile,
+                query_source=query_source,
+                query=query_summary,
+                search_options=request.search_options,
+                warnings=[
+                    *source_warnings,
+                    _warning(WarningCode.LOW_CANDIDATE_COUNT, "primary candidate search returned no results"),
+                ],
             )
         ranked_results = self.ranking_service.rerank(
             query_candles=query_candles,
             candidates=candidates,
             weights=request.search_options.rerank_weights,
+            query_source=query_source,
+            query_feature=query_feature,
         )
 
         return AnalysisSearchResponse(
             status=SearchStatus.OK,
             request_id=request.request_id,
-            detected_metadata=detected_metadata,
-            query_features=QueryFeatureSummary(
-                source=QuerySourceType.DB_OHLCV,
-                window_size=query_feature.window_size,
-                dimension=query_feature.dimension,
-                feature_version=query_feature.feature_version,
-                candle_count=len(query_candles),
-            ),
-            candidate_results=ranked_results,
-            ranking_explanation={
-                "score_range": "0.0 to 1.0; larger means more similar",
-                "primary_candidate_count": len(candidates),
-            },
-            warnings=_backend_warnings(self.market_data, self.candidate_search),
+            search_profile=request.search_options.search_profile,
+            query_source=query_source,
+            query=query_summary,
+            search_options=request.search_options,
+            results=ranked_results,
+            warnings=[*source_warnings, *_backend_warnings(self.market_data, self.candidate_search)],
         )
 
 
-def _missing_required_fields(request: AnalysisSearchRequest) -> list[str]:
-    missing_fields: list[str] = []
-    if not request.symbol:
-        missing_fields.append("symbol")
-    if request.interval is None:
-        missing_fields.append("interval")
-    if request.date_range is None:
-        missing_fields.append("date_range")
-    return missing_fields
+def _validate_window_size(
+    request: AnalysisSearchRequest,
+    window_size: int,
+) -> AnalysisSearchResponse | None:
+    if window_size in SUPPORTED_WINDOW_SIZES:
+        return None
+    return AnalysisSearchResponse(
+        status=SearchStatus.INVALID_REQUEST,
+        request_id=request.request_id,
+        search_profile=request.search_options.search_profile,
+        search_options=request.search_options,
+        warnings=[_warning(WarningCode.INVALID_SEARCH_OPTION, f"unsupported window_size: {window_size}")],
+    )
+
+
+def _query_summary(
+    request: AnalysisSearchRequest,
+    metadata: ExtractedChartMetadata,
+    detected_candle_count: int,
+    window_size: int,
+) -> QuerySummary:
+    assert metadata.symbol is not None
+    assert metadata.interval is not None
+    assert metadata.date_range is not None
+    assert request.search_options.search_profile is not None
+    return QuerySummary(
+        symbol=metadata.symbol,
+        interval=metadata.interval,
+        range_start=metadata.date_range.start_time,
+        range_end=metadata.date_range.end_time,
+        detected_candle_count=detected_candle_count,
+        search_profile=request.search_options.search_profile,
+        window_size=window_size,
+        distance_metric=request.search_options.distance_metric,
+    )
 
 
 def create_analysis_service(settings: Settings | None = None) -> AnalysisService:
@@ -180,9 +297,25 @@ def create_analysis_service(settings: Settings | None = None) -> AnalysisService
         return AnalysisService(
             market_data=PostgresMarketDataRepository(connection_factory),
             candidate_search=PostgresCandidateSearchRepository(connection_factory),
+            metadata_extractor=_metadata_extractor(resolved_settings),
         )
 
-    return AnalysisService()
+    return AnalysisService(metadata_extractor=_metadata_extractor(resolved_settings))
+
+
+def _metadata_extractor(settings: Settings) -> ChartMetadataExtractor:
+    backend = settings.metadata_extractor_backend.lower()
+    if backend == "heuristic":
+        return ChartMetadataExtractor()
+    if backend == "openai":
+        if not settings.openai_api_key:
+            raise ValueError("OPENAI_API_KEY is required when METADATA_EXTRACTOR_BACKEND=openai")
+        return OpenAIChartMetadataExtractor(
+            api_key=settings.openai_api_key,
+            model=settings.openai_metadata_model,
+            timeout_seconds=settings.openai_request_timeout_seconds,
+        )
+    raise ValueError(f"unsupported METADATA_EXTRACTOR_BACKEND: {backend}")
 
 
 def _backend_warnings(
@@ -192,5 +325,9 @@ def _backend_warnings(
     if isinstance(market_data, InMemoryMarketDataRepository) or isinstance(
         candidate_search, InMemoryCandidateSearchRepository
     ):
-        return ["using in-memory development adapters instead of production DB/pgvector"]
+        return [_warning(WarningCode.DEVELOPMENT_ADAPTER, "using in-memory development adapters instead of production DB/pgvector")]
     return []
+
+
+def _warning(code: WarningCode, message: str | None = None) -> WarningMessage:
+    return WarningMessage(code=code, message=message)

@@ -22,6 +22,28 @@ class DistanceMetric(StrEnum):
     COSINE = "cosine"
 
 
+class SearchProfile(StrEnum):
+    FIXED_WINDOW = "fixed_window"
+
+
 class QuerySourceType(StrEnum):
     DB_OHLCV = "db_ohlcv"
     IMAGE_EXTRACTED = "image_extracted"
+
+
+class WarningCode(StrEnum):
+    LOW_IMAGE_QUALITY = "low_image_quality"
+    MISSING_CHART_METADATA = "missing_chart_metadata"
+    METADATA_EXTRACTION_FAILED = "metadata_extraction_failed"
+    LOW_METADATA_CONFIDENCE = "low_metadata_confidence"
+    DB_OHLCV_NOT_FOUND = "db_ohlcv_not_found"
+    IMAGE_EXTRACTED_FALLBACK = "image_extracted_fallback"
+    IMAGE_CANDLE_EXTRACTION_FAILED = "image_candle_extraction_failed"
+    UNSUPPORTED_SYMBOL = "unsupported_symbol"
+    PARTIAL_DATE_RANGE = "partial_date_range"
+    LOW_CANDIDATE_COUNT = "low_candidate_count"
+    FEATURE_TABLE_NOT_FOUND = "feature_table_not_found"
+    CANDIDATE_SEARCH_FAILED = "candidate_search_failed"
+    MARKET_DATA_LOOKUP_FAILED = "market_data_lookup_failed"
+    INVALID_SEARCH_OPTION = "invalid_search_option"
+    DEVELOPMENT_ADAPTER = "development_adapter"

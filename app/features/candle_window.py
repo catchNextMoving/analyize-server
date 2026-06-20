@@ -5,6 +5,7 @@ from app.domain.models import (
     PER_CANDLE_FEATURE_COUNT,
     SUPPORTED_WINDOW_SIZES,
     Candle,
+    CandleFeaturePoint,
     WindowFeature,
 )
 
@@ -28,14 +29,29 @@ def build_candle_window_feature(
     if not candles:
         raise ValueError("candles must not be empty")
 
-    target_window_size = window_size or choose_window_size(len(candles))
-    dimension = embedding_dimension(target_window_size)
-    per_candle_features = [_extract_per_candle_feature(candle) for candle in candles]
+    return build_feature_point_window_feature(
+        candle_feature_points(candles),
+        window_size=window_size,
+    )
 
-    price_levels = _normalize_minmax([feature[0] for feature in per_candle_features])
-    signed_bodies = [feature[1] for feature in per_candle_features]
-    upper_wicks = [feature[2] for feature in per_candle_features]
-    lower_wicks = [feature[3] for feature in per_candle_features]
+
+def candle_feature_points(candles: list[Candle]) -> list[CandleFeaturePoint]:
+    return [_extract_per_candle_feature(candle) for candle in candles]
+
+
+def build_feature_point_window_feature(
+    points: list[CandleFeaturePoint],
+    window_size: int | None = None,
+) -> WindowFeature:
+    if not points:
+        raise ValueError("feature points must not be empty")
+
+    target_window_size = window_size or choose_window_size(len(points))
+    dimension = embedding_dimension(target_window_size)
+    price_levels = _normalize_minmax([point.price_level for point in points])
+    signed_bodies = [point.signed_body_ratio for point in points]
+    upper_wicks = [point.upper_wick_ratio for point in points]
+    lower_wicks = [point.lower_wick_ratio for point in points]
 
     resampled_columns = [
         _resample(price_levels, target_window_size),
@@ -56,24 +72,31 @@ def build_candle_window_feature(
     )
 
 
-def _extract_per_candle_feature(candle: Candle) -> tuple[float, float, float, float]:
+def _extract_per_candle_feature(candle: Candle) -> CandleFeaturePoint:
     if candle.close <= 0:
         raise ValueError("candle close price must be greater than zero")
 
     price_level = log(candle.close)
     price_range = candle.high - candle.low
     if price_range <= 0 or not isfinite(price_range):
-        return price_level, 0.0, 0.0, 0.0
+        return CandleFeaturePoint(
+            price_level=price_level,
+            signed_body_ratio=0.0,
+            upper_wick_ratio=0.0,
+            lower_wick_ratio=0.0,
+            volume_ratio=None,
+        )
 
     signed_body_ratio = (candle.close - candle.open) / price_range
     upper_wick_ratio = (candle.high - max(candle.open, candle.close)) / price_range
     lower_wick_ratio = (min(candle.open, candle.close) - candle.low) / price_range
 
-    return (
-        price_level,
-        _clamp(signed_body_ratio, -1.0, 1.0),
-        _clamp(upper_wick_ratio, 0.0, 1.0),
-        _clamp(lower_wick_ratio, 0.0, 1.0),
+    return CandleFeaturePoint(
+        price_level=price_level,
+        signed_body_ratio=_clamp(signed_body_ratio, -1.0, 1.0),
+        upper_wick_ratio=_clamp(upper_wick_ratio, 0.0, 1.0),
+        lower_wick_ratio=_clamp(lower_wick_ratio, 0.0, 1.0),
+        volume_ratio=None,
     )
 
 

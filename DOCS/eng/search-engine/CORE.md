@@ -4,6 +4,8 @@ This document defines how the Search Engine Server should work in the MVP phase.
 
 Keep this document aligned with the Korean pair document at `DOCS/ko/search-engine/CORE_ko.md`.
 
+Server-internal implementation details for OpenAI metadata extraction, DB-first query source resolution, OpenCV image fallback, and source-aware reranking are tracked in `DOCS/eng/search-engine/PIPELINE.md`.
+
 ## Purpose
 
 The Search Engine Server finds structurally similar historical cryptocurrency chart windows based on a user-provided image and natural-language/settings input.

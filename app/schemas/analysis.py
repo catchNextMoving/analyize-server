@@ -2,7 +2,8 @@ from datetime import datetime
 
 from pydantic import BaseModel, Field
 
-from app.domain.enums import CandleInterval, DistanceMetric, QuerySourceType, SearchStatus
+from app.domain.enums import CandleInterval, DistanceMetric, QuerySourceType, SearchProfile, SearchStatus, WarningCode
+from app.domain.models import FEATURE_VERSION
 
 
 class DateRange(BaseModel):
@@ -24,6 +25,7 @@ class RerankWeights(BaseModel):
 
 
 class SearchOptionRequest(BaseModel):
+    search_profile: SearchProfile | None = None
     window_size: int | None = Field(default=None)
     distance_metric: DistanceMetric = DistanceMetric.L2
     top_k: int = Field(default=1500, ge=1, le=3000)
@@ -43,38 +45,71 @@ class AnalysisSearchRequest(BaseModel):
     search_options: SearchOptionRequest = Field(default_factory=SearchOptionRequest)
 
 
-class DetectedMetadata(BaseModel):
-    symbol: str | None = None
-    interval: CandleInterval | None = None
-    date_range: DateRange | None = None
+class WarningMessage(BaseModel):
+    code: WarningCode
+    message: str | None = None
 
 
-class QueryFeatureSummary(BaseModel):
-    source: QuerySourceType
-    window_size: int
-    dimension: int
-    feature_version: str
-    candle_count: int
-
-
-class CandidateResult(BaseModel):
-    candidate_id: str
+class QuerySummary(BaseModel):
     symbol: str
     interval: CandleInterval
+    range_start: datetime
+    range_end: datetime
+    detected_candle_count: int
+    search_profile: SearchProfile
     window_size: int
+    distance_metric: DistanceMetric
+    feature_version: str = FEATURE_VERSION
+
+
+class ResultWindow(BaseModel):
+    search_profile: SearchProfile
+    window_size: int
+
+
+class ResultScores(BaseModel):
+    total: float = Field(ge=0, le=1)
+    price_shape: float = Field(ge=0, le=1)
+    candle_shape: float = Field(ge=0, le=1)
+    wick: float = Field(ge=0, le=1)
+    volatility: float = Field(ge=0, le=1)
+    volume_pattern: float = Field(ge=0, le=1)
+
+
+class ResultMetadata(BaseModel):
+    market_type: str | None = None
+    price_change_pct: float | None = None
+    volatility: float | None = None
+    avg_quote_volume: float | None = None
+    max_quote_volume: float | None = None
+    total_quote_volume: float | None = None
+    volume_spike_ratio: float | None = None
+    volume_trend_slope: float | None = None
+    feature_version: str = FEATURE_VERSION
+
+
+class SearchResult(BaseModel):
+    rank: int = Field(ge=1)
+    symbol: str
+    interval: CandleInterval
     start_time: datetime
     end_time: datetime
-    vector_distance: float
-    similarity_score: float = Field(ge=0, le=1)
-    ranking_explanation: dict[str, float]
+    window: ResultWindow
+    distance: float
+    score: float = Field(ge=0, le=1)
+    scores: ResultScores
+    metadata: ResultMetadata
+    chart_data_ref: str
+    explanation: str | None = None
 
 
 class AnalysisSearchResponse(BaseModel):
     status: SearchStatus
     request_id: str
+    search_profile: SearchProfile | None = None
+    query_source: QuerySourceType | None = None
+    query: QuerySummary | None = None
+    search_options: SearchOptionRequest | None = None
+    warnings: list[WarningMessage] = Field(default_factory=list)
     missing_fields: list[str] = Field(default_factory=list)
-    detected_metadata: DetectedMetadata | None = None
-    query_features: QueryFeatureSummary | None = None
-    candidate_results: list[CandidateResult] = Field(default_factory=list)
-    ranking_explanation: dict[str, float | str] = Field(default_factory=dict)
-    warnings: list[str] = Field(default_factory=list)
+    results: list[SearchResult] = Field(default_factory=list)

@@ -1,0 +1,243 @@
+import base64
+import json
+from datetime import datetime, timezone
+from typing import Any
+
+from app.domain.enums import CandleInterval, WarningCode
+from app.features.chart_image import ChartMetadataExtractor, ExtractedChartMetadata
+from app.schemas.analysis import AnalysisSearchRequest, DateRange, WarningMessage
+
+
+CHART_METADATA_PROMPT = """\
+This image is a cryptocurrency chart screenshot.
+Extract the following fields:
+
+- symbol
+- exchange
+- interval
+- visible_start_time
+- visible_end_time
+- chart_type
+- confidence
+- uncertain_fields
+
+Do not guess unknown values. Return null for unknown values.
+Return only JSON matching the schema.
+"""
+
+
+class OpenAIChartMetadataExtractor(ChartMetadataExtractor):
+    def __init__(
+        self,
+        api_key: str,
+        model: str,
+        timeout_seconds: int = 20,
+        confidence_threshold: float = 0.65,
+        fallback_extractor: ChartMetadataExtractor | None = None,
+    ) -> None:
+        self.api_key = api_key
+        self.model = model
+        self.timeout_seconds = timeout_seconds
+        self.confidence_threshold = confidence_threshold
+        self.fallback_extractor = fallback_extractor or ChartMetadataExtractor()
+
+    def extract(
+        self,
+        request: AnalysisSearchRequest,
+        image_bytes: bytes | None = None,
+        image_filename: str | None = None,
+    ) -> ExtractedChartMetadata:
+        fallback = self.fallback_extractor.extract(
+            request=request,
+            image_bytes=image_bytes,
+            image_filename=image_filename,
+        )
+        if not image_bytes or not fallback.missing_fields:
+            return fallback
+
+        try:
+            payload = self._request_metadata(image_bytes, image_filename)
+        except Exception:
+            return ExtractedChartMetadata(
+                symbol=fallback.symbol,
+                interval=fallback.interval,
+                date_range=fallback.date_range,
+                warnings=[
+                    *fallback.warnings,
+                    WarningMessage(
+                        code=WarningCode.METADATA_EXTRACTION_FAILED,
+                        message="OpenAI chart metadata extraction failed",
+                    ),
+                ],
+                exchange=fallback.exchange,
+                chart_type=fallback.chart_type,
+                confidence=fallback.confidence,
+                uncertain_fields=fallback.uncertain_fields,
+            )
+
+        parsed = _metadata_from_payload(payload)
+        warnings = [*fallback.warnings, *parsed.warnings]
+        if parsed.confidence is not None and parsed.confidence < self.confidence_threshold:
+            warnings.append(
+                WarningMessage(
+                    code=WarningCode.LOW_METADATA_CONFIDENCE,
+                    message=f"metadata confidence is low: {parsed.confidence:.2f}",
+                )
+            )
+
+        return ExtractedChartMetadata(
+            symbol=request.symbol or fallback.symbol or parsed.symbol,
+            interval=request.interval or fallback.interval or parsed.interval,
+            date_range=request.date_range or fallback.date_range or parsed.date_range,
+            warnings=warnings,
+            exchange=parsed.exchange or fallback.exchange,
+            chart_type=parsed.chart_type or fallback.chart_type,
+            confidence=parsed.confidence,
+            uncertain_fields=parsed.uncertain_fields,
+        )
+
+    def _request_metadata(self, image_bytes: bytes, image_filename: str | None) -> dict[str, Any]:
+        from openai import OpenAI
+
+        client = OpenAI(api_key=self.api_key, timeout=self.timeout_seconds)
+        response = client.responses.create(
+            model=self.model,
+            input=[
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "input_text", "text": CHART_METADATA_PROMPT},
+                        {
+                            "type": "input_image",
+                            "image_url": _data_url(image_bytes, image_filename),
+                        },
+                    ],
+                }
+            ],
+            text={
+                "format": {
+                    "type": "json_schema",
+                    "name": "chart_metadata",
+                    "strict": True,
+                    "schema": _metadata_schema(),
+                }
+            },
+        )
+        output_text = getattr(response, "output_text", None)
+        if not output_text:
+            raise ValueError("OpenAI response did not include output_text")
+        return json.loads(output_text)
+
+
+def _metadata_from_payload(payload: dict[str, Any]) -> ExtractedChartMetadata:
+    interval = _parse_interval(payload.get("interval"))
+    date_range = _parse_date_range(
+        payload.get("visible_start_time"),
+        payload.get("visible_end_time"),
+    )
+    uncertain_fields = payload.get("uncertain_fields") or []
+    if not isinstance(uncertain_fields, list):
+        uncertain_fields = []
+
+    return ExtractedChartMetadata(
+        symbol=_normalize_symbol(payload.get("symbol")),
+        interval=interval,
+        date_range=date_range,
+        warnings=[],
+        exchange=_normalize_optional_string(payload.get("exchange")),
+        chart_type=_normalize_optional_string(payload.get("chart_type")),
+        confidence=_normalize_confidence(payload.get("confidence")),
+        uncertain_fields=tuple(str(field) for field in uncertain_fields),
+    )
+
+
+def _metadata_schema() -> dict[str, Any]:
+    return {
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {
+            "symbol": {"type": ["string", "null"]},
+            "exchange": {"type": ["string", "null"]},
+            "interval": {"type": ["string", "null"], "enum": ["1h", "4h", "1d", "3d", "1w", None]},
+            "visible_start_time": {"type": ["string", "null"]},
+            "visible_end_time": {"type": ["string", "null"]},
+            "chart_type": {"type": ["string", "null"]},
+            "confidence": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+            "uncertain_fields": {
+                "type": "array",
+                "items": {"type": "string"},
+            },
+        },
+        "required": [
+            "symbol",
+            "exchange",
+            "interval",
+            "visible_start_time",
+            "visible_end_time",
+            "chart_type",
+            "confidence",
+            "uncertain_fields",
+        ],
+    }
+
+
+def _parse_interval(value: Any) -> CandleInterval | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        return CandleInterval(value.lower())
+    except ValueError:
+        return None
+
+
+def _parse_date_range(start_value: Any, end_value: Any) -> DateRange | None:
+    start = _parse_datetime(start_value)
+    end = _parse_datetime(end_value)
+    if start is None or end is None or end <= start:
+        return None
+    return DateRange(start_time=start, end_time=end)
+
+
+def _parse_datetime(value: Any) -> datetime | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _normalize_symbol(value: Any) -> str | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    return value.strip().upper()
+
+
+def _normalize_optional_string(value: Any) -> str | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    return value.strip()
+
+
+def _normalize_confidence(value: Any) -> float | None:
+    if not isinstance(value, (int, float)):
+        return None
+    return max(0.0, min(1.0, float(value)))
+
+
+def _data_url(image_bytes: bytes, image_filename: str | None) -> str:
+    mime_type = _mime_type(image_bytes, image_filename)
+    encoded = base64.b64encode(image_bytes).decode("ascii")
+    return f"data:{mime_type};base64,{encoded}"
+
+
+def _mime_type(image_bytes: bytes, image_filename: str | None) -> str:
+    filename = (image_filename or "").lower()
+    if filename.endswith(".jpg") or filename.endswith(".jpeg") or image_bytes.startswith(b"\xff\xd8"):
+        return "image/jpeg"
+    if filename.endswith(".webp"):
+        return "image/webp"
+    return "image/png"

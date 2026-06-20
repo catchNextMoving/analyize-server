@@ -1,16 +1,17 @@
 # 검색엔진 서버 구현 계획
 
-이 문서는 `CORE_ko.md`의 MVP 검색 구조를 기준으로, FastAPI 검색엔진 서버에서 구현할 작업 순서와 현재 진행 상태를 추적한다.
+이 문서는 `CORE_ko.md`의 MVP 검색 구조를 기준으로, FastAPI 검색엔진 서버 안에서 구현할 작업 순서와 현재 진행 상태를 추적한다.
+
+MVP 구현 대상은 `FIXED_WINDOW` profile이다. `MULTI_SCALE`은 문서상 설계 항목으로만 유지하고, 이번 MVP 구현 단위에는 포함하지 않는다.
 
 영문 쌍 문서는 `DOCS/eng/search-engine/IMPLEMENTATION_PLAN.md`와 구조를 맞춘다.
 
 ## 현재 구현 범위
 
-현재 검색엔진 서버는 PostgreSQL/pgvector adapter와 in-memory 개발 adapter를 함께 가진다. 환경변수에 DB 접속 정보가 있으면 실제 PostgreSQL을 사용하고, 로컬 테스트처럼 DB 접속 정보가 없으면 in-memory adapter로 fallback한다.
-
 구현된 내용:
 
-- `POST /api/v1/analysis/search` 내부 검색 endpoint
+- `POST /api/v1/analysis/search` JSON 검색 endpoint
+- `POST /api/v1/searches` multipart 이미지 검색 endpoint
 - 검색 요청/응답 Pydantic schema
 - 검색 상태값
   - `ok`
@@ -24,7 +25,7 @@
   - `1d`
   - `3d`
   - `1w`
-- MVP window size와 stride 상수
+- MVP fixed window size와 stride 상수
   - `12 -> 4`
   - `24 -> 8`
   - `48 -> 16`
@@ -34,62 +35,82 @@
   - `signed_body_ratio`
   - `upper_wick_ratio`
   - `lower_wick_ratio`
+- 실제 OHLC 기반 구조 feature point 생성
+- image fallback이 사용할 normalized 구조 feature point 인터페이스
+- OpenCV optional image shape extractor 1차 구현
+  - 초록/빨강 candle body 색상 mask
+  - body/wick 기반 `CandleFeaturePoint` 생성
+  - 품질 기준 미달 시 fallback 실패 warning
 - query candle 수 기반 nearest `window_size` 선택
-- fixture 기반 후보 검색 adapter
 - PostgreSQL 원본 OHLCV 조회 adapter
 - pgvector `embedding <-> query_vector` 후보 검색 adapter
+- in-memory 개발 adapter
 - 후보 원본 candle 기반 2차 reranking
+- `db_ohlcv`와 `image_extracted` source별 reranking weight 정책
+- OpenAI chart metadata extraction adapter
 - endpoint와 feature 단위 테스트
 
-## 현재 파이프라인
+## 현재 서버 내부 파이프라인
+
+상세 결정사항은 `PIPELINE_ko.md`에 둔다.
 
 ```text
-Spring 내부 요청 형태 수신
--> symbol/interval/date_range 필수값 확인
--> 누락 시 needs_clarification 반환
--> PostgreSQL market data adapter에서 query candle 조회
--> candle window embedding 생성
--> PostgreSQL pgvector adapter에서 1차 후보 검색
--> 후보 candle 기반 reranking
--> 구조화된 AnalysisSearchResponse 반환
+이미지/요청 수신
+-> chart metadata extraction
+   -> 운영 설정: OpenAI Responses API structured output
+   -> 개발 기본값: request/filename 기반 heuristic extractor
+-> symbol/interval/date_range 누락 시 needs_clarification
+-> PostgreSQL에서 query 원본 OHLCV 조회
+-> 원본 OHLCV가 있으면 db_ohlcv source로 embedding 생성
+-> 원본 OHLCV가 없으면 image_extracted fallback 시도
+-> fixed_window embedding 생성
+-> pgvector 후보 검색
+-> 후보 원본 OHLCV 기반 reranking
+-> source-aware score 조립
+-> AnalysisSearchResponse 반환
 ```
 
-DB 환경변수가 없거나 `SEARCH_REPOSITORY_BACKEND=memory`이면 같은 흐름을 in-memory fixture adapter로 실행한다.
+벡터 feature 데이터가 아직 DB에 없어도 서버 구현은 진행할 수 있다. 이 경우 PostgreSQL 후보 검색 adapter는 fixed feature table 부재를 `feature_table_not_found` warning이 있는 `not_found` 응답으로 변환한다.
 
-## 아직 운영 구현이 아닌 부분
+## 환경 설정
 
-아래 항목은 의도적으로 adapter 또는 placeholder로 남겨두었다.
+검색엔진 서버에서 사용하는 주요 환경변수:
 
-- 운영 DB 연결값 주입과 배포 검증
-- 상세 metadata filter SQL 변환
-- image OCR/차트 메타정보 인식
-- DB 조회 실패 시 image-extracted fallback
-- LLM 기반 자연어 intent 해석
-- 운영 로깅과 stage별 elapsed time 측정
-- request timeout과 외부 dependency error mapping
+```text
+SEARCH_REPOSITORY_BACKEND=auto|memory|postgres
+METADATA_EXTRACTOR_BACKEND=heuristic|openai
+OPENAI_API_KEY=...
+OPENAI_METADATA_MODEL=gpt-5.5
+OPENAI_REQUEST_TIMEOUT_SECONDS=20
+```
 
-## 메인서버 의존 작업
-
-메인서버 또는 batch/core 쪽에서 진행해야 하는 작업:
-
-- 원본 candle table과 partition 생성
-- `chart_window_feature_12/24/48/96` 부모 테이블 생성
-- interval별 feature partition 생성
-- pgvector extension과 HNSW index 생성
-- 대량 candle window 분할 및 embedding batch 생성
-- feature metadata 저장
-- FastAPI가 읽을 read-only DB 계정 생성 및 환경변수 주입
-- 사용자 인증, 크레딧, 채팅 저장, 결과 저장
+`METADATA_EXTRACTOR_BACKEND=heuristic`은 로컬/테스트 기본값이다. `openai`를 사용하면 이미지가 들어왔고 요청 필드가 부족할 때 OpenAI API로 메타데이터를 추출한다.
 
 ## 다음 구현 순서
 
-1. 실제 로컬/운영 DB 환경변수로 search endpoint smoke test를 수행한다.
-2. 상세 metadata filter를 SQL 조건으로 확장한다.
-3. reranking score 공식을 작은 fixture dataset으로 회귀 검증한다.
-4. 이미지 메타정보 추출 인터페이스를 추가한다.
-5. DB 조회 실패 시 image-extracted fallback 정책과 품질 기준을 구현한다.
-6. stage별 logging과 request tracing을 추가한다.
-7. 운영용 error code와 Spring 저장용 response contract를 backend 문서와 맞춘다.
+1. OpenCV image shape extractor 고도화
+   - chart 영역 crop 검출
+   - 테마별 색상 threshold 보정
+   - 흑백/단색 candle 대응
+   - 실제 샘플 이미지 기반 품질 기준 조정
+2. metadata extraction 실패/낮은 confidence에 대한 응답 정책 보강
+   - `uncertain_fields`
+   - `low_metadata_confidence`
+   - partial date range 처리
+3. 상세 metadata filter SQL 확장
+   - 거래대금
+   - 제외 심볼
+   - 기간 조건
+4. reranking score 회귀 테스트 데이터셋 추가
+   - 가격 개형
+   - 몸통/꼬리 구조
+   - volume pattern
+   - volatility
+5. request stage별 logging과 elapsed time 측정
+6. 운영 smoke test
+   - DB OHLCV 조회
+   - fixed feature table routing
+   - pgvector 후보 검색
 
 ## 테스트 방향
 
@@ -97,14 +118,18 @@ DB 환경변수가 없거나 `SEARCH_REPOSITORY_BACKEND=memory`이면 같은 흐
 
 - `needs_clarification` 응답 계약
 - memory fixture adapter 기반 성공 응답 계약
-- Spring DB 환경변수 재사용 설정
-- candle embedding dimension과 price normalization
-- 기존 health endpoint
+- multipart 이미지 endpoint의 filename metadata fallback
+- DB miss 이후 image-extracted fallback
+- fixed feature table 부재 응답
+- candle/feature point embedding dimension과 price normalization
+- source-aware reranking
+- 설정 로딩
+- health endpoint
 
-실제 DB adapter가 붙으면 추가할 테스트:
+추가할 테스트:
 
-- DB 조회 실패와 timeout
-- interval/window별 table routing
-- metadata filter 적용
-- pgvector 후보 수와 정렬
+- OpenAI metadata adapter 응답 parsing 단위 테스트
+- OpenCV extractor 실제 이미지 fixture 테스트
+- metadata confidence별 응답 테스트
+- pgvector 후보 검색 SQL filter 테스트
 - reranking score regression

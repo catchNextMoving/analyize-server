@@ -4,6 +4,8 @@
 
 영문 쌍 문서는 `DOCS/eng/search-engine/CORE.md`와 구조를 맞춘다.
 
+검색엔진 서버 내부 구현 순서와 OpenAI metadata extraction, DB-first query source resolution, OpenCV image fallback, source-aware reranking 세부사항은 `DOCS/ko/search-engine/PIPELINE_ko.md`에서 관리한다.
+
 ## 목적
 
 검색엔진 서버는 사용자 이미지와 자연어/설정 입력을 바탕으로 투자자산 차트에서 구조적으로 유사한 구간을 찾는다.

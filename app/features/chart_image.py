@@ -1,0 +1,335 @@
+import re
+from dataclasses import dataclass
+from datetime import datetime, timezone
+
+from app.domain.enums import CandleInterval, WarningCode
+from app.domain.models import Candle, CandleFeaturePoint
+from app.schemas.analysis import AnalysisSearchRequest, DateRange, WarningMessage
+
+
+@dataclass(frozen=True)
+class ExtractedChartMetadata:
+    symbol: str | None
+    interval: CandleInterval | None
+    date_range: DateRange | None
+    warnings: list[WarningMessage]
+    exchange: str | None = None
+    chart_type: str | None = None
+    confidence: float | None = None
+    uncertain_fields: tuple[str, ...] = ()
+
+    @property
+    def missing_fields(self) -> list[str]:
+        missing: list[str] = []
+        if not self.symbol:
+            missing.append("symbol")
+        if self.interval is None:
+            missing.append("interval")
+        if self.date_range is None:
+            missing.append("date_range")
+        return missing
+
+
+class ChartMetadataExtractor:
+    """Extracts chart-identifying metadata before DB lookup.
+
+    The baseline implementation trusts structured fields from Spring first and
+    only uses lightweight text hints from prompt/filename as a fallback. Pixel
+    OCR can replace this class without changing the search pipeline.
+    """
+
+    def extract(
+        self,
+        request: AnalysisSearchRequest,
+        image_bytes: bytes | None = None,
+        image_filename: str | None = None,
+    ) -> ExtractedChartMetadata:
+        text_context = " ".join(
+            value
+            for value in (request.prompt_text, request.image_ref, image_filename)
+            if value
+        )
+        warnings = _image_quality_warnings(image_bytes)
+        return ExtractedChartMetadata(
+            symbol=request.symbol or _extract_symbol(text_context),
+            interval=request.interval or _extract_interval(text_context),
+            date_range=request.date_range or _extract_date_range(text_context),
+            warnings=warnings,
+        )
+
+
+class ImageCandleExtractor:
+    """Fallback extractor used only when DB OHLCV lookup misses.
+
+    A production implementation should detect candle bodies/wicks from pixels.
+    The base implementation intentionally returns no candles instead of
+    fabricating price data.
+    """
+
+    def extract_candles(
+        self,
+        metadata: ExtractedChartMetadata,
+        image_bytes: bytes | None,
+        target_window_size: int,
+    ) -> list[Candle]:
+        del metadata, image_bytes, target_window_size
+        return []
+
+
+@dataclass(frozen=True)
+class ImageExtractionQuality:
+    chart_region_detected: bool = False
+    candle_count_estimate: int | None = None
+    body_detection_ratio: float = 0.0
+    wick_detection_ratio: float = 0.0
+    quality_score: float = 0.0
+
+
+@dataclass(frozen=True)
+class ImageShapeExtractionResult:
+    points: list[CandleFeaturePoint]
+    quality: ImageExtractionQuality
+    warnings: list[WarningMessage]
+
+
+class ImageShapeExtractor:
+    """Extracts normalized candle-shape points from pixels.
+
+    The production OpenCV implementation should output normalized structural
+    points, not fabricated absolute OHLCV prices. Those points can feed the
+    same fixed-window embedding builder used by DB candles.
+    """
+
+    def extract_shape_points(
+        self,
+        metadata: ExtractedChartMetadata,
+        image_bytes: bytes | None,
+        target_window_size: int,
+    ) -> ImageShapeExtractionResult:
+        del metadata
+        if not image_bytes:
+            return _failed_shape_extraction("image bytes are missing")
+        try:
+            import cv2
+            import numpy as np
+        except Exception:
+            return _failed_shape_extraction("OpenCV is not installed")
+
+        image_array = np.frombuffer(image_bytes, dtype=np.uint8)
+        image = cv2.imdecode(image_array, cv2.IMREAD_COLOR)
+        if image is None:
+            return _failed_shape_extraction("OpenCV could not decode image")
+
+        points = _extract_colored_candle_points(cv2, np, image, target_window_size)
+        quality = ImageExtractionQuality(
+            chart_region_detected=bool(points),
+            candle_count_estimate=len(points) or None,
+            body_detection_ratio=min(1.0, len(points) / max(1, target_window_size)),
+            wick_detection_ratio=1.0 if points else 0.0,
+            quality_score=min(1.0, len(points) / max(1, target_window_size)),
+        )
+        if quality.quality_score < 0.35:
+            return ImageShapeExtractionResult(
+                points=[],
+                quality=quality,
+                warnings=[
+                    WarningMessage(
+                        code=WarningCode.IMAGE_CANDLE_EXTRACTION_FAILED,
+                        message=f"image shape extraction quality is low: {quality.quality_score:.2f}",
+                    )
+                ],
+            )
+        return ImageShapeExtractionResult(
+            points=points,
+            quality=quality,
+            warnings=[],
+        )
+
+
+def _failed_shape_extraction(message: str) -> ImageShapeExtractionResult:
+    return ImageShapeExtractionResult(
+        points=[],
+        quality=ImageExtractionQuality(),
+        warnings=[
+            WarningMessage(
+                code=WarningCode.IMAGE_CANDLE_EXTRACTION_FAILED,
+                message=message,
+            )
+        ],
+    )
+
+
+def _extract_colored_candle_points(cv2, np, image, target_window_size: int) -> list[CandleFeaturePoint]:
+    height, width = image.shape[:2]
+    hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
+
+    green_mask = cv2.inRange(hsv, np.array([35, 35, 35]), np.array([95, 255, 255]))
+    red_mask_low = cv2.inRange(hsv, np.array([0, 35, 35]), np.array([12, 255, 255]))
+    red_mask_high = cv2.inRange(hsv, np.array([160, 35, 35]), np.array([179, 255, 255]))
+    red_mask = cv2.bitwise_or(red_mask_low, red_mask_high)
+    candle_mask = cv2.bitwise_or(green_mask, red_mask)
+
+    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (2, 2))
+    candle_mask = cv2.morphologyEx(candle_mask, cv2.MORPH_CLOSE, kernel)
+    contours, _ = cv2.findContours(candle_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+
+    body_candidates: list[tuple[int, int, int, int, bool]] = []
+    min_body_width = max(2, width // 500)
+    min_body_height = max(3, height // 150)
+    max_body_width = max(6, width // max(8, target_window_size // 2))
+
+    for contour in contours:
+        x, y, w, h = cv2.boundingRect(contour)
+        if w < min_body_width or h < min_body_height or w > max_body_width:
+            continue
+        if y < height * 0.03 or y + h > height * 0.97:
+            continue
+        green_area = int(cv2.countNonZero(green_mask[y:y + h, x:x + w]))
+        red_area = int(cv2.countNonZero(red_mask[y:y + h, x:x + w]))
+        if green_area + red_area < max(3, w * h * 0.2):
+            continue
+        body_candidates.append((x, y, w, h, green_area >= red_area))
+
+    if not body_candidates:
+        return []
+
+    merged_bodies = _merge_nearby_bodies(body_candidates)
+    points: list[CandleFeaturePoint] = []
+    for x, y, w, h, is_bullish in merged_bodies:
+        x_start = max(0, x - max(1, w // 2))
+        x_end = min(width, x + w + max(1, w // 2))
+        column_mask = candle_mask[:, x_start:x_end]
+        ys = np.where(column_mask > 0)[0]
+        if len(ys) == 0:
+            wick_top = y
+            wick_bottom = y + h
+        else:
+            wick_top = int(max(0, ys.min()))
+            wick_bottom = int(min(height - 1, ys.max()))
+
+        body_top = y
+        body_bottom = y + h
+        total_range = max(1, wick_bottom - wick_top)
+        close_y = body_top if is_bullish else body_bottom
+        price_level = 1.0 - (close_y / max(1, height - 1))
+        signed_body_ratio = h / total_range
+        if not is_bullish:
+            signed_body_ratio *= -1
+
+        points.append(
+            CandleFeaturePoint(
+                price_level=float(price_level),
+                signed_body_ratio=_clamp(signed_body_ratio, -1.0, 1.0),
+                upper_wick_ratio=_clamp((body_top - wick_top) / total_range, 0.0, 1.0),
+                lower_wick_ratio=_clamp((wick_bottom - body_bottom) / total_range, 0.0, 1.0),
+            )
+        )
+
+    return points
+
+
+def _merge_nearby_bodies(
+    bodies: list[tuple[int, int, int, int, bool]]
+) -> list[tuple[int, int, int, int, bool]]:
+    sorted_bodies = sorted(bodies, key=lambda body: body[0])
+    merged: list[tuple[int, int, int, int, bool]] = []
+    for body in sorted_bodies:
+        if not merged:
+            merged.append(body)
+            continue
+        previous = merged[-1]
+        previous_center = previous[0] + previous[2] / 2
+        current_center = body[0] + body[2] / 2
+        if abs(current_center - previous_center) <= max(previous[2], body[2]):
+            merged[-1] = _merge_body(previous, body)
+        else:
+            merged.append(body)
+    return merged
+
+
+def _merge_body(
+    left: tuple[int, int, int, int, bool],
+    right: tuple[int, int, int, int, bool],
+) -> tuple[int, int, int, int, bool]:
+    x1 = min(left[0], right[0])
+    y1 = min(left[1], right[1])
+    x2 = max(left[0] + left[2], right[0] + right[2])
+    y2 = max(left[1] + left[3], right[1] + right[3])
+    return x1, y1, x2 - x1, y2 - y1, left[4]
+
+
+def _clamp(value: float, lower: float, upper: float) -> float:
+    return max(lower, min(upper, value))
+
+
+def _extract_symbol(text: str) -> str | None:
+    match = re.search(r"(?<![A-Z0-9])([A-Z]{2,12}USDT)(?![A-Z0-9])", text.upper())
+    return match.group(1) if match else None
+
+
+def _extract_interval(text: str) -> CandleInterval | None:
+    match = re.search(r"(?<![A-Za-z0-9])(1h|4h|1d|3d|1w)(?![A-Za-z0-9])", text, flags=re.IGNORECASE)
+    if not match:
+        return None
+    return CandleInterval(match.group(1).lower())
+
+
+def _extract_date_range(text: str) -> DateRange | None:
+    matches = re.findall(r"(?<!\d)(\d{4}-\d{2}-\d{2})(?!\d)", text)
+    if len(matches) < 2:
+        return None
+    start = datetime.fromisoformat(matches[0]).replace(tzinfo=timezone.utc)
+    end = datetime.fromisoformat(matches[1]).replace(tzinfo=timezone.utc)
+    if end <= start:
+        return None
+    return DateRange(start_time=start, end_time=end)
+
+
+def _image_quality_warnings(image_bytes: bytes | None) -> list[WarningMessage]:
+    if not image_bytes:
+        return []
+    dimensions = _detect_image_dimensions(image_bytes)
+    if dimensions is None:
+        return []
+    width, height = dimensions
+    if width < 640 or height < 360:
+        return [
+            WarningMessage(
+                code=WarningCode.LOW_IMAGE_QUALITY,
+                message=f"image resolution is low: {width}x{height}",
+            )
+        ]
+    return []
+
+
+def _detect_image_dimensions(image_bytes: bytes) -> tuple[int, int] | None:
+    if image_bytes.startswith(b"\x89PNG\r\n\x1a\n") and len(image_bytes) >= 24:
+        width = int.from_bytes(image_bytes[16:20], "big")
+        height = int.from_bytes(image_bytes[20:24], "big")
+        return width, height
+    if image_bytes.startswith(b"\xff\xd8"):
+        return _jpeg_dimensions(image_bytes)
+    return None
+
+
+def _jpeg_dimensions(image_bytes: bytes) -> tuple[int, int] | None:
+    index = 2
+    while index + 9 < len(image_bytes):
+        if image_bytes[index] != 0xFF:
+            index += 1
+            continue
+        marker = image_bytes[index + 1]
+        index += 2
+        if marker in {0xD8, 0xD9}:
+            continue
+        if index + 2 > len(image_bytes):
+            return None
+        length = int.from_bytes(image_bytes[index:index + 2], "big")
+        if marker in {0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF}:
+            if index + 7 > len(image_bytes):
+                return None
+            height = int.from_bytes(image_bytes[index + 3:index + 5], "big")
+            width = int.from_bytes(image_bytes[index + 5:index + 7], "big")
+            return width, height
+        index += length
+    return None

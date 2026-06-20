@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from datetime import datetime
 
-from app.domain.enums import CandleInterval, DistanceMetric
+from app.domain.enums import CandleInterval, DistanceMetric, SearchProfile
 
 
 SUPPORTED_WINDOW_SIZES = (12, 24, 48, 96)
@@ -28,7 +28,17 @@ class Candle:
 
 
 @dataclass(frozen=True)
+class CandleFeaturePoint:
+    price_level: float
+    signed_body_ratio: float
+    upper_wick_ratio: float
+    lower_wick_ratio: float
+    volume_ratio: float | None = None
+
+
+@dataclass(frozen=True)
 class SearchOptions:
+    search_profile: SearchProfile = SearchProfile.FIXED_WINDOW
     top_k: int = 1500
     distance_metric: DistanceMetric = DistanceMetric.L2
     min_quote_volume: float | None = None
@@ -48,8 +58,17 @@ class CandidateSegment:
     candidate_id: str
     symbol: str
     interval: CandleInterval
+    search_profile: SearchProfile
     window_size: int
     start_time: datetime
     end_time: datetime
     vector_distance: float
     candles: list[Candle]
+    market_type: str | None = None
+    price_change_pct: float | None = None
+    volatility: float | None = None
+    avg_quote_volume: float | None = None
+    max_quote_volume: float | None = None
+    total_quote_volume: float | None = None
+    volume_spike_ratio: float | None = None
+    volume_trend_slope: float | None = None

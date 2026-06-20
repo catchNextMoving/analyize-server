@@ -17,6 +17,10 @@ class Settings:
     database_password: str | None = None
     database_connect_timeout_seconds: int = 5
     search_repository_backend: str = "auto"
+    metadata_extractor_backend: str = "heuristic"
+    openai_api_key: str | None = None
+    openai_metadata_model: str = "gpt-5.5"
+    openai_request_timeout_seconds: int = 20
 
 
 def _csv_env(name: str, default: list[str]) -> list[str]:
@@ -39,6 +43,10 @@ def get_settings() -> Settings:
         database_password=_database_password(app_env),
         database_connect_timeout_seconds=int(_env("DATABASE_CONNECT_TIMEOUT_SECONDS", "5")),
         search_repository_backend=_env("SEARCH_REPOSITORY_BACKEND", "auto"),
+        metadata_extractor_backend=_env("METADATA_EXTRACTOR_BACKEND", "heuristic"),
+        openai_api_key=_env("OPENAI_API_KEY"),
+        openai_metadata_model=_env("OPENAI_METADATA_MODEL", "gpt-5.5"),
+        openai_request_timeout_seconds=int(_env("OPENAI_REQUEST_TIMEOUT_SECONDS", "20")),
     )
 
 

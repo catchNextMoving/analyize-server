@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from app.domain.enums import CandleInterval
+from app.domain.enums import CandleInterval, SearchProfile
 from app.domain.models import CandidateSegment, Candle, FEATURE_VERSION, SearchOptions, WindowFeature
 from app.features.candle_window import build_candle_window_feature
 from app.repositories.postgres import PostgresConnectionFactory
@@ -17,6 +17,10 @@ class CandidateSearchRepository:
         options: SearchOptions,
     ) -> list[CandidateSegment]:
         raise NotImplementedError
+
+
+class FeatureTableNotFoundError(RuntimeError):
+    pass
 
 
 class InMemoryCandidateSearchRepository(CandidateSearchRepository):
@@ -66,11 +70,13 @@ class InMemoryCandidateSearchRepository(CandidateSearchRepository):
             candidate_id=candidate_id,
             symbol=symbol,
             interval=interval,
+            search_profile=SearchProfile.FIXED_WINDOW,
             window_size=window_size,
             start_time=candles[0].open_time,
             end_time=candles[-1].close_time,
             vector_distance=0.0,
             candles=candles,
+            market_type="USD_M_FUTURES",
         )
 
     def _with_distance(
@@ -83,11 +89,13 @@ class InMemoryCandidateSearchRepository(CandidateSearchRepository):
             candidate_id=candidate.candidate_id,
             symbol=candidate.symbol,
             interval=candidate.interval,
+            search_profile=candidate.search_profile,
             window_size=candidate.window_size,
             start_time=candidate.start_time,
             end_time=candidate.end_time,
             vector_distance=l2_distance(query_feature.vector, feature.vector),
             candles=candidate.candles,
+            market_type=candidate.market_type,
         )
 
 
@@ -127,11 +135,19 @@ class PostgresCandidateSearchRepository(CandidateSearchRepository):
         sql = f"""
             select
                 market_symbol_id,
+                market_type,
                 symbol,
                 interval_code,
                 window_size,
                 window_start_time,
                 window_end_time,
+                price_change_pct,
+                volatility,
+                avg_quote_volume,
+                max_quote_volume,
+                total_quote_volume,
+                volume_spike_ratio,
+                volume_trend_slope,
                 embedding <-> %s::vector as vector_distance
             from {table_name}
             where {" and ".join(conditions)}
@@ -148,7 +164,12 @@ class PostgresCandidateSearchRepository(CandidateSearchRepository):
         ]
 
         with self.connection_factory.connect() as connection:
-            rows = connection.execute(sql, tuple(params)).fetchall()
+            try:
+                rows = connection.execute(sql, tuple(params)).fetchall()
+            except Exception as exc:
+                if getattr(exc, "sqlstate", None) == "42P01":
+                    raise FeatureTableNotFoundError(table_name) from exc
+                raise
             candidates = [self._row_to_candidate(connection, row) for row in rows]
             return [candidate for candidate in candidates if candidate.candles]
 
@@ -167,20 +188,29 @@ class PostgresCandidateSearchRepository(CandidateSearchRepository):
             ),
             symbol=row["symbol"],
             interval=CandleInterval(row["interval_code"]),
+            search_profile=SearchProfile.FIXED_WINDOW,
             window_size=row["window_size"],
             start_time=row["window_start_time"],
             end_time=row["window_end_time"],
             vector_distance=float(row["vector_distance"]),
             candles=candles,
+            market_type=row.get("market_type"),
+            price_change_pct=_optional_float(row.get("price_change_pct")),
+            volatility=_optional_float(row.get("volatility")),
+            avg_quote_volume=_optional_float(row.get("avg_quote_volume")),
+            max_quote_volume=_optional_float(row.get("max_quote_volume")),
+            total_quote_volume=_optional_float(row.get("total_quote_volume")),
+            volume_spike_ratio=_optional_float(row.get("volume_spike_ratio")),
+            volume_trend_slope=_optional_float(row.get("volume_trend_slope")),
         )
 
 
 def _feature_table_name(window_size: int) -> str:
     return {
-        12: "chart_window_feature_12",
-        24: "chart_window_feature_24",
-        48: "chart_window_feature_48",
-        96: "chart_window_feature_96",
+        12: "chart_window_feature_fixed_12",
+        24: "chart_window_feature_fixed_24",
+        48: "chart_window_feature_fixed_48",
+        96: "chart_window_feature_fixed_96",
     }[window_size]
 
 
@@ -228,3 +258,9 @@ def _fetch_candidate_candles(
         )
         for row in rows
     ]
+
+
+def _optional_float(value: Any) -> float | None:
+    if value is None:
+        return None
+    return float(value)
