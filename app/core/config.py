@@ -34,6 +34,35 @@ def _csv_env(name: str, default: list[str]) -> list[str]:
     return [item.strip() for item in value.split(",") if item.strip()]
 
 
+def _int_env(name: str, default: str, min_value: int | None = None) -> int:
+    raw_value = _env(name, default)
+    try:
+        value = int(raw_value or default)
+    except ValueError as exc:
+        raise ValueError(f"{name} must be an integer") from exc
+    if min_value is not None and value < min_value:
+        raise ValueError(f"{name} must be greater than or equal to {min_value}")
+    return value
+
+
+def _float_env(
+    name: str,
+    default: str,
+    min_value: float | None = None,
+    max_value: float | None = None,
+) -> float:
+    raw_value = _env(name, default)
+    try:
+        value = float(raw_value or default)
+    except ValueError as exc:
+        raise ValueError(f"{name} must be a number") from exc
+    if min_value is not None and value < min_value:
+        raise ValueError(f"{name} must be greater than or equal to {min_value}")
+    if max_value is not None and value > max_value:
+        raise ValueError(f"{name} must be less than or equal to {max_value}")
+    return value
+
+
 @lru_cache
 def get_settings() -> Settings:
     app_env = _env("APP_ENV", "local")
@@ -45,16 +74,16 @@ def get_settings() -> Settings:
         database_url=_database_url(app_env),
         database_username=_database_username(app_env),
         database_password=_database_password(app_env),
-        database_connect_timeout_seconds=int(_env("DATABASE_CONNECT_TIMEOUT_SECONDS", "5")),
+        database_connect_timeout_seconds=_int_env("DATABASE_CONNECT_TIMEOUT_SECONDS", "5", min_value=1),
         search_repository_backend=_env("SEARCH_REPOSITORY_BACKEND", "auto"),
         metadata_extractor_backend=_env("METADATA_EXTRACTOR_BACKEND", "heuristic"),
         openai_api_key=_env("OPENAI_API_KEY"),
         openai_metadata_model=_env("OPENAI_METADATA_MODEL", "gpt-5.5"),
-        openai_request_timeout_seconds=int(_env("OPENAI_REQUEST_TIMEOUT_SECONDS", "20")),
+        openai_request_timeout_seconds=_int_env("OPENAI_REQUEST_TIMEOUT_SECONDS", "20", min_value=1),
         openai_metadata_timezone=_env("OPENAI_METADATA_TIMEZONE", "Asia/Seoul"),
-        db_min_coverage_ratio=float(_env("DB_MIN_COVERAGE_RATIO", "0.8")),
-        db_allowed_recent_missing_intervals=int(_env("DB_ALLOWED_RECENT_MISSING_INTERVALS", "2")),
-        db_start_tolerance_intervals=int(_env("DB_START_TOLERANCE_INTERVALS", "2")),
+        db_min_coverage_ratio=_float_env("DB_MIN_COVERAGE_RATIO", "0.8", min_value=0.0, max_value=1.0),
+        db_allowed_recent_missing_intervals=_int_env("DB_ALLOWED_RECENT_MISSING_INTERVALS", "2", min_value=0),
+        db_start_tolerance_intervals=_int_env("DB_START_TOLERANCE_INTERVALS", "2", min_value=0),
     )
 
 

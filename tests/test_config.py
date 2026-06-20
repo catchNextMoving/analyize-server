@@ -1,3 +1,5 @@
+import pytest
+
 from app.core.config import get_settings
 
 
@@ -28,3 +30,19 @@ def test_search_database_environment_takes_precedence(monkeypatch) -> None:
     assert settings.database_url == "postgresql://localhost:5433/search"
     assert settings.database_username == "search_user"
     assert settings.database_password == "search_password"
+
+
+def test_settings_rejects_invalid_integer_environment(monkeypatch) -> None:
+    monkeypatch.setenv("DATABASE_CONNECT_TIMEOUT_SECONDS", "not-a-number")
+    get_settings.cache_clear()
+
+    with pytest.raises(ValueError, match="DATABASE_CONNECT_TIMEOUT_SECONDS must be an integer"):
+        get_settings()
+
+
+def test_settings_rejects_out_of_range_coverage_ratio(monkeypatch) -> None:
+    monkeypatch.setenv("DB_MIN_COVERAGE_RATIO", "1.5")
+    get_settings.cache_clear()
+
+    with pytest.raises(ValueError, match="DB_MIN_COVERAGE_RATIO must be less than or equal to 1.0"):
+        get_settings()

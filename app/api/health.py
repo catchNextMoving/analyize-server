@@ -1,4 +1,6 @@
 from fastapi import APIRouter
+from fastapi import status
+from fastapi.responses import JSONResponse
 
 from app.core.config import get_settings
 from app.repositories.postgres import PostgresConnectionFactory
@@ -16,8 +18,8 @@ async def health_check() -> dict[str, str]:
     }
 
 
-@router.get("/health/readiness")
-async def readiness_check() -> dict[str, str]:
+@router.get("/health/readiness", response_model=None)
+async def readiness_check():
     settings = get_settings()
     if not settings.database_url:
         return {
@@ -30,11 +32,14 @@ async def readiness_check() -> dict[str, str]:
         with PostgresConnectionFactory(settings).connect() as connection:
             connection.execute("select 1").fetchone()
     except Exception:
-        return {
-            "status": "failed",
-            "service": settings.app_name,
-            "database": "unreachable",
-        }
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={
+                "status": "failed",
+                "service": settings.app_name,
+                "database": "unreachable",
+            },
+        )
 
     return {
         "status": "ok",

@@ -116,6 +116,36 @@ def test_analysis_search_requires_search_profile_for_search(monkeypatch) -> None
     assert body["warnings"][0]["code"] == "invalid_search_option"
 
 
+def test_analysis_search_rejects_unsupported_cosine_distance_metric(monkeypatch) -> None:
+    monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
+    get_settings.cache_clear()
+    client = TestClient(create_app())
+
+    response = client.post(
+        "/api/v1/analysis/search",
+        json={
+            "request_id": "req-cosine",
+            "symbol": "BTCUSDT",
+            "interval": "1h",
+            "date_range": {
+                "start_time": "2024-01-01T00:00:00+00:00",
+                "end_time": "2024-01-03T00:00:00+00:00",
+            },
+            "search_options": {
+                "search_profile": "fixed_window",
+                "window_size": 48,
+                "distance_metric": "cosine",
+            },
+        },
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "invalid_request"
+    assert body["warnings"][0]["code"] == "invalid_search_option"
+    assert "future experiments" in body["warnings"][0]["message"]
+
+
 def test_analysis_search_applies_metadata_filters_with_fixture_adapters(monkeypatch) -> None:
     monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
     get_settings.cache_clear()
