@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.core.config import get_settings
@@ -36,6 +37,38 @@ def test_analysis_search_needs_clarification_when_metadata_is_missing(monkeypatc
     body = response.json()
     assert body["status"] == "needs_clarification"
     assert body["missing_fields"] == ["symbol", "interval", "date_range"]
+
+
+def test_analysis_search_uses_prompt_intent_before_missing_metadata_check(monkeypatch) -> None:
+    monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
+    get_settings.cache_clear()
+    client = TestClient(create_app())
+
+    response = client.post(
+        "/api/v1/analysis/search",
+        json={
+            "request_id": "req-intent-service",
+            "prompt_text": "BTC 1시간봉에서 선물만 보고 ETH는 제외, 거래량 모양도 비슷한 구간",
+            "date_range": {
+                "start_time": "2024-01-01T00:00:00+00:00",
+                "end_time": "2024-01-03T00:00:00+00:00",
+            },
+            "search_options": {
+                "search_profile": "fixed_window",
+                "window_size": 48,
+                "top_k": 3,
+            },
+        },
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "ok"
+    assert body["query"]["symbol"] == "BTCUSDT"
+    assert body["query"]["interval"] == "1h"
+    assert body["search_options"]["filters"]["market_types"] == ["USD_M_FUTURES"]
+    assert body["search_options"]["filters"]["exclude_symbols"] == ["ETHUSDT"]
+    assert body["search_options"]["rerank_weights"]["volume_pattern"] == 0.3
 
 
 def test_analysis_search_returns_ranked_candidates_with_fixture_adapters(monkeypatch) -> None:
@@ -77,7 +110,7 @@ def test_analysis_search_returns_ranked_candidates_with_fixture_adapters(monkeyp
         "search_profile": "fixed_window",
         "window_size": 48,
         "distance_metric": "l2",
-        "feature_version": "embedding_v1",
+        "feature_version": "chart-window-v1",
     }
     assert len(body["results"]) == 3
     assert body["results"][0]["rank"] == 1
@@ -144,6 +177,116 @@ def test_analysis_search_rejects_unsupported_cosine_distance_metric(monkeypatch)
     assert body["status"] == "invalid_request"
     assert body["warnings"][0]["code"] == "invalid_search_option"
     assert "future experiments" in body["warnings"][0]["message"]
+
+
+def test_analysis_search_rejects_ambiguous_volume_candidate_filter(monkeypatch) -> None:
+    monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
+    get_settings.cache_clear()
+    client = TestClient(create_app())
+
+    response = client.post(
+        "/api/v1/analysis/search",
+        json={
+            "request_id": "req-volume-filter",
+            "symbol": "BTCUSDT",
+            "interval": "1h",
+            "date_range": {
+                "start_time": "2024-01-01T00:00:00+00:00",
+                "end_time": "2024-01-03T00:00:00+00:00",
+            },
+            "search_options": {
+                "search_profile": "fixed_window",
+                "window_size": 48,
+                "filters": {
+                    "min_quote_volume": 1000000,
+                },
+            },
+        },
+    )
+
+    assert response.status_code == 422
+
+
+def test_analysis_search_accepts_quote_volume_candidate_filters(monkeypatch) -> None:
+    monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
+    get_settings.cache_clear()
+    client = TestClient(create_app())
+
+    response = client.post(
+        "/api/v1/analysis/search",
+        json={
+            "request_id": "req-volume-filter-ok",
+            "symbol": "BTCUSDT",
+            "interval": "1h",
+            "date_range": {
+                "start_time": "2024-01-01T00:00:00+00:00",
+                "end_time": "2024-01-03T00:00:00+00:00",
+            },
+            "search_options": {
+                "search_profile": "fixed_window",
+                "window_size": 48,
+                "top_k": 3,
+                "filters": {
+                    "min_avg_quote_volume": 0,
+                    "min_max_quote_volume": 0,
+                    "min_total_quote_volume": 0,
+                    "min_volume_spike_ratio": 0,
+                },
+            },
+        },
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "ok"
+    assert body["results"]
+    assert body["results"][0]["metadata"]["avg_quote_volume"] is not None
+    assert body["search_options"]["filters"]["min_total_quote_volume"] == 0
+
+
+@pytest.mark.parametrize(
+    ("filter_name", "filter_value"),
+    [
+        ("min_avg_quote_volume", 1_000_000_000),
+        ("min_max_quote_volume", 1_000_000_000),
+        ("min_total_quote_volume", 1_000_000_000_000),
+        ("min_volume_spike_ratio", 100),
+    ],
+)
+def test_analysis_search_applies_quote_volume_candidate_filters(
+    monkeypatch,
+    filter_name: str,
+    filter_value: float,
+) -> None:
+    monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
+    get_settings.cache_clear()
+    client = TestClient(create_app())
+
+    response = client.post(
+        "/api/v1/analysis/search",
+        json={
+            "request_id": f"req-{filter_name}",
+            "symbol": "BTCUSDT",
+            "interval": "1h",
+            "date_range": {
+                "start_time": "2024-01-01T00:00:00+00:00",
+                "end_time": "2024-01-03T00:00:00+00:00",
+            },
+            "search_options": {
+                "search_profile": "fixed_window",
+                "window_size": 48,
+                "top_k": 3,
+                "filters": {
+                    filter_name: filter_value,
+                },
+            },
+        },
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "not_found"
+    assert body["warnings"][0]["code"] == "low_candidate_count"
 
 
 def test_analysis_search_applies_metadata_filters_with_fixture_adapters(monkeypatch) -> None:

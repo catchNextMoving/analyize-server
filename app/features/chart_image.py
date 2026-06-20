@@ -126,6 +126,8 @@ class ImageShapeExtractor:
         points = _extract_binned_candle_points(cv2, np, image, target_window_size)
         if not points:
             points = _extract_colored_candle_points(cv2, np, image, target_window_size)
+        if not points:
+            points = _extract_monochrome_candle_points(cv2, np, image, target_window_size)
         quality = ImageExtractionQuality(
             chart_region_detected=bool(points),
             candle_count_estimate=len(points) or None,
@@ -152,11 +154,7 @@ class ImageShapeExtractor:
 
 
 def _extract_binned_candle_points(cv2, np, image, target_window_size: int) -> list[CandleFeaturePoint]:
-    height, width = image.shape[:2]
-    y_start = int(height * 0.34)
-    y_end = int(height * 0.69)
-    x_start = int(width * 0.02)
-    x_end = int(width * 0.86)
+    y_start, y_end, x_start, x_end = _detect_chart_region(cv2, np, image, target_window_size)
     if y_end <= y_start or x_end <= x_start:
         return []
 
@@ -216,6 +214,50 @@ def _extract_binned_candle_points(cv2, np, image, target_window_size: int) -> li
     if valid_count < max(3, target_window_size // 8):
         return []
     return _fill_missing_feature_points(raw_points)
+
+
+def _detect_chart_region(cv2, np, image, target_window_size: int) -> tuple[int, int, int, int]:
+    height, width = image.shape[:2]
+    fallback = (
+        int(height * 0.34),
+        int(height * 0.69),
+        int(width * 0.02),
+        int(width * 0.86),
+    )
+    green_mask, red_mask = _colored_candle_masks(cv2, np, image, saturation_floor=20, value_floor=20)
+    candle_mask = cv2.bitwise_or(green_mask, red_mask)
+    candle_mask[: int(height * 0.05), :] = 0
+    candle_mask[int(height * 0.90) :, :] = 0
+    candle_mask[:, int(width * 0.94) :] = 0
+    candle_mask = _remove_large_overlay_components(cv2, np, candle_mask, target_window_size)
+    ys, xs = np.where(candle_mask > 0)
+    if len(xs) < max(20, target_window_size // 2):
+        return fallback
+
+    x_min = int(np.percentile(xs, 1))
+    x_max = int(np.percentile(xs, 99))
+    y_min = int(np.percentile(ys, 1))
+    y_max = int(np.percentile(ys, 99))
+    if x_max - x_min < width * 0.20 or y_max - y_min < height * 0.10:
+        return fallback
+
+    x_margin = max(4, int((x_max - x_min) * 0.04))
+    y_margin = max(4, int((y_max - y_min) * 0.10))
+    return (
+        max(0, y_min - y_margin),
+        min(height, y_max + y_margin + 1),
+        max(0, x_min - x_margin),
+        min(width, x_max + x_margin + 1),
+    )
+
+
+def _colored_candle_masks(cv2, np, image, saturation_floor: int = 25, value_floor: int = 25):
+    hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
+    green_mask = cv2.inRange(hsv, np.array([35, saturation_floor, value_floor]), np.array([95, 255, 255]))
+    red_mask_low = cv2.inRange(hsv, np.array([0, saturation_floor, value_floor]), np.array([15, 255, 255]))
+    red_mask_high = cv2.inRange(hsv, np.array([155, saturation_floor, value_floor]), np.array([179, 255, 255]))
+    red_mask = cv2.bitwise_or(red_mask_low, red_mask_high)
+    return green_mask, red_mask
 
 
 def _remove_large_overlay_components(cv2, np, mask, target_window_size: int):
@@ -360,6 +402,100 @@ def _extract_colored_candle_points(cv2, np, image, target_window_size: int) -> l
         )
 
     return points
+
+
+def _extract_monochrome_candle_points(cv2, np, image, target_window_size: int) -> list[CandleFeaturePoint]:
+    y_start, y_end, x_start, x_end = _detect_monochrome_chart_region(image)
+    crop = image[y_start:y_end, x_start:x_end]
+    if crop.size == 0:
+        return []
+
+    crop_height, crop_width = crop.shape[:2]
+    gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+    blurred = cv2.GaussianBlur(gray, (3, 3), 0)
+    edges = cv2.Canny(blurred, 40, 120)
+    dark_mask = cv2.inRange(gray, 0, 90)
+    light_mask = cv2.inRange(gray, 165, 255)
+    foreground_mask = _sparse_monochrome_foreground(cv2, dark_mask, light_mask)
+    candle_mask = cv2.bitwise_or(edges, foreground_mask)
+    candle_mask = _remove_large_overlay_components(cv2, np, candle_mask, target_window_size)
+
+    bin_width = max(1, crop_width / target_window_size)
+    raw_points: list[CandleFeaturePoint | None] = []
+    valid_count = 0
+    previous_price_level: float | None = None
+    for index in range(target_window_size):
+        left = int(round(index * bin_width))
+        right = min(crop_width, int(round((index + 1) * bin_width)))
+        if right <= left:
+            right = min(crop_width, left + 1)
+        mask_slice = candle_mask[:, left:right]
+        ys, xs = np.where(mask_slice > 0)
+        if len(ys) < 3:
+            raw_points.append(None)
+            continue
+
+        wick_top = int(np.min(ys))
+        wick_bottom = int(np.max(ys))
+        column_density = np.sum(mask_slice > 0, axis=1)
+        dense_threshold = max(1, int(np.percentile(column_density[column_density > 0], 65)))
+        body_rows = np.where(column_density >= dense_threshold)[0]
+        if len(body_rows) < 2:
+            body_top = int(np.percentile(ys, 25))
+            body_bottom = int(np.percentile(ys, 75))
+        else:
+            body_top = int(np.min(body_rows))
+            body_bottom = int(np.max(body_rows))
+
+        total_range = max(1, wick_bottom - wick_top)
+        center_y = (body_top + body_bottom) / 2
+        price_level = 1.0 - (center_y / max(1, crop_height - 1))
+        inferred_sign = 0.0
+        if previous_price_level is not None:
+            inferred_sign = 1.0 if price_level >= previous_price_level else -1.0
+        previous_price_level = price_level
+
+        raw_points.append(
+            CandleFeaturePoint(
+                price_level=float(price_level),
+                signed_body_ratio=_clamp(inferred_sign * ((body_bottom - body_top) / total_range), -1.0, 1.0),
+                upper_wick_ratio=_clamp((body_top - wick_top) / total_range, 0.0, 1.0),
+                lower_wick_ratio=_clamp((wick_bottom - body_bottom) / total_range, 0.0, 1.0),
+            )
+        )
+        valid_count += 1
+
+    if valid_count < max(3, target_window_size // 8):
+        return []
+    return _fill_missing_feature_points(raw_points)
+
+
+def _detect_monochrome_chart_region(image) -> tuple[int, int, int, int]:
+    height, width = image.shape[:2]
+    return (
+        int(height * 0.20),
+        int(height * 0.82),
+        int(width * 0.02),
+        int(width * 0.94),
+    )
+
+
+def _sparse_monochrome_foreground(cv2, dark_mask, light_mask):
+    total_pixels = dark_mask.shape[0] * dark_mask.shape[1]
+    dark_count = cv2.countNonZero(dark_mask)
+    light_count = cv2.countNonZero(light_mask)
+    candidates = []
+    for mask, count in ((dark_mask, dark_count), (light_mask, light_count)):
+        density = count / max(1, total_pixels)
+        if 0.001 <= density <= 0.25:
+            candidates.append((density, mask))
+    if candidates:
+        return min(candidates, key=lambda item: item[0])[1]
+    if dark_count and dark_count <= light_count:
+        return dark_mask
+    if light_count and light_count < total_pixels * 0.5:
+        return light_mask
+    return dark_mask
 
 
 def _merge_nearby_bodies(

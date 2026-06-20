@@ -1,0 +1,88 @@
+import pytest
+
+from app.domain.enums import CandleInterval
+from app.features.chart_image import ExtractedChartMetadata, ImageShapeExtractor
+from app.schemas.analysis import DateRange
+
+
+cv2 = pytest.importorskip("cv2")
+np = pytest.importorskip("numpy")
+
+
+def test_image_shape_extractor_detects_colored_chart_region() -> None:
+    image = np.zeros((420, 760, 3), dtype=np.uint8)
+    image[:] = (18, 18, 18)
+    _draw_colored_candles(image, count=24)
+
+    result = ImageShapeExtractor().extract_shape_points(
+        metadata=_metadata(),
+        image_bytes=_encode_jpeg(image),
+        target_window_size=24,
+    )
+
+    assert len(result.points) == 24
+    assert result.quality.chart_region_detected is True
+    assert result.quality.quality_score >= 0.9
+
+
+def test_image_shape_extractor_falls_back_to_monochrome_candles() -> None:
+    image = np.full((420, 760, 3), 245, dtype=np.uint8)
+    _draw_monochrome_candles(image, count=24)
+
+    result = ImageShapeExtractor().extract_shape_points(
+        metadata=_metadata(),
+        image_bytes=_encode_jpeg(image),
+        target_window_size=24,
+    )
+
+    assert len(result.points) == 24
+    assert result.quality.chart_region_detected is True
+    assert result.quality.quality_score >= 0.9
+
+
+def _draw_colored_candles(image, count: int) -> None:
+    height, width = image.shape[:2]
+    x_start = int(width * 0.12)
+    x_step = int(width * 0.72 / count)
+    for index in range(count):
+        center_x = x_start + index * x_step
+        body_top = int(height * (0.62 - index * 0.006))
+        body_bottom = body_top + 18 + index % 5
+        wick_top = body_top - 16
+        wick_bottom = body_bottom + 14
+        color = (80, 210, 80) if index % 2 == 0 else (70, 70, 220)
+        cv2.line(image, (center_x, wick_top), (center_x, wick_bottom), color, 2)
+        cv2.rectangle(image, (center_x - 4, body_top), (center_x + 4, body_bottom), color, -1)
+
+
+def _draw_monochrome_candles(image, count: int) -> None:
+    height, width = image.shape[:2]
+    x_start = int(width * 0.10)
+    x_step = int(width * 0.78 / count)
+    for index in range(count):
+        center_x = x_start + index * x_step
+        body_top = int(height * (0.58 - index * 0.004))
+        body_bottom = body_top + 16 + index % 4
+        wick_top = body_top - 14
+        wick_bottom = body_bottom + 12
+        color = (30, 30, 30)
+        cv2.line(image, (center_x, wick_top), (center_x, wick_bottom), color, 2)
+        cv2.rectangle(image, (center_x - 4, body_top), (center_x + 4, body_bottom), color, -1)
+
+
+def _encode_jpeg(image) -> bytes:
+    ok, buffer = cv2.imencode(".jpg", image)
+    assert ok
+    return buffer.tobytes()
+
+
+def _metadata() -> ExtractedChartMetadata:
+    return ExtractedChartMetadata(
+        symbol="BTCUSDT",
+        interval=CandleInterval.ONE_HOUR,
+        date_range=DateRange(
+            start_time="2024-01-01T00:00:00+00:00",
+            end_time="2024-01-02T00:00:00+00:00",
+        ),
+        warnings=[],
+    )

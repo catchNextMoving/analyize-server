@@ -18,8 +18,10 @@ class Settings:
     database_connect_timeout_seconds: int = 5
     search_repository_backend: str = "auto"
     metadata_extractor_backend: str = "heuristic"
+    search_intent_resolver_backend: str = "heuristic"
     openai_api_key: str | None = None
     openai_metadata_model: str = "gpt-5.5"
+    openai_intent_model: str = "gpt-5.5"
     openai_request_timeout_seconds: int = 20
     openai_metadata_timezone: str = "Asia/Seoul"
     db_min_coverage_ratio: float = 0.8
@@ -77,8 +79,10 @@ def get_settings() -> Settings:
         database_connect_timeout_seconds=_int_env("DATABASE_CONNECT_TIMEOUT_SECONDS", "5", min_value=1),
         search_repository_backend=_env("SEARCH_REPOSITORY_BACKEND", "auto"),
         metadata_extractor_backend=_env("METADATA_EXTRACTOR_BACKEND", "heuristic"),
+        search_intent_resolver_backend=_env("SEARCH_INTENT_RESOLVER_BACKEND", "heuristic"),
         openai_api_key=_env("OPENAI_API_KEY"),
         openai_metadata_model=_env("OPENAI_METADATA_MODEL", "gpt-5.5"),
+        openai_intent_model=_env("OPENAI_INTENT_MODEL", _env("OPENAI_METADATA_MODEL", "gpt-5.5") or "gpt-5.5"),
         openai_request_timeout_seconds=_int_env("OPENAI_REQUEST_TIMEOUT_SECONDS", "20", min_value=1),
         openai_metadata_timezone=_env("OPENAI_METADATA_TIMEZONE", "Asia/Seoul"),
         db_min_coverage_ratio=_float_env("DB_MIN_COVERAGE_RATIO", "0.8", min_value=0.0, max_value=1.0),

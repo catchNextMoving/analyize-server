@@ -251,12 +251,12 @@ raw_window_size 384 -> embedding_resolution 48
 
 These values are examples only. `MULTI_SCALE` is not a feature that compares only a specific raw window pair, such as a 40-candle query against a 192-candle candidate. Its purpose is to find structurally similar patterns regardless of time-axis length for any query chart.
 
-Actual search runs against the full candidate original-window length list configured in `candidateRawWindowSizes`. This list is not limited to lengths similar to the query; it uses the raw window grid defined by operating policy.
+Actual search runs against the full candidate original-window length list configured in `candidate_raw_window_sizes`. This list is not limited to lengths similar to the query; it uses the raw window grid defined by operating policy.
 
 ```text
-queryRawWindowSize = actual original candle count of the query
-candidateRawWindowSizes = full raw_window_size candidate list searched by MULTI_SCALE
-embeddingResolution = resampled length used to compare different raw_window_size values in the same vector dimension
+query_raw_window_size = actual original candle count of the query
+candidate_raw_window_sizes = full raw_window_size candidate list searched by MULTI_SCALE
+embedding_resolution = resampled length used to compare different raw_window_size values in the same vector dimension
 ```
 
 `MULTI_SCALE` does not reuse `FIXED_WINDOW` tables/indexes. It uses separate feature tables and HNSW indexes. The vector dimension is determined by `embedding_resolution * per_candle_feature_count`.
@@ -391,16 +391,18 @@ chart_window_feature_multiscale_er48_1h   -> HNSW index
 ...
 ```
 
-Stage 1 search is candidate retrieval rather than final ranking, so fetch a generous `topK`.
+Stage 1 search is candidate retrieval rather than final ranking, so fetch a generous `top_k`.
 
 ```text
-topK candidates:
+top_k candidates:
 experiment between 500 and 3000
 ```
 
 ## 9. Metadata Filter
 
-Handle volume, quote volume, time range, and symbol conditions through metadata filters, not embeddings.
+Handle time range, market type, symbol, and volume/quote-volume conditions through metadata filters, not embeddings.
+
+Volume/quote-volume hard filters are applied during primary candidate search from feature-table metadata. Temporal volume-shape similarity is not a hard filter; it is handled by second-stage DB OHLCV reranking through the `volume_pattern` score.
 
 Summary values to store in the feature table:
 
@@ -426,36 +428,92 @@ volume_spike_ratio
 volume_trend_slope
 ```
 
-Example conditions:
+MVP candidate-search condition examples:
 
 ```text
-quote volume of at least 10 billion KRW
 only the most recent 1 year
 exclude specific symbols
-only windows with volume spikes
+search USD_M_FUTURES only
+average quote volume >= 1,000,000
+total window quote volume >= 10,000,000
+volume spike ratio >= 2.0
 ```
+
+`quote_volume` is denominated in the market quote asset. For example, `BTCUSDT` is USDT-denominated; KRW-denominated natural-language amounts require a separate FX conversion policy.
 
 ## 10. Natural Language / Settings Handling
 
-Natural language and UI settings are converted into a search option object.
+User input is not only a chart image. It also includes the natural-language prompt, UI settings, and context known by the Spring API. The core search logic in the Search Engine Server does not use natural language as direct execution criteria. An input-interpretation stage first converts natural language, settings, and context into normalized `SearchOption` values and supplemental metadata. The rest of the search pipeline runs only from those structured values.
+
+Responsibilities of the input-interpretation stage:
+
+```text
+chart image
+prompt_text
+UI/search settings
+Spring API context
+-> supplement symbol / interval / date_range
+-> determine search_profile / window_size / top_k
+-> extract hard filter conditions
+-> determine reranking intent and score weights
+-> create or supplement AnalysisSearchRequest.search_options
+```
+
+Natural-language conditions are separated into two categories.
+
+```text
+hard filters
+  Explicit conditions that can safely remove candidates.
+  Examples: only a specific market_type, exclude symbols, only the most recent 1 year, quote-volume floor, volume-spike floor.
+  These are applied through feature-table metadata columns or candidate-metadata SQL conditions.
+
+reranking intent / weights
+  Preferences that should influence final ordering rather than remove candidates.
+  Examples: price shape is important, wick position is important, volume shape should be similar, volatility should be similar.
+  These are reflected through second-stage reranking score component weights.
+```
+
+Examples:
+
+```text
+"Find only windows where quote volume exploded"
+-> hard filter: min_total_quote_volume or min_volume_spike_ratio
+
+"Find windows with a similar volume shape too"
+-> increase rerank_weights.volume_pattern
+
+"Find windows that rose similarly with a volume spike at the end"
+-> hard filter: min_volume_spike_ratio
+-> reranking intent: increase price_shape + volume_pattern + volatility weights
+
+"Search only the last 1 year and exclude BTC"
+-> hard filter: start_time_from, exclude_symbols
+```
+
+In the current MVP implementation, volume/quote-volume hard filters are supported as `min_avg_quote_volume`, `min_max_quote_volume`, `min_total_quote_volume`, and `min_volume_spike_ratio`. `volume_trend_slope` remains result metadata and a future refinement candidate. Temporal volume-shape similarity is handled by `volume_pattern` reranking.
 
 `FIXED_WINDOW` example:
 
 ```json
 {
-  "searchProfile": "fixed_window",
+  "search_profile": "fixed_window",
   "interval": "1h",
-  "windowSize": 48,
-  "distanceMetric": "l2",
-  "topK": 1500,
+  "window_size": 48,
+  "distance_metric": "l2",
+  "top_k": 1500,
   "filters": {
-    "minMaxQuoteVolume": 10000000000
+    "market_types": ["USD_M_FUTURES"],
+    "exclude_symbols": [],
+    "min_avg_quote_volume": null,
+    "min_max_quote_volume": null,
+    "min_total_quote_volume": null,
+    "min_volume_spike_ratio": null
   },
-  "rerankWeights": {
-    "priceShape": 0.3,
-    "candleShape": 0.3,
+  "rerank_weights": {
+    "price_shape": 0.3,
+    "candle_shape": 0.3,
     "wick": 0.2,
-    "volumePattern": 0.15,
+    "volume_pattern": 0.15,
     "volatility": 0.05
   }
 }
@@ -465,23 +523,28 @@ Natural language and UI settings are converted into a search option object.
 
 ```json
 {
-  "searchProfile": "multi_scale",
+  "search_profile": "multi_scale",
   "interval": "1h",
-  "queryRawWindowSize": 40,
-  "embeddingResolution": 48,
-  "candidateRawWindowSizes": [48, 96, 192, 384],
-  "distanceMetric": "l2",
-  "topK": 1500,
+  "query_raw_window_size": 40,
+  "embedding_resolution": 48,
+  "candidate_raw_window_sizes": [48, 96, 192, 384],
+  "distance_metric": "l2",
+  "top_k": 1500,
   "filters": {
-    "minMaxQuoteVolume": 10000000000
+    "market_types": ["USD_M_FUTURES"],
+    "exclude_symbols": [],
+    "min_avg_quote_volume": null,
+    "min_max_quote_volume": null,
+    "min_total_quote_volume": null,
+    "min_volume_spike_ratio": null
   },
-  "rerankWeights": {
-    "priceShape": 0.3,
-    "candleShape": 0.25,
+  "rerank_weights": {
+    "price_shape": 0.3,
+    "candle_shape": 0.25,
     "wick": 0.15,
-    "relativeTurningPoint": 0.15,
-    "timeScalePenalty": 0.1,
-    "volumePattern": 0.05
+    "relative_turning_point": 0.15,
+    "time_scale_penalty": 0.1,
+    "volume_pattern": 0.05
   }
 }
 ```
@@ -524,13 +587,13 @@ The Search Engine Server response uses the same top-level structure across profi
 
 ```text
 status
-requestId
-searchProfile
-querySource
+request_id
+search_profile
+query_source
 query
-searchOptions
+search_options
 warnings
-missingFields
+missing_fields
 results
 ```
 
@@ -544,20 +607,20 @@ status:
   not_found
   failed
 
-searchProfile:
+search_profile:
   fixed_window
   multi_scale
 
-querySource:
+query_source:
   db_ohlcv
   db_ohlcv_with_image_tail
   image_extracted
 ```
 
-`missingFields` is used only when `status` is `needs_clarification`.
+`missing_fields` is used only when `status` is `needs_clarification`.
 
 ```text
-missingFields:
+missing_fields:
   symbol
   interval
   date_range
@@ -568,15 +631,26 @@ Use the following initial values for `warnings[].code`.
 ```text
 low_image_quality
 missing_chart_metadata
+metadata_extraction_failed
+low_metadata_confidence
+partial_date_range
+invalid_search_option
+search_intent_interpretation_failed
+low_search_intent_confidence
+unsupported_search_intent
+market_data_lookup_failed
 db_ohlcv_not_found
 db_ohlcv_partial_coverage
 db_ohlcv_recent_lag
+image_extracted_fallback
 image_tail_patched
 image_tail_patch_failed
-image_extracted_fallback
+image_candle_extraction_failed
 unsupported_symbol
-partial_date_range
+feature_table_not_found
+candidate_search_failed
 low_candidate_count
+development_adapter
 ```
 
 ### query Fields
@@ -584,15 +658,15 @@ low_candidate_count
 ```text
 symbol
 interval
-rangeStart
-rangeEnd
-detectedCandleCount
-searchProfile
-windowSize              # used by fixed_window
-queryRawWindowSize      # used by multi_scale
-embeddingResolution     # used by multi_scale
-distanceMetric
-featureVersion
+range_start
+range_end
+detected_candle_count
+search_profile
+window_size             # used by fixed_window
+query_raw_window_size   # used by multi_scale
+embedding_resolution    # used by multi_scale
+distance_metric
+feature_version
 ```
 
 Field values:
@@ -605,7 +679,7 @@ interval:
   3d
   1w
 
-distanceMetric:
+distance_metric:
   l2
   cosine
 ```
@@ -616,125 +690,125 @@ distanceMetric:
 rank
 symbol
 interval
-startTime
-endTime
+start_time
+end_time
 window
 distance
 score
 scores
 metadata
-chartDataRef
+chart_data_ref
 explanation
 ```
 
 `window` stores profile-specific window information.
 
 ```text
-window.searchProfile:
+window.search_profile:
   fixed_window
   multi_scale
 
-window.windowSize:
+window.window_size:
   used by fixed_window
 
-window.rawWindowSize:
+window.raw_window_size:
   used by multi_scale
 
-window.embeddingResolution:
+window.embedding_resolution:
   used by multi_scale
 
-window.timeScaleRatio:
+window.time_scale_ratio:
   used by multi_scale
 ```
 
-`scores` stores reranking sub-scores. The default range is `0.0 ~ 1.0`, where larger means more similar. `timeScalePenalty` is a penalty value, so larger means a stronger penalty.
+`scores` stores reranking sub-scores. The default range is `0.0 ~ 1.0`, where larger means more similar. `time_scale_penalty` is a penalty value, so larger means a stronger penalty.
 
 ```text
 scores.total
-scores.priceShape
-scores.candleShape
+scores.price_shape
+scores.candle_shape
 scores.wick
 scores.volatility
-scores.volumePattern
-scores.relativeTurningPoint      # used by multi_scale
-scores.timeScalePenalty          # used by multi_scale
+scores.volume_pattern
+scores.relative_turning_point    # used by multi_scale
+scores.time_scale_penalty        # used by multi_scale
 ```
 
 `metadata` stores summary values needed for filtering and display.
 
 ```text
-metadata.marketType
-metadata.priceChangePct
+metadata.market_type
+metadata.price_change_pct
 metadata.volatility
-metadata.avgQuoteVolume
-metadata.maxQuoteVolume
-metadata.totalQuoteVolume
-metadata.volumeSpikeRatio
-metadata.volumeTrendSlope
-metadata.featureVersion
+metadata.avg_quote_volume
+metadata.max_quote_volume
+metadata.total_quote_volume
+metadata.volume_spike_ratio
+metadata.volume_trend_slope
+metadata.feature_version
 ```
 
-`chartDataRef` is a reference that lets the Spring API load original OHLCV or reconstructed chart data. The Search Engine Server does not always include every raw candle directly in the response.
+`chart_data_ref` is a reference that lets the Spring API load original OHLCV or reconstructed chart data. The Search Engine Server does not always include every raw candle directly in the response.
 
 ### Response Example
 
 ```json
 {
   "status": "ok",
-  "requestId": "req_123",
-  "searchProfile": "multi_scale",
-  "querySource": "db_ohlcv",
+  "request_id": "req_123",
+  "search_profile": "multi_scale",
+  "query_source": "db_ohlcv",
   "query": {
     "symbol": "BTCUSDT",
     "interval": "1h",
-    "rangeStart": "2026-01-01T00:00:00Z",
-    "rangeEnd": "2026-01-02T16:00:00Z",
-    "detectedCandleCount": 40,
-    "searchProfile": "multi_scale",
-    "queryRawWindowSize": 40,
-    "embeddingResolution": 48,
-    "distanceMetric": "l2",
-    "featureVersion": "embedding_v1"
+    "range_start": "2026-01-01T00:00:00Z",
+    "range_end": "2026-01-02T16:00:00Z",
+    "detected_candle_count": 40,
+    "search_profile": "multi_scale",
+    "query_raw_window_size": 40,
+    "embedding_resolution": 48,
+    "distance_metric": "l2",
+    "feature_version": "chart-window-v1"
   },
   "warnings": [],
-  "missingFields": [],
+  "missing_fields": [],
   "results": [
     {
       "rank": 1,
       "symbol": "ETHUSDT",
       "interval": "1h",
-      "startTime": "2024-03-01T00:00:00Z",
-      "endTime": "2024-03-09T00:00:00Z",
+      "start_time": "2024-03-01T00:00:00Z",
+      "end_time": "2024-03-09T00:00:00Z",
       "window": {
-        "searchProfile": "multi_scale",
-        "rawWindowSize": 192,
-        "embeddingResolution": 48,
-        "timeScaleRatio": 4.8
+        "search_profile": "multi_scale",
+        "raw_window_size": 192,
+        "embedding_resolution": 48,
+        "time_scale_ratio": 4.8
       },
       "distance": 0.184,
       "score": 0.87,
       "scores": {
         "total": 0.87,
-        "priceShape": 0.91,
-        "candleShape": 0.84,
+        "price_shape": 0.91,
+        "candle_shape": 0.84,
         "wick": 0.78,
         "volatility": 0.66,
-        "volumePattern": 0.52,
-        "relativeTurningPoint": 0.88,
-        "timeScalePenalty": 0.12
+        "volume_pattern": 0.52,
+        "relative_turning_point": 0.88,
+        "time_scale_penalty": 0.12
       },
       "metadata": {
-        "marketType": "crypto",
-        "priceChangePct": 12.4,
+        "market_type": "crypto",
+        "price_change_pct": 12.4,
         "volatility": 0.038,
-        "avgQuoteVolume": 18000000000,
-        "maxQuoteVolume": 44000000000,
-        "totalQuoteVolume": 3450000000000,
-        "volumeSpikeRatio": 2.7,
-        "volumeTrendSlope": 0.18,
-        "featureVersion": "embedding_v1"
+        "avg_quote_volume": 18000000000,
+        "max_quote_volume": 44000000000,
+        "total_quote_volume": 3450000000000,
+        "volume_spike_ratio": 2.7,
+        "volume_trend_slope": 0.18,
+        "feature_version": "chart-window-v1"
       },
-      "chartDataRef": "ohlcv:ETHUSDT:1h:2024-03-01T00:00:00Z:2024-03-09T00:00:00Z",
+      "chart_data_ref": "ohlcv:ETHUSDT:1h:2024-03-01T00:00:00Z:2024-03-09T00:00:00Z",
       "explanation": "Price shape and relative turning points are similar after time-scale normalization."
     }
   ]
@@ -750,14 +824,14 @@ user image + natural-language/settings input
 -> load original OHLCV for the query range from DB
 -> if only the latest 1-2 candles are missing, patch the DB feature with image-extracted tail structure
 -> if DB data is missing, fall back to image-based candle count/body/wick/direction extraction
--> determine SearchOption searchProfile
+-> determine SearchOption search_profile
 -> FIXED_WINDOW: map detected/loaded candle count to one of 12/24/48/96
 -> MULTI_SCALE: separate raw_window_size and embedding_resolution to generate query embedding
 -> transform to log price
 -> apply min-max normalization
 -> generate query embedding
 -> create SearchOption
--> run Stage 1 candidate search with the pgvector/HNSW index for the selected searchProfile
+-> run Stage 1 candidate search with the pgvector/HNSW index for the selected search_profile
 -> apply metadata filters
 -> load original OHLCV for candidates
 -> rerank
@@ -772,11 +846,11 @@ image metadata OCR/recognition method
 quality threshold for image_extracted fallback when DB lookup fails
 whether IVFFlat comparison is needed
 cosine distance comparison experiment
-topK value
+top_k value
 reranking score formula
-volume filter thresholds
+volume reranking formula
 MULTI_SCALE raw_window_size candidate list
 MULTI_SCALE embedding_resolution list
 how to merge/display FIXED_WINDOW and MULTI_SCALE results
-chartDataRef format
+chart_data_ref format
 ```

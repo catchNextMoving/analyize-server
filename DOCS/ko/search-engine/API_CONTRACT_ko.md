@@ -1,0 +1,253 @@
+# 검색엔진 API 계약
+
+이 문서는 Spring API 서버와 프론트엔드가 FastAPI 검색엔진 서버를 호출할 때 맞춰야 하는 API 계약을 정의한다.
+
+검색엔진 서버는 내부 서비스다. 인증, 인가, 결제, 채팅 저장, 첨부파일 소유권, 사용자에게 보이는 히스토리는 Spring API 서버 책임이다.
+
+## 1. Endpoint
+
+```text
+POST /api/v1/searches
+Content-Type: multipart/form-data
+
+fields:
+- request: AnalysisSearchRequest JSON string
+- image: optional chart image file
+```
+
+일반 이미지 검색 요청에서는 이 endpoint를 사용한다.
+
+```text
+POST /api/v1/analysis/search
+Content-Type: application/json
+
+body:
+- AnalysisSearchRequest
+```
+
+차트 metadata가 이미 구조화된 내부 테스트 또는 서버 간 호출에서만 사용한다.
+
+## 2. Request JSON
+
+최소 이미지 요청:
+
+```json
+{
+  "request_id": "req-001",
+  "thread_id": "thread-001",
+  "user_message_id": "message-001",
+  "image_ref": "spring-managed-attachment-id",
+  "prompt_text": "Find historically similar chart windows.",
+  "search_options": {
+    "search_profile": "fixed_window",
+    "window_size": 48,
+    "distance_metric": "l2",
+    "top_k": 1500,
+    "filters": {
+      "market_types": [],
+      "start_time_from": null,
+      "end_time_to": null,
+      "exclude_symbols": [],
+      "min_avg_quote_volume": null,
+      "min_max_quote_volume": null,
+      "min_total_quote_volume": null,
+      "min_volume_spike_ratio": null
+    },
+    "rerank_weights": {
+      "price_shape": 0.3,
+      "candle_shape": 0.3,
+      "wick": 0.2,
+      "volume_pattern": 0.15,
+      "volatility": 0.05
+    }
+  }
+}
+```
+
+Spring이 이미 알고 있는 metadata는 명시해서 보낼 수 있다.
+
+```json
+{
+  "request_id": "req-002",
+  "symbol": "GUAUSDT",
+  "interval": "1d",
+  "date_range": {
+    "start_time": "2026-04-12T09:00:00+09:00",
+    "end_time": "2026-06-20T09:00:00+09:00"
+  },
+  "search_options": {
+    "search_profile": "fixed_window",
+    "window_size": 48,
+    "distance_metric": "l2",
+    "top_k": 5
+  }
+}
+```
+
+Request field 규칙:
+
+```text
+request_id       필수
+search_profile   검색 시 필수; MVP는 fixed_window만 지원
+distance_metric  MVP는 l2만 지원; cosine은 invalid_request 반환
+window_size      선택값; 지원 값은 12, 24, 48, 96
+top_k            1..3000
+symbol           이미지 metadata extraction으로 찾을 수 있으면 생략 가능
+interval         이미지 metadata extraction으로 찾을 수 있으면 생략 가능
+date_range       이미지 tick에서 추정할 수 있으면 생략 가능
+```
+
+## 3. 검색 필터
+
+현재 지원하는 필터:
+
+```text
+market_types            USD_M_FUTURES, SPOT 같은 대문자 market type
+start_time_from         candidate window_start_time이 이 timestamp 이상이어야 함
+end_time_to             candidate window_end_time이 이 timestamp 이하여야 함
+exclude_symbols         candidate에서 제외할 대문자 symbol 목록
+min_avg_quote_volume    candidate window의 평균 quote volume 하한
+min_max_quote_volume    candidate window의 최대 quote volume 하한
+min_total_quote_volume  candidate window의 누적 quote volume 하한
+min_volume_spike_ratio  candidate window의 volume spike ratio 하한
+```
+
+거래량/거래대금 hard filter는 feature table metadata를 기준으로 1차 후보 검색에서 적용한다. `quote_volume` 단위는 market quote asset 기준이다. 예를 들어 `BTCUSDT`는 USDT 기준이고, 사용자가 원화 기준 금액을 자연어로 입력한 경우에는 별도 환율 변환 정책이 필요하다.
+
+거래량의 시간적 모양 유사도는 hard filter가 아니라 2차 reranking의 `volume_pattern` 점수에서 반영한다.
+
+Spring과 프론트엔드는 MVP 연동에서 위 필드명과 의미를 고정 계약으로 취급한다.
+
+## 4. Response Shape
+
+공통 응답:
+
+```json
+{
+  "status": "ok",
+  "request_id": "req-002",
+  "search_profile": "fixed_window",
+  "query_source": "image_extracted",
+  "query": {
+    "symbol": "GUAUSDT",
+    "interval": "1d",
+    "range_start": "2026-04-12T09:00:00+09:00",
+    "range_end": "2026-06-20T09:00:00+09:00",
+    "detected_candle_count": 48,
+    "search_profile": "fixed_window",
+    "window_size": 48,
+    "distance_metric": "l2",
+    "feature_version": "chart-window-v1"
+  },
+  "search_options": {},
+  "warnings": [],
+  "missing_fields": [],
+  "results": []
+}
+```
+
+`feature_version`은 DB feature table의 version과 반드시 일치해야 한다. 현재 version은 아래와 같다.
+
+```text
+chart-window-v1
+```
+
+## 5. Status 처리
+
+```text
+ok
+  검색이 완료되었고 결과를 보여줄 수 있다.
+
+needs_clarification
+  필수 metadata가 부족하다. Spring/frontend는 missing_fields 기준으로 보완을 요청한다.
+
+invalid_request
+  검색 옵션 또는 request 값이 지원되지 않는다.
+
+not_found
+  검색은 실행되었지만 사용 가능한 candidate/result가 없다.
+
+failed
+  예상하지 못한 내부 오류 또는 외부 의존성 실패다.
+```
+
+## 6. Query Source 값
+
+```text
+db_ohlcv
+  DB OHLCV candle로 query feature를 만들었다.
+
+db_ohlcv_with_image_tail
+  DB coverage는 대체로 충분하지만 최근 1~2 interval이 없어 제출 이미지에서 tail을 보강했다.
+
+image_extracted
+  DB coverage가 없거나 부족해서 이미지에서 추출한 차트 구조로 query feature를 만들었다.
+```
+
+## 7. Spring이 처리해야 하는 Warning Code
+
+```text
+missing_chart_metadata
+metadata_extraction_failed
+search_intent_interpretation_failed
+low_metadata_confidence
+low_search_intent_confidence
+unsupported_search_intent
+partial_date_range
+invalid_search_option
+market_data_lookup_failed
+db_ohlcv_not_found
+db_ohlcv_partial_coverage
+db_ohlcv_recent_lag
+image_extracted_fallback
+image_tail_patched
+image_tail_patch_failed
+image_candle_extraction_failed
+feature_table_not_found
+candidate_search_failed
+low_candidate_count
+```
+
+중요 처리 규칙:
+
+```text
+needs_clarification + missing_fields
+  사용자 또는 Spring 쪽 context에서 symbol, interval, date_range를 보완한다.
+
+not_found + feature_table_not_found
+  요청한 window size/version의 feature table이 없다.
+
+not_found + image_tail_patch_failed
+  자동으로 전체 image_extracted fallback 재시도하지 않는다. 요청 경로는 의도적으로 여기서 멈춘다.
+
+ok + db_ohlcv_partial_coverage + image_extracted_fallback
+  DB coverage는 부족했지만 이미지 fallback으로 후보를 찾았다.
+
+ok + db_ohlcv_recent_lag + image_tail_patched
+  최근 DB 수집 지연을 이미지로 보강했고 검색이 완료되었다.
+```
+
+## 8. 아직 계약 안정화 전인 품질 작업
+
+아래 영역은 MVP 수준으로 구현되어 있으며, 운영 품질 판단 전에 고도화가 필요하다.
+
+Reranking:
+
+```text
+price_shape, candle_shape, wick, volume_pattern, volatility는 현재 MVP 공식이다.
+다음 작업에서는 실제 후보 품질을 보면서 공식을 조정하고, top_k에 이상한 후보가 많이 섞이는 문제를 줄여야 한다.
+```
+
+OpenCV image extraction:
+
+```text
+현재 extraction은 testImg1 기준 1차 구현이다.
+운영용으로는 chart 영역 자동 탐지, 지표선/오버레이 제거, 거래소별 UI 대응, 밝은 테마, 흑백 candle, volume 영역 추출 여부 결정이 남아 있다.
+```
+
+실제 DB 품질 테스트:
+
+```text
+feature vector가 채워진 뒤 BTCUSDT 1h, GUAUSDT 1d 등 실제 query로 테스트한다.
+top_k distance ordering, 이상 후보 빈도, market filter, volume reranking 동작을 함께 확인한다.
+```

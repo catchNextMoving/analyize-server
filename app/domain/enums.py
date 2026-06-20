@@ -52,3 +52,6 @@ class WarningCode(StrEnum):
     MARKET_DATA_LOOKUP_FAILED = "market_data_lookup_failed"
     INVALID_SEARCH_OPTION = "invalid_search_option"
     DEVELOPMENT_ADAPTER = "development_adapter"
+    SEARCH_INTENT_INTERPRETATION_FAILED = "search_intent_interpretation_failed"
+    LOW_SEARCH_INTENT_CONFIDENCE = "low_search_intent_confidence"
+    UNSUPPORTED_SEARCH_INTENT = "unsupported_search_intent"

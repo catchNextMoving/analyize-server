@@ -252,12 +252,12 @@ raw_window_size 384 -> embedding_resolution 48
 
 위 값들은 설명을 위한 예시일 뿐이다. `MULTI_SCALE`은 특정 raw window 쌍, 예를 들어 40봉 query와 192봉 후보만 비교하는 기능이 아니다. 어떤 query 차트가 들어오든 시간축 길이에 상관없이 유사한 구조를 찾는 것이 목적이다.
 
-실제 검색은 `candidateRawWindowSizes`에 설정된 후보 원본 window 길이 목록 전체를 대상으로 수행한다. 이 목록은 query와 유사한 길이에 제한하지 않고, 운영 정책으로 정한 raw window grid를 사용한다.
+실제 검색은 `candidate_raw_window_sizes`에 설정된 후보 원본 window 길이 목록 전체를 대상으로 수행한다. 이 목록은 query와 유사한 길이에 제한하지 않고, 운영 정책으로 정한 raw window grid를 사용한다.
 
 ```text
-queryRawWindowSize = query의 실제 원본 캔들 수
-candidateRawWindowSizes = MULTI_SCALE에서 탐색할 후보 raw_window_size 목록 전체
-embeddingResolution = 서로 다른 raw_window_size를 같은 vector 차원으로 비교하기 위한 리샘플링 길이
+query_raw_window_size = query의 실제 원본 캔들 수
+candidate_raw_window_sizes = MULTI_SCALE에서 탐색할 후보 raw_window_size 목록 전체
+embedding_resolution = 서로 다른 raw_window_size를 같은 vector 차원으로 비교하기 위한 리샘플링 길이
 ```
 
 `MULTI_SCALE`은 `FIXED_WINDOW` table/index를 재사용하지 않고 별도 feature table과 HNSW index를 사용한다. vector dimension은 `embedding_resolution * per_candle_feature_count`로 결정한다.
@@ -392,16 +392,18 @@ chart_window_feature_multiscale_er48_1h   -> HNSW index
 ...
 ```
 
-1차 검색은 최종 결과가 아니라 후보 추출 단계이므로 `topK`를 넉넉히 가져온다.
+1차 검색은 최종 결과가 아니라 후보 추출 단계이므로 `top_k`를 넉넉히 가져온다.
 
 ```text
-topK 후보:
+top_k 후보:
 500 ~ 3000 사이에서 실험
 ```
 
 ## 9. Metadata Filter
 
-거래량, 거래대금, 기간, 심볼 조건은 embedding이 아니라 metadata filter로 처리한다.
+기간, market type, 심볼, 거래량/거래대금 조건은 embedding이 아니라 metadata filter로 처리한다.
+
+거래량/거래대금 hard filter는 feature table metadata를 기준으로 1차 후보 검색에서 적용한다. 거래량의 시간적 모양 유사도는 hard filter가 아니라 DB OHLCV query의 2차 reranking `volume_pattern` 점수에서 반영한다.
 
 feature 테이블에 저장할 요약값:
 
@@ -427,36 +429,92 @@ volume_spike_ratio
 volume_trend_slope
 ```
 
-예시 조건:
+MVP에서 바로 적용하는 후보 검색 조건 예시:
 
 ```text
-거래대금 100억 이상
 최근 1년만
 특정 심볼 제외
-거래량 spike 있는 구간만
+USD_M_FUTURES만 검색
+평균 quote volume 1,000,000 이상
+구간 누적 quote volume 10,000,000 이상
+volume spike ratio 2.0 이상
 ```
+
+`quote_volume` 단위는 market quote asset 기준이다. 예를 들어 `BTCUSDT`는 USDT 기준이고, 사용자가 원화 기준 금액을 자연어로 입력한 경우에는 별도 환율 변환 정책이 필요하다.
 
 ## 10. 자연어 / 설정 처리
 
-자연어와 UI 설정은 검색 옵션 객체로 변환한다.
+사용자 입력은 차트 이미지 하나만이 아니라 자연어 prompt, UI 설정, Spring API가 알고 있는 context를 함께 포함한다. 검색엔진 서버의 core 검색 로직은 자연어를 직접 실행 조건으로 사용하지 않는다. 먼저 입력 해석 단계에서 자연어/설정/context를 정규화된 `SearchOption`과 보완 metadata로 변환하고, 이후 검색 파이프라인은 이 구조화된 값만 기준으로 실행한다.
+
+입력 해석 단계의 책임:
+
+```text
+chart image
+prompt_text
+UI/search settings
+Spring API context
+-> symbol / interval / date_range 보완
+-> search_profile / window_size / top_k 결정
+-> hard filter 조건 추출
+-> reranking intent와 score weight 결정
+-> AnalysisSearchRequest.search_options 생성 또는 보완
+```
+
+자연어에서 나온 조건은 크게 두 종류로 분리한다.
+
+```text
+hard filters
+  후보군에서 제외해도 되는 명시 조건이다.
+  예: 특정 market_type만, 특정 symbol 제외, 최근 1년만, 거래대금 하한, volume spike 하한.
+  feature table metadata column 또는 candidate metadata SQL 조건으로 처리한다.
+
+reranking intent / weights
+  후보를 버리기보다 최종 순위에 더 강하게 반영할 의도다.
+  예: 가격 개형이 중요함, 꼬리 위치가 중요함, 거래량 모양이 비슷해야 함, 변동성이 비슷해야 함.
+  2차 reranking의 score component weight로 반영한다.
+```
+
+예를 들어 자연어 요청은 아래처럼 해석한다.
+
+```text
+"거래대금이 크게 터진 구간만 찾아줘"
+-> hard filter: min_total_quote_volume 또는 min_volume_spike_ratio
+
+"거래량 모양까지 비슷한 구간을 찾아줘"
+-> rerank_weights.volume_pattern 증가
+
+"마지막에 거래량이 터지면서 비슷하게 오른 구간"
+-> hard filter: min_volume_spike_ratio
+-> reranking intent: price_shape + volume_pattern + volatility 가중치 증가
+
+"최근 1년 안에서 BTC는 제외하고 찾아줘"
+-> hard filter: start_time_from, exclude_symbols
+```
+
+MVP 현재 구현에서는 거래량/거래대금 hard filter를 `min_avg_quote_volume`, `min_max_quote_volume`, `min_total_quote_volume`, `min_volume_spike_ratio`로 지원한다. `volume_trend_slope`는 결과 metadata와 향후 고도화 후보로 유지한다. 반면 거래량의 시간적 모양 유사도는 `volume_pattern` reranking으로 처리한다.
 
 `FIXED_WINDOW` 예시:
 
 ```json
 {
-  "searchProfile": "fixed_window",
+  "search_profile": "fixed_window",
   "interval": "1h",
-  "windowSize": 48,
-  "distanceMetric": "l2",
-  "topK": 1500,
+  "window_size": 48,
+  "distance_metric": "l2",
+  "top_k": 1500,
   "filters": {
-    "minMaxQuoteVolume": 10000000000
+    "market_types": ["USD_M_FUTURES"],
+    "exclude_symbols": [],
+    "min_avg_quote_volume": null,
+    "min_max_quote_volume": null,
+    "min_total_quote_volume": null,
+    "min_volume_spike_ratio": null
   },
-  "rerankWeights": {
-    "priceShape": 0.3,
-    "candleShape": 0.3,
+  "rerank_weights": {
+    "price_shape": 0.3,
+    "candle_shape": 0.3,
     "wick": 0.2,
-    "volumePattern": 0.15,
+    "volume_pattern": 0.15,
     "volatility": 0.05
   }
 }
@@ -466,23 +524,28 @@ volume_trend_slope
 
 ```json
 {
-  "searchProfile": "multi_scale",
+  "search_profile": "multi_scale",
   "interval": "1h",
-  "queryRawWindowSize": 40,
-  "embeddingResolution": 48,
-  "candidateRawWindowSizes": [48, 96, 192, 384],
-  "distanceMetric": "l2",
-  "topK": 1500,
+  "query_raw_window_size": 40,
+  "embedding_resolution": 48,
+  "candidate_raw_window_sizes": [48, 96, 192, 384],
+  "distance_metric": "l2",
+  "top_k": 1500,
   "filters": {
-    "minMaxQuoteVolume": 10000000000
+    "market_types": ["USD_M_FUTURES"],
+    "exclude_symbols": [],
+    "min_avg_quote_volume": null,
+    "min_max_quote_volume": null,
+    "min_total_quote_volume": null,
+    "min_volume_spike_ratio": null
   },
-  "rerankWeights": {
-    "priceShape": 0.3,
-    "candleShape": 0.25,
+  "rerank_weights": {
+    "price_shape": 0.3,
+    "candle_shape": 0.25,
     "wick": 0.15,
-    "relativeTurningPoint": 0.15,
-    "timeScalePenalty": 0.1,
-    "volumePattern": 0.05
+    "relative_turning_point": 0.15,
+    "time_scale_penalty": 0.1,
+    "volume_pattern": 0.05
   }
 }
 ```
@@ -525,13 +588,13 @@ candidate_raw_window_size / query_raw_window_size
 
 ```text
 status
-requestId
-searchProfile
-querySource
+request_id
+search_profile
+query_source
 query
-searchOptions
+search_options
 warnings
-missingFields
+missing_fields
 results
 ```
 
@@ -545,20 +608,20 @@ status:
   not_found
   failed
 
-searchProfile:
+search_profile:
   fixed_window
   multi_scale
 
-querySource:
+query_source:
   db_ohlcv
   db_ohlcv_with_image_tail
   image_extracted
 ```
 
-`missingFields`는 `needs_clarification`일 때만 사용한다.
+`missing_fields`는 `needs_clarification`일 때만 사용한다.
 
 ```text
-missingFields:
+missing_fields:
   symbol
   interval
   date_range
@@ -569,15 +632,26 @@ missingFields:
 ```text
 low_image_quality
 missing_chart_metadata
+metadata_extraction_failed
+low_metadata_confidence
+partial_date_range
+invalid_search_option
+search_intent_interpretation_failed
+low_search_intent_confidence
+unsupported_search_intent
+market_data_lookup_failed
 db_ohlcv_not_found
 db_ohlcv_partial_coverage
 db_ohlcv_recent_lag
+image_extracted_fallback
 image_tail_patched
 image_tail_patch_failed
-image_extracted_fallback
+image_candle_extraction_failed
 unsupported_symbol
-partial_date_range
+feature_table_not_found
+candidate_search_failed
 low_candidate_count
+development_adapter
 ```
 
 ### query 필드
@@ -585,15 +659,15 @@ low_candidate_count
 ```text
 symbol
 interval
-rangeStart
-rangeEnd
-detectedCandleCount
-searchProfile
-windowSize              # fixed_window에서 사용
-queryRawWindowSize      # multi_scale에서 사용
-embeddingResolution     # multi_scale에서 사용
-distanceMetric
-featureVersion
+range_start
+range_end
+detected_candle_count
+search_profile
+window_size             # fixed_window에서 사용
+query_raw_window_size   # multi_scale에서 사용
+embedding_resolution    # multi_scale에서 사용
+distance_metric
+feature_version
 ```
 
 필드 값:
@@ -606,7 +680,7 @@ interval:
   3d
   1w
 
-distanceMetric:
+distance_metric:
   l2
   cosine
 ```
@@ -617,125 +691,125 @@ distanceMetric:
 rank
 symbol
 interval
-startTime
-endTime
+start_time
+end_time
 window
 distance
 score
 scores
 metadata
-chartDataRef
+chart_data_ref
 explanation
 ```
 
 `window`는 profile별 window 정보를 담는다.
 
 ```text
-window.searchProfile:
+window.search_profile:
   fixed_window
   multi_scale
 
-window.windowSize:
+window.window_size:
   fixed_window에서 사용
 
-window.rawWindowSize:
+window.raw_window_size:
   multi_scale에서 사용
 
-window.embeddingResolution:
+window.embedding_resolution:
   multi_scale에서 사용
 
-window.timeScaleRatio:
+window.time_scale_ratio:
   multi_scale에서 사용
 ```
 
-`scores`는 reranking 세부 점수다. 값 범위는 `0.0 ~ 1.0`을 기본으로 하고, 클수록 더 유사하다. `timeScalePenalty`는 penalty 성격이므로 클수록 감점이 크다.
+`scores`는 reranking 세부 점수다. 값 범위는 `0.0 ~ 1.0`을 기본으로 하고, 클수록 더 유사하다. `time_scale_penalty`는 penalty 성격이므로 클수록 감점이 크다.
 
 ```text
 scores.total
-scores.priceShape
-scores.candleShape
+scores.price_shape
+scores.candle_shape
 scores.wick
 scores.volatility
-scores.volumePattern
-scores.relativeTurningPoint      # multi_scale에서 사용
-scores.timeScalePenalty          # multi_scale에서 사용
+scores.volume_pattern
+scores.relative_turning_point    # multi_scale에서 사용
+scores.time_scale_penalty        # multi_scale에서 사용
 ```
 
 `metadata`는 filter와 표시 보조에 필요한 요약값을 담는다.
 
 ```text
-metadata.marketType
-metadata.priceChangePct
+metadata.market_type
+metadata.price_change_pct
 metadata.volatility
-metadata.avgQuoteVolume
-metadata.maxQuoteVolume
-metadata.totalQuoteVolume
-metadata.volumeSpikeRatio
-metadata.volumeTrendSlope
-metadata.featureVersion
+metadata.avg_quote_volume
+metadata.max_quote_volume
+metadata.total_quote_volume
+metadata.volume_spike_ratio
+metadata.volume_trend_slope
+metadata.feature_version
 ```
 
-`chartDataRef`는 Spring API가 원본 OHLCV 또는 차트 복원 데이터를 조회할 수 있게 하는 참조값이다. 검색엔진 서버가 응답에 원본 candle 전체를 항상 싣지는 않는다.
+`chart_data_ref`는 Spring API가 원본 OHLCV 또는 차트 복원 데이터를 조회할 수 있게 하는 참조값이다. 검색엔진 서버가 응답에 원본 candle 전체를 항상 싣지는 않는다.
 
 ### 응답 예시
 
 ```json
 {
   "status": "ok",
-  "requestId": "req_123",
-  "searchProfile": "multi_scale",
-  "querySource": "db_ohlcv",
+  "request_id": "req_123",
+  "search_profile": "multi_scale",
+  "query_source": "db_ohlcv",
   "query": {
     "symbol": "BTCUSDT",
     "interval": "1h",
-    "rangeStart": "2026-01-01T00:00:00Z",
-    "rangeEnd": "2026-01-02T16:00:00Z",
-    "detectedCandleCount": 40,
-    "searchProfile": "multi_scale",
-    "queryRawWindowSize": 40,
-    "embeddingResolution": 48,
-    "distanceMetric": "l2",
-    "featureVersion": "embedding_v1"
+    "range_start": "2026-01-01T00:00:00Z",
+    "range_end": "2026-01-02T16:00:00Z",
+    "detected_candle_count": 40,
+    "search_profile": "multi_scale",
+    "query_raw_window_size": 40,
+    "embedding_resolution": 48,
+    "distance_metric": "l2",
+    "feature_version": "chart-window-v1"
   },
   "warnings": [],
-  "missingFields": [],
+  "missing_fields": [],
   "results": [
     {
       "rank": 1,
       "symbol": "ETHUSDT",
       "interval": "1h",
-      "startTime": "2024-03-01T00:00:00Z",
-      "endTime": "2024-03-09T00:00:00Z",
+      "start_time": "2024-03-01T00:00:00Z",
+      "end_time": "2024-03-09T00:00:00Z",
       "window": {
-        "searchProfile": "multi_scale",
-        "rawWindowSize": 192,
-        "embeddingResolution": 48,
-        "timeScaleRatio": 4.8
+        "search_profile": "multi_scale",
+        "raw_window_size": 192,
+        "embedding_resolution": 48,
+        "time_scale_ratio": 4.8
       },
       "distance": 0.184,
       "score": 0.87,
       "scores": {
         "total": 0.87,
-        "priceShape": 0.91,
-        "candleShape": 0.84,
+        "price_shape": 0.91,
+        "candle_shape": 0.84,
         "wick": 0.78,
         "volatility": 0.66,
-        "volumePattern": 0.52,
-        "relativeTurningPoint": 0.88,
-        "timeScalePenalty": 0.12
+        "volume_pattern": 0.52,
+        "relative_turning_point": 0.88,
+        "time_scale_penalty": 0.12
       },
       "metadata": {
-        "marketType": "crypto",
-        "priceChangePct": 12.4,
+        "market_type": "crypto",
+        "price_change_pct": 12.4,
         "volatility": 0.038,
-        "avgQuoteVolume": 18000000000,
-        "maxQuoteVolume": 44000000000,
-        "totalQuoteVolume": 3450000000000,
-        "volumeSpikeRatio": 2.7,
-        "volumeTrendSlope": 0.18,
-        "featureVersion": "embedding_v1"
+        "avg_quote_volume": 18000000000,
+        "max_quote_volume": 44000000000,
+        "total_quote_volume": 3450000000000,
+        "volume_spike_ratio": 2.7,
+        "volume_trend_slope": 0.18,
+        "feature_version": "chart-window-v1"
       },
-      "chartDataRef": "ohlcv:ETHUSDT:1h:2024-03-01T00:00:00Z:2024-03-09T00:00:00Z",
+      "chart_data_ref": "ohlcv:ETHUSDT:1h:2024-03-01T00:00:00Z:2024-03-09T00:00:00Z",
       "explanation": "Price shape and relative turning points are similar after time-scale normalization."
     }
   ]
@@ -751,14 +825,14 @@ metadata.featureVersion
 -> DB에서 query 구간 원본 OHLCV 조회
 -> 최근 1~2봉만 누락된 경우 이미지 기반 tail 구조를 DB feature 뒤에 붙여 보강
 -> DB 데이터가 없으면 이미지 기반 캔들 수/몸통/꼬리/방향 추출로 fallback
--> SearchOption의 searchProfile 결정
+-> SearchOption의 search_profile 결정
 -> FIXED_WINDOW: 인식/조회된 캔들 수를 12/24/48/96 중 하나로 매핑
 -> MULTI_SCALE: raw_window_size와 embedding_resolution을 분리해 query embedding 생성
 -> log price 변환
 -> min-max 정규화
 -> query embedding 생성
 -> SearchOption 생성
--> searchProfile에 맞는 pgvector/HNSW index로 1차 후보 검색
+-> search_profile에 맞는 pgvector/HNSW index로 1차 후보 검색
 -> metadata filter 적용
 -> 후보 원본 OHLCV 조회
 -> reranking
@@ -773,11 +847,11 @@ typical price 사용 여부
 DB 조회 실패 시 image_extracted fallback 품질 기준
 IVFFlat 비교 실험 필요 여부
 cosine 거리 비교 실험
-topK 값
+top_k 값
 reranking score 공식
-거래량 filter 기준값
+거래량 reranking 공식
 MULTI_SCALE raw_window_size 후보 목록
 MULTI_SCALE embedding_resolution 목록
 FIXED_WINDOW와 MULTI_SCALE 결과 병합/표시 방식
-chartDataRef 형식
+chart_data_ref 형식
 ```

@@ -1,4 +1,5 @@
-from statistics import pstdev
+from math import log
+from statistics import mean, pstdev
 
 from app.domain.enums import QuerySourceType
 from app.domain.models import CandidateSegment, Candle, WindowFeature
@@ -44,20 +45,12 @@ class RankingService:
         query_feature = query_feature or build_candle_window_feature(query_candles, window_size=candidate.window_size)
         candidate_feature = build_candle_window_feature(candidate.candles, window_size=candidate.window_size)
 
-        price_shape = _component_similarity(query_feature.vector, candidate_feature.vector, 0)
-        candle_shape = _component_similarity(query_feature.vector, candidate_feature.vector, 1)
-        upper_wick = _component_similarity(query_feature.vector, candidate_feature.vector, 2)
-        lower_wick = _component_similarity(query_feature.vector, candidate_feature.vector, 3)
-        wick = (upper_wick + lower_wick) / 2
-        volume_pattern = _series_similarity(
-            [candle.volume for candle in query_candles],
-            [candle.volume for candle in candidate.candles],
-        ) if query_candles else 0.0
+        price_shape = _price_shape_similarity(query_feature, candidate_feature)
+        candle_shape = _candle_shape_similarity(query_feature, candidate_feature)
+        wick = _wick_similarity(query_feature, candidate_feature)
+        volume_pattern = _volume_pattern_similarity(query_candles, candidate.candles) if query_candles else 0.0
         volatility = (
-            _scalar_similarity(
-                _close_return_volatility(query_candles),
-                _close_return_volatility(candidate.candles),
-            )
+            _volatility_similarity(query_candles, candidate.candles)
             if query_candles
             else 0.0
         )
@@ -115,10 +108,49 @@ class RankingService:
         )
 
 
-def _component_similarity(left: list[float], right: list[float], offset: int) -> float:
-    left_component = left[offset::4]
-    right_component = right[offset::4]
-    return distance_to_similarity(l2_distance(left_component, right_component))
+def _price_shape_similarity(query_feature: WindowFeature, candidate_feature: WindowFeature) -> float:
+    query_levels = _component(query_feature, 0)
+    candidate_levels = _component(candidate_feature, 0)
+    return _weighted_average(
+        [
+            (_series_similarity(query_levels, candidate_levels), 0.45),
+            (_series_similarity(_deltas(query_levels), _deltas(candidate_levels)), 0.35),
+            (_direction_agreement(_deltas(query_levels), _deltas(candidate_levels)), 0.20),
+        ]
+    )
+
+
+def _candle_shape_similarity(query_feature: WindowFeature, candidate_feature: WindowFeature) -> float:
+    query_bodies = _component(query_feature, 1)
+    candidate_bodies = _component(candidate_feature, 1)
+    return _weighted_average(
+        [
+            (_series_similarity(query_bodies, candidate_bodies), 0.45),
+            (_series_similarity([abs(value) for value in query_bodies], [abs(value) for value in candidate_bodies]), 0.35),
+            (_direction_agreement(query_bodies, candidate_bodies), 0.20),
+        ]
+    )
+
+
+def _wick_similarity(query_feature: WindowFeature, candidate_feature: WindowFeature) -> float:
+    query_upper = _component(query_feature, 2)
+    candidate_upper = _component(candidate_feature, 2)
+    query_lower = _component(query_feature, 3)
+    candidate_lower = _component(candidate_feature, 3)
+    query_balance = [upper - lower for upper, lower in zip(query_upper, query_lower)]
+    candidate_balance = [upper - lower for upper, lower in zip(candidate_upper, candidate_lower)]
+    return _weighted_average(
+        [
+            (_series_similarity(query_upper, candidate_upper), 0.30),
+            (_series_similarity(query_lower, candidate_lower), 0.30),
+            (_series_similarity(query_balance, candidate_balance), 0.25),
+            (_direction_agreement(query_balance, candidate_balance), 0.15),
+        ]
+    )
+
+
+def _component(feature: WindowFeature, offset: int) -> list[float]:
+    return feature.vector[offset::4]
 
 
 def _series_similarity(left: list[float], right: list[float]) -> float:
@@ -133,15 +165,56 @@ def _series_similarity(left: list[float], right: list[float]) -> float:
 
 
 def _scalar_similarity(left: float, right: float) -> float:
-    return 1.0 / (1.0 + abs(left - right))
+    scale = max(abs(left), abs(right), 1e-9)
+    return 1.0 / (1.0 + abs(left - right) / scale)
 
 
-def _close_return_volatility(candles: list[Candle]) -> float:
+def _volume_pattern_similarity(query_candles: list[Candle], candidate_candles: list[Candle]) -> float:
+    query_volumes = _safe_log_series([candle.quote_volume or candle.volume for candle in query_candles])
+    candidate_volumes = _safe_log_series([candle.quote_volume or candle.volume for candle in candidate_candles])
+    if not query_volumes or not candidate_volumes:
+        return 0.0
+    return _weighted_average(
+        [
+            (_series_similarity(query_volumes, candidate_volumes), 0.45),
+            (_series_similarity(_deltas(query_volumes), _deltas(candidate_volumes)), 0.25),
+            (_scalar_similarity(_spike_ratio(query_volumes), _spike_ratio(candidate_volumes)), 0.20),
+            (_scalar_similarity(_linear_slope(query_volumes), _linear_slope(candidate_volumes)), 0.10),
+        ]
+    )
+
+
+def _volatility_similarity(query_candles: list[Candle], candidate_candles: list[Candle]) -> float:
+    query_returns = _close_returns(query_candles)
+    candidate_returns = _close_returns(candidate_candles)
+    return _weighted_average(
+        [
+            (_scalar_similarity(_series_std(query_returns), _series_std(candidate_returns)), 0.45),
+            (_series_similarity([abs(value) for value in query_returns], [abs(value) for value in candidate_returns]), 0.30),
+            (_scalar_similarity(_range_volatility(query_candles), _range_volatility(candidate_candles)), 0.25),
+        ]
+    )
+
+
+def _close_returns(candles: list[Candle]) -> list[float]:
     returns = []
     for previous, current in zip(candles, candles[1:]):
         if previous.close > 0:
             returns.append((current.close - previous.close) / previous.close)
-    return pstdev(returns) if len(returns) > 1 else 0.0
+    return returns
+
+
+def _range_volatility(candles: list[Candle]) -> float:
+    ranges = [
+        (candle.high - candle.low) / candle.close
+        for candle in candles
+        if candle.close > 0 and candle.high >= candle.low
+    ]
+    return _series_std(ranges)
+
+
+def _series_std(values: list[float]) -> float:
+    return pstdev(values) if len(values) > 1 else 0.0
 
 
 def _normalize(values: list[float]) -> list[float]:
@@ -152,6 +225,58 @@ def _normalize(values: list[float]) -> list[float]:
     if max_value == min_value:
         return [0.5 for _ in values]
     return [(value - min_value) / (max_value - min_value) for value in values]
+
+
+def _deltas(values: list[float]) -> list[float]:
+    return [current - previous for previous, current in zip(values, values[1:])]
+
+
+def _direction_agreement(left: list[float], right: list[float]) -> float:
+    target_length = min(len(left), len(right))
+    if target_length == 0:
+        return 0.0
+    matches = 0
+    for left_value, right_value in zip(left[:target_length], right[:target_length]):
+        if _sign(left_value) == _sign(right_value):
+            matches += 1
+    return matches / target_length
+
+
+def _sign(value: float) -> int:
+    if value > 1e-9:
+        return 1
+    if value < -1e-9:
+        return -1
+    return 0
+
+
+def _safe_log_series(values: list[float]) -> list[float]:
+    return [log(max(value, 0.0) + 1.0) for value in values]
+
+
+def _spike_ratio(values: list[float]) -> float:
+    if not values:
+        return 0.0
+    baseline = mean(values)
+    if baseline <= 0:
+        return 0.0
+    return max(values) / baseline
+
+
+def _linear_slope(values: list[float]) -> float:
+    if len(values) < 2:
+        return 0.0
+    x_mean = (len(values) - 1) / 2
+    y_mean = mean(values)
+    numerator = sum((index - x_mean) * (value - y_mean) for index, value in enumerate(values))
+    denominator = sum((index - x_mean) ** 2 for index in range(len(values)))
+    return numerator / denominator if denominator else 0.0
+
+
+def _weighted_average(items: list[tuple[float, float]]) -> float:
+    weighted_sum = sum(_clamp(value, 0.0, 1.0) * weight for value, weight in items)
+    total_weight = sum(weight for _value, weight in items)
+    return weighted_sum / total_weight if total_weight else 0.0
 
 
 def _clamp(value: float, lower: float, upper: float) -> float:

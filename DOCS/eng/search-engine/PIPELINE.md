@@ -19,7 +19,7 @@ POST /api/v1/searches
 - image: optional image file
 ```
 
-Search logic does not directly interpret natural language. It always runs from structured `SearchOption` input.
+Search execution logic does not use natural language directly. Natural language first goes through search-intent interpretation and is normalized into `SearchOption`, metadata supplements, filters, and reranking weights. Search then runs from those structured settings.
 
 ## 2. Chart Metadata Extraction
 
@@ -70,7 +70,75 @@ missing_fields:
 - date_range
 ```
 
-## 3. Query Source Resolution
+## 3. Natural Language Search Intent Resolution
+
+After chart metadata extraction, and before missing-field handling or DB lookup, the server interprets natural-language search intent.
+
+Inputs:
+
+```text
+prompt_text
+UI/search settings
+Spring API context
+chart metadata extraction result
+```
+
+Outputs:
+
+```text
+metadata_overrides
+  symbol
+  interval
+  date_range
+
+filters
+  market_types
+  exclude_symbols
+  start_time_from
+  end_time_to
+  min_avg_quote_volume
+  min_max_quote_volume
+  min_total_quote_volume
+  min_volume_spike_ratio
+
+rerank_weights
+  price_shape
+  candle_shape
+  wick
+  volume_pattern
+  volatility
+
+unsupported_conditions
+confidence
+```
+
+Server implementation:
+
+```text
+HeuristicSearchIntentResolver
+  - default
+  - not a general natural-language understanding layer
+  - only extracts explicit symbol/interval/market/exclude/weight hints
+
+OpenAISearchIntentResolver
+  - used when SEARCH_INTENT_RESOLVER_BACKEND=openai
+  - sends prompt_text and current metadata/search_options to OpenAI Responses API
+  - validates strict JSON schema output and merges only allowed SearchOption values
+```
+
+Merge precedence:
+
+```text
+explicit request/UI values
+-> natural-language intent result
+-> server defaults
+```
+
+OpenAI output is never used directly as a search execution plan. Only values that pass the server's schema, enum, and range validation are merged into `AnalysisSearchRequest.search_options` and metadata.
+
+When confidence is low, the server does not apply the interpreted values and returns a `low_search_intent_confidence` warning. Unsupported conditions are returned as `unsupported_search_intent` warnings. If the OpenAI call fails, the server keeps the heuristic result and adds `search_intent_interpretation_failed`.
+
+## 4. Query Source Resolution
 
 Once metadata is complete, the server first reads source OHLCV from the database.
 
@@ -98,7 +166,7 @@ Then the OpenCV-based image shape extractor runs. The fallback must create norma
 
 OpenCV is an optional dependency. When it is not installed, the extractor returns a failure warning and the server falls back to the legacy candle adapter or a structured `not_found` response.
 
-## 4. Image Fallback Shape Extraction
+## 5. Image Fallback Shape Extraction
 
 The OpenCV extractor restores the normalized structure required by embedding, not a fake market price history.
 
@@ -130,7 +198,7 @@ The current first-pass implementation crops the chart region for mobile dark cha
 
 Production quality still requires theme-specific color threshold calibration, automatic chart-region detection, indicator/overlay removal, and monochrome candle support.
 
-## 9. OpenAI Metadata Smoke Test
+## 6. OpenAI Metadata Smoke Test
 
 To test only OpenAI metadata extraction, set these values in `.env`.
 
@@ -170,7 +238,7 @@ Date ranges are the one field where approximate inference is allowed. If the cha
 
 When the chart image does not explicitly show a timezone, the default timezone is `OPENAI_METADATA_TIMEZONE`. The default is `Asia/Seoul`. Daily candles shown as `09:00` in mobile Binance-style screenshots are interpreted with this default timezone.
 
-## 10. DB OHLCV Coverage Policy
+## 7. DB OHLCV Coverage Policy
 
 The server does not use `db_ohlcv` source merely because at least one candle was returned. It validates DB candle coverage against the requested range.
 
@@ -213,7 +281,7 @@ This patch is not handled by immediate exchange API calls on the request path. H
 
 A test DB missing all May/June data is not treated as recent lag and must not be used as the DB query source. It falls through to full image fallback.
 
-## 5. Fixed Window Feature Creation
+## 8. Fixed Window Feature Creation
 
 DB OHLCV source:
 
@@ -248,7 +316,7 @@ Supported window sizes:
 96
 ```
 
-## 6. Primary Candidate Search
+## 9. Primary Candidate Search
 
 `fixed_window` uses separate tables per window size.
 
@@ -274,12 +342,15 @@ exclude_symbols
 market_types
 start_time_from
 end_time_to
-min_quote_volume        # based on max_quote_volume
 min_avg_quote_volume
+min_max_quote_volume
 min_total_quote_volume
+min_volume_spike_ratio
 ```
 
-## 7. Second-Stage Reranking
+Volume/quote-volume hard filters are applied during primary candidate search from feature-table metadata columns. `quote_volume` is denominated in the market quote asset. Temporal volume-shape similarity is handled in second-stage reranking through `volume_pattern`.
+
+## 10. Second-Stage Reranking
 
 The server fetches source candles for candidates and reranks them.
 
@@ -314,7 +385,7 @@ price_shape + candle_shape + wick
 
 For image fallback or image tail patching, `volume_pattern` and `volatility` weights are zero because those values are not reliable end to end.
 
-## 8. Response
+## 11. Response
 
 Successful response:
 

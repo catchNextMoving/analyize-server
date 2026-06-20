@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.domain.enums import CandleInterval, DistanceMetric, QuerySourceType, SearchProfile, SearchStatus, WarningCode
 from app.domain.models import FEATURE_VERSION
@@ -12,13 +12,16 @@ class DateRange(BaseModel):
 
 
 class SearchFilters(BaseModel):
-    min_quote_volume: float | None = Field(default=None, ge=0)
-    min_avg_quote_volume: float | None = Field(default=None, ge=0)
-    min_total_quote_volume: float | None = Field(default=None, ge=0)
+    model_config = ConfigDict(extra="forbid")
+
     market_types: list[str] = Field(default_factory=list)
     start_time_from: datetime | None = None
     end_time_to: datetime | None = None
     exclude_symbols: list[str] = Field(default_factory=list)
+    min_avg_quote_volume: float | None = Field(default=None, ge=0)
+    min_max_quote_volume: float | None = Field(default=None, ge=0)
+    min_total_quote_volume: float | None = Field(default=None, ge=0)
+    min_volume_spike_ratio: float | None = Field(default=None, ge=0)
 
 
 class RerankWeights(BaseModel):

@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+from statistics import mean
 from typing import Any
 
 from app.domain.enums import CandleInterval, SearchProfile
@@ -76,6 +77,7 @@ class InMemoryCandidateSearchRepository(CandidateSearchRepository):
             vector_distance=0.0,
             candles=candles,
             market_type="USD_M_FUTURES",
+            **_quote_volume_metadata(candles),
         )
 
     def _with_distance(
@@ -95,6 +97,13 @@ class InMemoryCandidateSearchRepository(CandidateSearchRepository):
             vector_distance=l2_distance(query_feature.vector, feature.vector),
             candles=candidate.candles,
             market_type=candidate.market_type,
+            price_change_pct=candidate.price_change_pct,
+            volatility=candidate.volatility,
+            avg_quote_volume=candidate.avg_quote_volume,
+            max_quote_volume=candidate.max_quote_volume,
+            total_quote_volume=candidate.total_quote_volume,
+            volume_spike_ratio=candidate.volume_spike_ratio,
+            volume_trend_slope=candidate.volume_trend_slope,
         )
 
 
@@ -107,35 +116,21 @@ def _passes_filters(candidate: CandidateSegment, options: SearchOptions) -> bool
         return False
     if options.end_time_to and candidate.end_time > options.end_time_to:
         return False
-    if not _passes_numeric_filter(_candidate_max_quote_volume(candidate), options.min_quote_volume):
+    if not _passes_min(candidate.avg_quote_volume, options.min_avg_quote_volume):
         return False
-    if not _passes_numeric_filter(_candidate_avg_quote_volume(candidate), options.min_avg_quote_volume):
+    if not _passes_min(candidate.max_quote_volume, options.min_max_quote_volume):
         return False
-    if not _passes_numeric_filter(_candidate_total_quote_volume(candidate), options.min_total_quote_volume):
+    if not _passes_min(candidate.total_quote_volume, options.min_total_quote_volume):
+        return False
+    if not _passes_min(candidate.volume_spike_ratio, options.min_volume_spike_ratio):
         return False
     return True
 
 
-def _candidate_max_quote_volume(candidate: CandidateSegment) -> float:
-    if candidate.max_quote_volume is not None:
-        return candidate.max_quote_volume
-    return max(candle.quote_volume for candle in candidate.candles)
-
-
-def _candidate_avg_quote_volume(candidate: CandidateSegment) -> float:
-    if candidate.avg_quote_volume is not None:
-        return candidate.avg_quote_volume
-    return sum(candle.quote_volume for candle in candidate.candles) / len(candidate.candles)
-
-
-def _candidate_total_quote_volume(candidate: CandidateSegment) -> float:
-    if candidate.total_quote_volume is not None:
-        return candidate.total_quote_volume
-    return sum(candle.quote_volume for candle in candidate.candles)
-
-
-def _passes_numeric_filter(actual: float, minimum: float | None) -> bool:
-    return minimum is None or actual >= minimum
+def _passes_min(value: float | None, threshold: float | None) -> bool:
+    if threshold is None:
+        return True
+    return value is not None and value >= threshold
 
 
 class PostgresCandidateSearchRepository(CandidateSearchRepository):
@@ -156,15 +151,6 @@ class PostgresCandidateSearchRepository(CandidateSearchRepository):
         ]
         filter_params: list[Any] = []
 
-        if options.min_quote_volume is not None:
-            conditions.append("max_quote_volume >= %s")
-            filter_params.append(options.min_quote_volume)
-        if options.min_avg_quote_volume is not None:
-            conditions.append("avg_quote_volume >= %s")
-            filter_params.append(options.min_avg_quote_volume)
-        if options.min_total_quote_volume is not None:
-            conditions.append("total_quote_volume >= %s")
-            filter_params.append(options.min_total_quote_volume)
         if options.market_types:
             placeholders = ", ".join(["%s"] * len(options.market_types))
             conditions.append(f"upper(market_type) in ({placeholders})")
@@ -179,6 +165,18 @@ class PostgresCandidateSearchRepository(CandidateSearchRepository):
             placeholders = ", ".join(["%s"] * len(options.exclude_symbols))
             conditions.append(f"upper(symbol) not in ({placeholders})")
             filter_params.extend(options.exclude_symbols)
+        if options.min_avg_quote_volume is not None:
+            conditions.append("avg_quote_volume >= %s")
+            filter_params.append(options.min_avg_quote_volume)
+        if options.min_max_quote_volume is not None:
+            conditions.append("max_quote_volume >= %s")
+            filter_params.append(options.min_max_quote_volume)
+        if options.min_total_quote_volume is not None:
+            conditions.append("total_quote_volume >= %s")
+            filter_params.append(options.min_total_quote_volume)
+        if options.min_volume_spike_ratio is not None:
+            conditions.append("volume_spike_ratio >= %s")
+            filter_params.append(options.min_volume_spike_ratio)
 
         sql = f"""
             select
@@ -312,3 +310,33 @@ def _optional_float(value: Any) -> float | None:
     if value is None:
         return None
     return float(value)
+
+
+def _quote_volume_metadata(candles: list[Candle]) -> dict[str, float]:
+    quote_volumes = [candle.quote_volume or candle.volume for candle in candles]
+    if not quote_volumes:
+        return {
+            "avg_quote_volume": 0.0,
+            "max_quote_volume": 0.0,
+            "total_quote_volume": 0.0,
+            "volume_spike_ratio": 0.0,
+            "volume_trend_slope": 0.0,
+        }
+    avg_quote_volume = mean(quote_volumes)
+    return {
+        "avg_quote_volume": float(avg_quote_volume),
+        "max_quote_volume": float(max(quote_volumes)),
+        "total_quote_volume": float(sum(quote_volumes)),
+        "volume_spike_ratio": float(max(quote_volumes) / avg_quote_volume) if avg_quote_volume > 0 else 0.0,
+        "volume_trend_slope": float(_linear_slope(quote_volumes)),
+    }
+
+
+def _linear_slope(values: list[float]) -> float:
+    if len(values) < 2:
+        return 0.0
+    x_mean = (len(values) - 1) / 2
+    y_mean = mean(values)
+    numerator = sum((index - x_mean) * (value - y_mean) for index, value in enumerate(values))
+    denominator = sum((index - x_mean) ** 2 for index in range(len(values)))
+    return numerator / denominator if denominator else 0.0

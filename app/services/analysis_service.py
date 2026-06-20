@@ -1,9 +1,10 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from math import ceil
 
 from app.core.config import Settings, get_settings
 from app.clients.openai_metadata import OpenAIChartMetadataExtractor
+from app.clients.openai_search_intent import OpenAISearchIntentResolver
 from app.domain.enums import DistanceMetric, QuerySourceType, SearchProfile, SearchStatus, WarningCode
 from app.domain.models import SUPPORTED_WINDOW_SIZES, Candle, SearchOptions, WindowFeature
 from app.features.chart_image import (
@@ -12,6 +13,7 @@ from app.features.chart_image import (
     ImageCandleExtractor,
     ImageShapeExtractor,
 )
+from app.features.search_intent import HeuristicSearchIntentResolver, SearchIntentResolver
 from app.features.candle_window import (
     build_candle_window_feature,
     build_feature_point_window_feature,
@@ -51,6 +53,7 @@ class AnalysisService:
         candidate_search: CandidateSearchRepository | None = None,
         ranking_service: RankingService | None = None,
         metadata_extractor: ChartMetadataExtractor | None = None,
+        search_intent_resolver: SearchIntentResolver | None = None,
         image_candle_extractor: ImageCandleExtractor | None = None,
         image_shape_extractor: ImageShapeExtractor | None = None,
         db_min_coverage_ratio: float = 0.8,
@@ -61,6 +64,7 @@ class AnalysisService:
         self.candidate_search = candidate_search or InMemoryCandidateSearchRepository()
         self.ranking_service = ranking_service or RankingService()
         self.metadata_extractor = metadata_extractor or ChartMetadataExtractor()
+        self.search_intent_resolver = search_intent_resolver or HeuristicSearchIntentResolver()
         self.image_candle_extractor = image_candle_extractor or ImageCandleExtractor()
         self.image_shape_extractor = image_shape_extractor or ImageShapeExtractor()
         self.db_min_coverage_ratio = db_min_coverage_ratio
@@ -78,6 +82,11 @@ class AnalysisService:
             image_bytes=image_bytes,
             image_filename=image_filename,
         )
+        intent_resolution = self.search_intent_resolver.resolve(request, metadata)
+        request = intent_resolution.request
+        metadata = intent_resolution.metadata
+        if intent_resolution.warnings:
+            metadata = replace(metadata, warnings=[*metadata.warnings, *intent_resolution.warnings])
         missing_fields = metadata.missing_fields
         if missing_fields:
             return AnalysisSearchResponse(
@@ -574,13 +583,14 @@ def _search_options(request: AnalysisSearchRequest) -> SearchOptions:
         search_profile=request.search_options.search_profile,
         top_k=request.search_options.top_k,
         distance_metric=request.search_options.distance_metric,
-        min_quote_volume=request.search_options.filters.min_quote_volume,
-        min_avg_quote_volume=request.search_options.filters.min_avg_quote_volume,
-        min_total_quote_volume=request.search_options.filters.min_total_quote_volume,
         market_types=tuple(market_type.upper() for market_type in request.search_options.filters.market_types),
         start_time_from=request.search_options.filters.start_time_from,
         end_time_to=request.search_options.filters.end_time_to,
         exclude_symbols=tuple(symbol.upper() for symbol in request.search_options.filters.exclude_symbols),
+        min_avg_quote_volume=request.search_options.filters.min_avg_quote_volume,
+        min_max_quote_volume=request.search_options.filters.min_max_quote_volume,
+        min_total_quote_volume=request.search_options.filters.min_total_quote_volume,
+        min_volume_spike_ratio=request.search_options.filters.min_volume_spike_ratio,
     )
 
 
@@ -599,6 +609,7 @@ def create_analysis_service(settings: Settings | None = None) -> AnalysisService
             market_data=PostgresMarketDataRepository(connection_factory),
             candidate_search=PostgresCandidateSearchRepository(connection_factory),
             metadata_extractor=_metadata_extractor(resolved_settings),
+            search_intent_resolver=_search_intent_resolver(resolved_settings),
             db_min_coverage_ratio=resolved_settings.db_min_coverage_ratio,
             db_allowed_recent_missing_intervals=resolved_settings.db_allowed_recent_missing_intervals,
             db_start_tolerance_intervals=resolved_settings.db_start_tolerance_intervals,
@@ -606,6 +617,7 @@ def create_analysis_service(settings: Settings | None = None) -> AnalysisService
 
     return AnalysisService(
         metadata_extractor=_metadata_extractor(resolved_settings),
+        search_intent_resolver=_search_intent_resolver(resolved_settings),
         db_min_coverage_ratio=resolved_settings.db_min_coverage_ratio,
         db_allowed_recent_missing_intervals=resolved_settings.db_allowed_recent_missing_intervals,
         db_start_tolerance_intervals=resolved_settings.db_start_tolerance_intervals,
@@ -626,6 +638,22 @@ def _metadata_extractor(settings: Settings) -> ChartMetadataExtractor:
             default_timezone=settings.openai_metadata_timezone,
         )
     raise ValueError(f"unsupported METADATA_EXTRACTOR_BACKEND: {backend}")
+
+
+def _search_intent_resolver(settings: Settings) -> SearchIntentResolver:
+    backend = settings.search_intent_resolver_backend.lower()
+    if backend == "heuristic":
+        return HeuristicSearchIntentResolver()
+    if backend == "openai":
+        if not settings.openai_api_key:
+            raise ValueError("OPENAI_API_KEY is required when SEARCH_INTENT_RESOLVER_BACKEND=openai")
+        return OpenAISearchIntentResolver(
+            api_key=settings.openai_api_key,
+            model=settings.openai_intent_model,
+            timeout_seconds=settings.openai_request_timeout_seconds,
+            default_timezone=settings.openai_metadata_timezone,
+        )
+    raise ValueError(f"unsupported SEARCH_INTENT_RESOLVER_BACKEND: {backend}")
 
 
 def _backend_warnings(

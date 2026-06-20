@@ -48,11 +48,16 @@ Implemented:
   - excluded symbols
   - market types
   - time range
-  - max/average/total quote volume
+  - average/maximum/total quote volume
+  - volume spike ratio
 - in-memory development adapter
 - second-stage reranking from candidate source candles
 - source-aware reranking weights for `db_ohlcv` and `image_extracted`
 - OpenAI chart metadata extraction adapter
+- natural-language/SearchOption interpretation resolver
+  - default `HeuristicSearchIntentResolver`
+  - OpenAI structured-output `OpenAISearchIntentResolver`
+  - metadata supplements, hard filters, and rerank-weight merging
 - metadata confidence/uncertain field policy
   - low-confidence required metadata is not used for search
   - required fields listed in `uncertain_fields` lead to `needs_clarification`
@@ -68,6 +73,9 @@ Receive image/request
 -> chart metadata extraction
    -> production setting: OpenAI Responses API structured output
    -> development default: request/filename heuristic extractor
+-> natural language search intent resolution
+   -> production setting: OpenAI Responses API structured output
+   -> development default: heuristic resolver for explicit slots only
 -> return needs_clarification when symbol/interval/date_range is missing
 -> fetch query source OHLCV from PostgreSQL
 -> when OHLCV exists, build embedding from db_ohlcv source
@@ -88,12 +96,16 @@ Main search-engine server settings:
 ```text
 SEARCH_REPOSITORY_BACKEND=auto|memory|postgres
 METADATA_EXTRACTOR_BACKEND=heuristic|openai
+SEARCH_INTENT_RESOLVER_BACKEND=heuristic|openai
 OPENAI_API_KEY=...
 OPENAI_METADATA_MODEL=gpt-5.5
+OPENAI_INTENT_MODEL=gpt-5.5
 OPENAI_REQUEST_TIMEOUT_SECONDS=20
 ```
 
 `METADATA_EXTRACTOR_BACKEND=heuristic` is the local/test default. `openai` enables OpenAI metadata extraction when an image is present and required request fields are missing.
+
+`SEARCH_INTENT_RESOLVER_BACKEND=heuristic` is the local/test default. `openai` uses OpenAI structured output to interpret `prompt_text` into metadata supplements, hard filters, and reranking weights.
 
 ## Next Implementation Order
 
@@ -102,9 +114,9 @@ OPENAI_REQUEST_TIMEOUT_SECONDS=20
    - theme-specific color threshold calibration
    - monochrome candle support
    - quality threshold tuning with real sample images
-2. Smoke-test metadata extraction against the real API
+2. Smoke-test metadata/search intent extraction against the real API
    - validate OpenAI response schema compatibility
-   - inspect confidence and uncertain-field quality with real chart images
+   - inspect confidence, uncertain-field, and unsupported-intent quality with real chart images and prompts
 3. Add reranking regression datasets
    - price shape
    - body/wick structure
@@ -132,6 +144,11 @@ Current tests validate:
 
 Additional tests to add:
 
+- natural-language/SearchOption resolver unit tests
+  - market/date/symbol hard filters
+  - volume-related intent parsing
+  - rerank weight adjustment
+  - unsupported-condition handling
 - OpenAI metadata adapter response parsing
 - OpenCV extractor tests with real image fixtures
 - metadata confidence response policy

@@ -48,11 +48,16 @@ MVP 구현 대상은 `FIXED_WINDOW` profile이다. `MULTI_SCALE`은 문서상 �
   - 제외 심볼
   - 시장 타입
   - 기간
-  - 최대/평균/총 거래대금
+  - 평균/최대/누적 quote volume
+  - volume spike ratio
 - in-memory 개발 adapter
 - 후보 원본 candle 기반 2차 reranking
 - `db_ohlcv`와 `image_extracted` source별 reranking weight 정책
 - OpenAI chart metadata extraction adapter
+- 자연어/SearchOption 해석 resolver
+  - 기본 `HeuristicSearchIntentResolver`
+  - OpenAI structured output 기반 `OpenAISearchIntentResolver`
+  - metadata 보완, hard filter, rerank weight 병합
 - metadata confidence/uncertain field 정책
   - 낮은 confidence의 필수 metadata는 검색에 사용하지 않음
   - `uncertain_fields`에 필수값이 있으면 `needs_clarification` 경로로 유도
@@ -68,6 +73,9 @@ MVP 구현 대상은 `FIXED_WINDOW` profile이다. `MULTI_SCALE`은 문서상 �
 -> chart metadata extraction
    -> 운영 설정: OpenAI Responses API structured output
    -> 개발 기본값: request/filename 기반 heuristic extractor
+-> natural language search intent resolution
+   -> 운영 설정: OpenAI Responses API structured output
+   -> 개발 기본값: explicit slot만 처리하는 heuristic resolver
 -> symbol/interval/date_range 누락 시 needs_clarification
 -> PostgreSQL에서 query 원본 OHLCV 조회
 -> 원본 OHLCV가 있으면 db_ohlcv source로 embedding 생성
@@ -88,12 +96,16 @@ MVP 구현 대상은 `FIXED_WINDOW` profile이다. `MULTI_SCALE`은 문서상 �
 ```text
 SEARCH_REPOSITORY_BACKEND=auto|memory|postgres
 METADATA_EXTRACTOR_BACKEND=heuristic|openai
+SEARCH_INTENT_RESOLVER_BACKEND=heuristic|openai
 OPENAI_API_KEY=...
 OPENAI_METADATA_MODEL=gpt-5.5
+OPENAI_INTENT_MODEL=gpt-5.5
 OPENAI_REQUEST_TIMEOUT_SECONDS=20
 ```
 
 `METADATA_EXTRACTOR_BACKEND=heuristic`은 로컬/테스트 기본값이다. `openai`를 사용하면 이미지가 들어왔고 요청 필드가 부족할 때 OpenAI API로 메타데이터를 추출한다.
+
+`SEARCH_INTENT_RESOLVER_BACKEND=heuristic`은 로컬/테스트 기본값이다. `openai`를 사용하면 `prompt_text`를 OpenAI structured output으로 해석해 metadata 보완값, hard filter, reranking weight로 정규화한다.
 
 ## 다음 구현 순서
 
@@ -102,9 +114,9 @@ OPENAI_REQUEST_TIMEOUT_SECONDS=20
    - 테마별 색상 threshold 보정
    - 흑백/단색 candle 대응
    - 실제 샘플 이미지 기반 품질 기준 조정
-2. metadata extraction 실제 API smoke test
+2. metadata/search intent extraction 실제 API smoke test
    - OpenAI 응답 schema 호환성 검증
-   - 실제 차트 이미지에서 confidence와 uncertain field 품질 확인
+   - 실제 차트 이미지와 prompt에서 confidence, uncertain field, unsupported intent 품질 확인
 3. reranking score 회귀 테스트 데이터셋 추가
    - 가격 개형
    - 몸통/꼬리 구조
@@ -132,6 +144,11 @@ OPENAI_REQUEST_TIMEOUT_SECONDS=20
 
 추가할 테스트:
 
+- 자연어/SearchOption resolver 단위 테스트
+  - market/date/symbol hard filter
+  - volume 관련 intent 파싱
+  - rerank weight 조정
+  - 지원하지 않는 조건 처리
 - OpenAI metadata adapter 응답 parsing 단위 테스트
 - OpenCV extractor 실제 이미지 fixture 테스트
 - metadata confidence별 응답 테스트

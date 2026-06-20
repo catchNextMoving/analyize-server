@@ -12,7 +12,7 @@ WINDOW_STRIDES = {
     96: 32,
 }
 PER_CANDLE_FEATURE_COUNT = 4
-FEATURE_VERSION = "embedding_v1"
+FEATURE_VERSION = "chart-window-v1"
 
 
 @dataclass(frozen=True)
@@ -41,13 +41,14 @@ class SearchOptions:
     search_profile: SearchProfile = SearchProfile.FIXED_WINDOW
     top_k: int = 1500
     distance_metric: DistanceMetric = DistanceMetric.L2
-    min_quote_volume: float | None = None
-    min_avg_quote_volume: float | None = None
-    min_total_quote_volume: float | None = None
     market_types: tuple[str, ...] = ()
     start_time_from: datetime | None = None
     end_time_to: datetime | None = None
     exclude_symbols: tuple[str, ...] = ()
+    min_avg_quote_volume: float | None = None
+    min_max_quote_volume: float | None = None
+    min_total_quote_volume: float | None = None
+    min_volume_spike_ratio: float | None = None
 
 
 @dataclass(frozen=True)

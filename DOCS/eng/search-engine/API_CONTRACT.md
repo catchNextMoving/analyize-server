@@ -1,0 +1,253 @@
+# Search Engine API Contract
+
+This document defines the API contract that the Spring API server and frontend should target when calling the FastAPI Search Engine Server.
+
+The server is an internal service. Authentication, authorization, payment, chat persistence, attachment ownership, and user-visible history are owned by the Spring API server.
+
+## 1. Endpoints
+
+```text
+POST /api/v1/searches
+Content-Type: multipart/form-data
+
+fields:
+- request: JSON string matching AnalysisSearchRequest
+- image: optional chart image file
+```
+
+Use this endpoint for normal image search requests.
+
+```text
+POST /api/v1/analysis/search
+Content-Type: application/json
+
+body:
+- AnalysisSearchRequest
+```
+
+Use this endpoint only for internal tests or server-to-server calls where chart metadata is already structured.
+
+## 2. Request JSON
+
+Minimum image request:
+
+```json
+{
+  "request_id": "req-001",
+  "thread_id": "thread-001",
+  "user_message_id": "message-001",
+  "image_ref": "spring-managed-attachment-id",
+  "prompt_text": "Find historically similar chart windows.",
+  "search_options": {
+    "search_profile": "fixed_window",
+    "window_size": 48,
+    "distance_metric": "l2",
+    "top_k": 1500,
+    "filters": {
+      "market_types": [],
+      "start_time_from": null,
+      "end_time_to": null,
+      "exclude_symbols": [],
+      "min_avg_quote_volume": null,
+      "min_max_quote_volume": null,
+      "min_total_quote_volume": null,
+      "min_volume_spike_ratio": null
+    },
+    "rerank_weights": {
+      "price_shape": 0.3,
+      "candle_shape": 0.3,
+      "wick": 0.2,
+      "volume_pattern": 0.15,
+      "volatility": 0.05
+    }
+  }
+}
+```
+
+Structured metadata may be provided by Spring when already known:
+
+```json
+{
+  "request_id": "req-002",
+  "symbol": "GUAUSDT",
+  "interval": "1d",
+  "date_range": {
+    "start_time": "2026-04-12T09:00:00+09:00",
+    "end_time": "2026-06-20T09:00:00+09:00"
+  },
+  "search_options": {
+    "search_profile": "fixed_window",
+    "window_size": 48,
+    "distance_metric": "l2",
+    "top_k": 5
+  }
+}
+```
+
+Request field rules:
+
+```text
+request_id       required
+search_profile   required for search; MVP supports fixed_window only
+distance_metric  MVP supports l2 only; cosine returns invalid_request
+window_size      optional; supported values are 12, 24, 48, 96
+top_k            1..3000
+symbol           optional if metadata extraction can find it from image
+interval         optional if metadata extraction can find it from image
+date_range       optional if metadata extraction can infer it from image ticks
+```
+
+## 3. Search Filters
+
+Currently supported filters:
+
+```text
+market_types            uppercase market types, such as USD_M_FUTURES or SPOT
+start_time_from         candidate window_start_time must be >= this timestamp
+end_time_to             candidate window_end_time must be <= this timestamp
+exclude_symbols         uppercase symbols to exclude from candidates
+min_avg_quote_volume    lower bound for candidate-window average quote volume
+min_max_quote_volume    lower bound for candidate-window maximum quote volume
+min_total_quote_volume  lower bound for candidate-window total quote volume
+min_volume_spike_ratio  lower bound for candidate-window volume spike ratio
+```
+
+Volume/quote-volume hard filters are applied during primary candidate search from feature-table metadata. `quote_volume` is denominated in the market quote asset. For example, `BTCUSDT` is USDT-denominated; KRW-denominated natural-language amounts require a separate FX conversion policy.
+
+Temporal volume-shape similarity is not a hard filter. It is handled by second-stage reranking through the `volume_pattern` score.
+
+Spring and frontend should treat these names and meanings as stable for MVP integration.
+
+## 4. Response Shape
+
+Common response:
+
+```json
+{
+  "status": "ok",
+  "request_id": "req-002",
+  "search_profile": "fixed_window",
+  "query_source": "image_extracted",
+  "query": {
+    "symbol": "GUAUSDT",
+    "interval": "1d",
+    "range_start": "2026-04-12T09:00:00+09:00",
+    "range_end": "2026-06-20T09:00:00+09:00",
+    "detected_candle_count": 48,
+    "search_profile": "fixed_window",
+    "window_size": 48,
+    "distance_metric": "l2",
+    "feature_version": "chart-window-v1"
+  },
+  "search_options": {},
+  "warnings": [],
+  "missing_fields": [],
+  "results": []
+}
+```
+
+`feature_version` must match the DB feature table version. The current version is:
+
+```text
+chart-window-v1
+```
+
+## 5. Status Handling
+
+```text
+ok
+  Search completed and results may be shown.
+
+needs_clarification
+  Required metadata is missing. Spring/frontend should ask for missing_fields.
+
+invalid_request
+  Search option or request values are unsupported.
+
+not_found
+  Search executed but no usable candidate/result is available.
+
+failed
+  Unexpected internal or external dependency failure.
+```
+
+## 6. Query Source Values
+
+```text
+db_ohlcv
+  Query feature was built from DB OHLCV candles.
+
+db_ohlcv_with_image_tail
+  DB coverage was mostly sufficient, but the latest 1-2 intervals were missing and patched from the submitted image.
+
+image_extracted
+  DB coverage was missing or insufficient, so the query feature was built from image-extracted chart shape.
+```
+
+## 7. Warning Codes Spring Should Handle
+
+```text
+missing_chart_metadata
+metadata_extraction_failed
+search_intent_interpretation_failed
+low_metadata_confidence
+low_search_intent_confidence
+unsupported_search_intent
+partial_date_range
+invalid_search_option
+market_data_lookup_failed
+db_ohlcv_not_found
+db_ohlcv_partial_coverage
+db_ohlcv_recent_lag
+image_extracted_fallback
+image_tail_patched
+image_tail_patch_failed
+image_candle_extraction_failed
+feature_table_not_found
+candidate_search_failed
+low_candidate_count
+```
+
+Important handling rules:
+
+```text
+needs_clarification + missing_fields
+  Ask the user or Spring-side context to supply symbol, interval, or date_range.
+
+not_found + feature_table_not_found
+  Feature tables are not available for the requested window size/version.
+
+not_found + image_tail_patch_failed
+  Do not retry as full image_extracted fallback automatically. The request path intentionally stops.
+
+ok + db_ohlcv_partial_coverage + image_extracted_fallback
+  DB coverage was poor, but image fallback produced candidates.
+
+ok + db_ohlcv_recent_lag + image_tail_patched
+  Recent DB lag was patched from the image and search completed.
+```
+
+## 8. Current Quality Work Not Yet Contract-Stable
+
+The following areas are implemented at MVP level and must be improved before production quality is judged final.
+
+Reranking:
+
+```text
+price_shape, candle_shape, wick, volume_pattern, and volatility currently use MVP formulas.
+Next work should tune these formulas against real candidate quality and reduce obviously unrelated top_k matches.
+```
+
+OpenCV image extraction:
+
+```text
+Current extraction is a first implementation verified against testImg1.
+Production work remains for chart-region auto detection, indicator/overlay removal, exchange UI variants, light theme, monochrome candles, and the decision on whether/how to extract volume areas.
+```
+
+Real DB quality tests:
+
+```text
+After feature vectors are populated, test BTCUSDT 1h, GUAUSDT 1d, and other real queries.
+Check top_k distance ordering, strange candidate frequency, market filters, and volume reranking behavior.
+```

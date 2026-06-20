@@ -19,7 +19,7 @@ POST /api/v1/searches
 - image: optional image file
 ```
 
-검색 로직은 자연어를 직접 해석하지 않는다. 항상 `SearchOption`으로 정리된 설정을 기준으로 실행한다.
+검색 실행 로직은 자연어를 직접 사용하지 않는다. 자연어는 먼저 검색 의도 해석 단계를 거쳐 `SearchOption`, metadata 보완값, filter, reranking weight로 정규화되고, 이후 검색은 이 구조화된 설정을 기준으로 실행한다.
 
 ## 2. Chart Metadata Extraction
 
@@ -70,7 +70,74 @@ missing_fields:
 - date_range
 ```
 
-## 3. Query Source Resolution
+## 3. Natural Language Search Intent Resolution
+
+차트 metadata extraction 이후, missing field 판단과 DB 조회 전에 자연어 검색 의도를 해석한다.
+
+입력:
+
+```text
+prompt_text
+UI/search settings
+Spring API context
+chart metadata extraction 결과
+```
+
+출력:
+
+```text
+metadata_overrides
+  symbol
+  interval
+  date_range
+
+filters
+  market_types
+  exclude_symbols
+  start_time_from
+  end_time_to
+  min_avg_quote_volume
+  min_max_quote_volume
+  min_total_quote_volume
+  min_volume_spike_ratio
+
+rerank_weights
+  price_shape
+  candle_shape
+  wick
+  volume_pattern
+  volatility
+
+unsupported_conditions
+confidence
+```
+
+서버 구현:
+
+```text
+HeuristicSearchIntentResolver
+  - 기본값
+  - 자연어 전체 이해기가 아니라 명시적인 symbol/interval/market/exclude/weight hint만 보조 추출
+
+OpenAISearchIntentResolver
+  - SEARCH_INTENT_RESOLVER_BACKEND=openai일 때 사용
+  - prompt_text와 현재 metadata/search_options를 OpenAI Responses API로 전송
+  - strict JSON schema output을 검증한 뒤 허용된 SearchOption 값만 병합
+```
+
+병합 우선순위:
+
+```text
+명시 request/UI 값
+-> 자연어 의도 해석 결과
+-> 서버 기본값
+```
+
+OpenAI 응답은 검색 실행에 직접 사용하지 않는다. 서버가 허용하는 schema와 enum, range를 통과한 값만 `AnalysisSearchRequest.search_options`와 metadata에 반영한다.
+
+confidence가 낮으면 해석 결과를 적용하지 않고 `low_search_intent_confidence` warning을 반환한다. 지원하지 않는 조건은 `unsupported_search_intent` warning으로 남긴다. OpenAI 호출 실패는 기존 heuristic 결과를 유지하고 `search_intent_interpretation_failed` warning을 추가한다.
+
+## 4. Query Source Resolution
 
 metadata가 충분하면 DB 원본 OHLCV를 먼저 조회한다.
 
@@ -98,7 +165,7 @@ warning = image_extracted_fallback
 
 OpenCV는 optional dependency다. 설치되지 않은 환경에서는 extractor가 실패 warning을 반환하고, 서버는 기존 candle fallback adapter 또는 `not_found` 응답으로 내려간다.
 
-## 4. Image Fallback Shape Extraction
+## 5. Image Fallback Shape Extraction
 
 OpenCV extractor의 목표는 원본 DB candle을 대체하는 가격 데이터 생성이 아니라, embedding에 필요한 normalized 구조를 복원하는 것이다.
 
@@ -130,7 +197,7 @@ ImageExtractionQuality
 
 실제 운영 품질을 위해서는 테마별 색상 threshold, chart 영역 자동 탐지, 지표선/오버레이 제거, 흑백 candle 대응을 추가로 보강해야 한다.
 
-## 9. OpenAI Metadata Smoke Test
+## 6. OpenAI Metadata Smoke Test
 
 OpenAI metadata extraction만 단독으로 확인하려면 아래 환경값을 `.env`에 넣는다.
 
@@ -170,7 +237,7 @@ warnings
 
 차트 이미지에 timezone이 명시되지 않으면 기본 timezone은 `OPENAI_METADATA_TIMEZONE`을 사용한다. 기본값은 `Asia/Seoul`이다. Binance 모바일 앱처럼 날짜축이 `09:00`으로 표시되는 daily candle은 이 기본 timezone을 기준으로 해석한다.
 
-## 10. DB OHLCV Coverage Policy
+## 7. DB OHLCV Coverage Policy
 
 DB 조회 결과가 일부라도 있다고 무조건 `db_ohlcv` source로 사용하지 않는다. 요청 구간 대비 DB candle coverage를 검사한다.
 
@@ -213,7 +280,7 @@ DB candle이 아예 없음
 
 반대로 테스트 DB처럼 5~6월 전체가 비어 있는 경우는 단순 최근 지연이 아니므로 DB source로 사용하지 않고 전체 image fallback으로 내려간다.
 
-## 5. Fixed Window Feature 생성
+## 8. Fixed Window Feature 생성
 
 DB OHLCV source:
 
@@ -248,7 +315,7 @@ lower_wick_ratio
 96
 ```
 
-## 6. 1차 후보 검색
+## 9. 1차 후보 검색
 
 `fixed_window`에서는 window size별 table을 분리한다.
 
@@ -274,12 +341,15 @@ exclude_symbols
 market_types
 start_time_from
 end_time_to
-min_quote_volume        # max_quote_volume 기준
 min_avg_quote_volume
+min_max_quote_volume
 min_total_quote_volume
+min_volume_spike_ratio
 ```
 
-## 7. 2차 Reranking
+거래량/거래대금 hard filter는 feature table metadata column을 기준으로 1차 후보 검색에서 적용한다. `quote_volume`은 market quote asset 기준이다. 거래량의 시간적 모양 유사도는 2차 reranking의 `volume_pattern`에서 반영한다.
+
+## 10. 2차 Reranking
 
 후보별 원본 candle을 조회해 reranking한다.
 
@@ -314,7 +384,7 @@ price_shape + candle_shape + wick
 
 이미지 fallback 또는 이미지 꼬리 보강에서는 거래량/변동성을 끝까지 신뢰할 수 없으므로 `volume_pattern`과 `volatility` weight를 0으로 둔다.
 
-## 8. 응답
+## 11. 응답
 
 정상 응답:
 
