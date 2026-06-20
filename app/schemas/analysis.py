@@ -13,6 +13,11 @@ class DateRange(BaseModel):
 
 class SearchFilters(BaseModel):
     min_quote_volume: float | None = Field(default=None, ge=0)
+    min_avg_quote_volume: float | None = Field(default=None, ge=0)
+    min_total_quote_volume: float | None = Field(default=None, ge=0)
+    market_types: list[str] = Field(default_factory=list)
+    start_time_from: datetime | None = None
+    end_time_to: datetime | None = None
     exclude_symbols: list[str] = Field(default_factory=list)
 
 

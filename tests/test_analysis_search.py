@@ -114,6 +114,71 @@ def test_analysis_search_requires_search_profile_for_search(monkeypatch) -> None
     assert body["warnings"][0]["code"] == "invalid_search_option"
 
 
+def test_analysis_search_applies_metadata_filters_with_fixture_adapters(monkeypatch) -> None:
+    monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
+    get_settings.cache_clear()
+    client = TestClient(create_app())
+
+    response = client.post(
+        "/api/v1/analysis/search",
+        json={
+            "request_id": "req-filter",
+            "symbol": "BTCUSDT",
+            "interval": "1h",
+            "date_range": {
+                "start_time": "2024-01-01T00:00:00+00:00",
+                "end_time": "2024-01-03T00:00:00+00:00",
+            },
+            "search_options": {
+                "search_profile": "fixed_window",
+                "window_size": 48,
+                "top_k": 3,
+                "filters": {
+                    "exclude_symbols": ["BTCUSDT"],
+                    "market_types": ["USD_M_FUTURES"],
+                },
+            },
+        },
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "ok"
+    assert {result["symbol"] for result in body["results"]} == {"ETHUSDT"}
+
+
+def test_analysis_search_returns_not_found_when_filters_remove_all_candidates(monkeypatch) -> None:
+    monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
+    get_settings.cache_clear()
+    client = TestClient(create_app())
+
+    response = client.post(
+        "/api/v1/analysis/search",
+        json={
+            "request_id": "req-filter-empty",
+            "symbol": "BTCUSDT",
+            "interval": "1h",
+            "date_range": {
+                "start_time": "2024-01-01T00:00:00+00:00",
+                "end_time": "2024-01-03T00:00:00+00:00",
+            },
+            "search_options": {
+                "search_profile": "fixed_window",
+                "window_size": 48,
+                "top_k": 3,
+                "filters": {
+                    "market_types": ["SPOT"],
+                },
+            },
+        },
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "not_found"
+    assert body["warnings"][0]["code"] == "low_candidate_count"
+
+
 def test_fixed_window_feature_table_names_use_fixed_prefix() -> None:
     assert _feature_table_name(12) == "chart_window_feature_fixed_12"
     assert _feature_table_name(24) == "chart_window_feature_fixed_24"

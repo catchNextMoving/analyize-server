@@ -180,6 +180,11 @@ class AnalysisService:
             top_k=request.search_options.top_k,
             distance_metric=request.search_options.distance_metric,
             min_quote_volume=request.search_options.filters.min_quote_volume,
+            min_avg_quote_volume=request.search_options.filters.min_avg_quote_volume,
+            min_total_quote_volume=request.search_options.filters.min_total_quote_volume,
+            market_types=tuple(market_type.upper() for market_type in request.search_options.filters.market_types),
+            start_time_from=request.search_options.filters.start_time_from,
+            end_time_to=request.search_options.filters.end_time_to,
             exclude_symbols=tuple(symbol.upper() for symbol in request.search_options.filters.exclude_symbols),
         )
 

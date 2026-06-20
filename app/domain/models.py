@@ -42,6 +42,11 @@ class SearchOptions:
     top_k: int = 1500
     distance_metric: DistanceMetric = DistanceMetric.L2
     min_quote_volume: float | None = None
+    min_avg_quote_volume: float | None = None
+    min_total_quote_volume: float | None = None
+    market_types: tuple[str, ...] = ()
+    start_time_from: datetime | None = None
+    end_time_to: datetime | None = None
     exclude_symbols: tuple[str, ...] = ()
 
 

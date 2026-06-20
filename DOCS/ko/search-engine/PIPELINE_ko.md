@@ -182,6 +182,18 @@ embedding <-> query_embedding
 
 feature table이 아직 없으면 서버는 실패로 터뜨리지 않고 `not_found`와 `feature_table_not_found` warning을 반환한다.
 
+현재 지원하는 metadata filter:
+
+```text
+exclude_symbols
+market_types
+start_time_from
+end_time_to
+min_quote_volume        # max_quote_volume 기준
+min_avg_quote_volume
+min_total_quote_volume
+```
+
 ## 7. 2차 Reranking
 
 후보별 원본 candle을 조회해 reranking한다.

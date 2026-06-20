@@ -182,6 +182,18 @@ embedding <-> query_embedding
 
 If feature tables are not available yet, the server returns `not_found` with a `feature_table_not_found` warning instead of crashing.
 
+Currently supported metadata filters:
+
+```text
+exclude_symbols
+market_types
+start_time_from
+end_time_to
+min_quote_volume        # based on max_quote_volume
+min_avg_quote_volume
+min_total_quote_volume
+```
+
 ## 7. Second-Stage Reranking
 
 The server fetches source candles for candidates and reranks them.

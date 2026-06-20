@@ -44,10 +44,19 @@ MVP 구현 대상은 `FIXED_WINDOW` profile이다. `MULTI_SCALE`은 문서상 �
 - query candle 수 기반 nearest `window_size` 선택
 - PostgreSQL 원본 OHLCV 조회 adapter
 - pgvector `embedding <-> query_vector` 후보 검색 adapter
+- metadata filter SQL/adapter 적용
+  - 제외 심볼
+  - 시장 타입
+  - 기간
+  - 최대/평균/총 거래대금
 - in-memory 개발 adapter
 - 후보 원본 candle 기반 2차 reranking
 - `db_ohlcv`와 `image_extracted` source별 reranking weight 정책
 - OpenAI chart metadata extraction adapter
+- metadata confidence/uncertain field 정책
+  - 낮은 confidence의 필수 metadata는 검색에 사용하지 않음
+  - `uncertain_fields`에 필수값이 있으면 `needs_clarification` 경로로 유도
+  - 시작/종료 시각 중 하나만 있으면 `partial_date_range`
 - endpoint와 feature 단위 테스트
 
 ## 현재 서버 내부 파이프라인
@@ -93,21 +102,16 @@ OPENAI_REQUEST_TIMEOUT_SECONDS=20
    - 테마별 색상 threshold 보정
    - 흑백/단색 candle 대응
    - 실제 샘플 이미지 기반 품질 기준 조정
-2. metadata extraction 실패/낮은 confidence에 대한 응답 정책 보강
-   - `uncertain_fields`
-   - `low_metadata_confidence`
-   - partial date range 처리
-3. 상세 metadata filter SQL 확장
-   - 거래대금
-   - 제외 심볼
-   - 기간 조건
-4. reranking score 회귀 테스트 데이터셋 추가
+2. metadata extraction 실제 API smoke test
+   - OpenAI 응답 schema 호환성 검증
+   - 실제 차트 이미지에서 confidence와 uncertain field 품질 확인
+3. reranking score 회귀 테스트 데이터셋 추가
    - 가격 개형
    - 몸통/꼬리 구조
    - volume pattern
    - volatility
-5. request stage별 logging과 elapsed time 측정
-6. 운영 smoke test
+4. request stage별 logging과 elapsed time 측정
+5. 운영 smoke test
    - DB OHLCV 조회
    - fixed feature table routing
    - pgvector 후보 검색

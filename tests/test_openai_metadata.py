@@ -1,4 +1,5 @@
-from app.clients.openai_metadata import _metadata_from_payload
+from app.clients.openai_metadata import OpenAIChartMetadataExtractor, _metadata_from_payload
+from app.schemas.analysis import AnalysisSearchRequest
 
 
 def test_metadata_from_payload_parses_structured_output() -> None:
@@ -45,3 +46,56 @@ def test_metadata_from_payload_does_not_guess_invalid_values() -> None:
     assert metadata.date_range is None
     assert metadata.confidence == 1.0
     assert metadata.uncertain_fields == ()
+
+
+def test_openai_extractor_ignores_low_confidence_required_fields() -> None:
+    class FakeOpenAIExtractor(OpenAIChartMetadataExtractor):
+        def _request_metadata(self, image_bytes, image_filename):
+            return {
+                "symbol": "BTCUSDT",
+                "exchange": "Binance",
+                "interval": "1h",
+                "visible_start_time": "2024-01-01T00:00:00Z",
+                "visible_end_time": "2024-01-03T00:00:00Z",
+                "chart_type": "candlestick",
+                "confidence": 0.4,
+                "uncertain_fields": [],
+            }
+
+    metadata = FakeOpenAIExtractor(
+        api_key="test",
+        model="test",
+        confidence_threshold=0.65,
+    ).extract(
+        AnalysisSearchRequest.model_validate({"request_id": "req-low-confidence"}),
+        image_bytes=b"image",
+    )
+
+    assert metadata.missing_fields == ["symbol", "interval", "date_range"]
+    assert metadata.warnings[-1].code == "low_metadata_confidence"
+
+
+def test_openai_extractor_ignores_uncertain_required_fields_and_warns_partial_date_range() -> None:
+    class FakeOpenAIExtractor(OpenAIChartMetadataExtractor):
+        def _request_metadata(self, image_bytes, image_filename):
+            return {
+                "symbol": "BTCUSDT",
+                "exchange": "Binance",
+                "interval": "1h",
+                "visible_start_time": "2024-01-01T00:00:00Z",
+                "visible_end_time": None,
+                "chart_type": "candlestick",
+                "confidence": 0.9,
+                "uncertain_fields": ["symbol", "interval"],
+            }
+
+    metadata = FakeOpenAIExtractor(api_key="test", model="test").extract(
+        AnalysisSearchRequest.model_validate({"request_id": "req-uncertain"}),
+        image_bytes=b"image",
+    )
+
+    assert metadata.missing_fields == ["symbol", "interval", "date_range"]
+    assert [warning.code for warning in metadata.warnings] == [
+        "partial_date_range",
+        "missing_chart_metadata",
+    ]

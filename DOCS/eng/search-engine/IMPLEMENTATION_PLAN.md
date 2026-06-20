@@ -44,10 +44,19 @@ Implemented:
 - nearest `window_size` selection from query candle count
 - PostgreSQL source OHLCV read adapter
 - pgvector `embedding <-> query_vector` candidate search adapter
+- metadata filter SQL/adapter support
+  - excluded symbols
+  - market types
+  - time range
+  - max/average/total quote volume
 - in-memory development adapter
 - second-stage reranking from candidate source candles
 - source-aware reranking weights for `db_ohlcv` and `image_extracted`
 - OpenAI chart metadata extraction adapter
+- metadata confidence/uncertain field policy
+  - low-confidence required metadata is not used for search
+  - required fields listed in `uncertain_fields` lead to `needs_clarification`
+  - one-sided start/end time produces `partial_date_range`
 - endpoint and feature unit tests
 
 ## Current Server Pipeline
@@ -93,21 +102,16 @@ OPENAI_REQUEST_TIMEOUT_SECONDS=20
    - theme-specific color threshold calibration
    - monochrome candle support
    - quality threshold tuning with real sample images
-2. Harden metadata extraction error and confidence policy
-   - `uncertain_fields`
-   - `low_metadata_confidence`
-   - partial date range handling
-3. Expand detailed metadata filters into SQL
-   - quote volume
-   - excluded symbols
-   - time range
-4. Add reranking regression datasets
+2. Smoke-test metadata extraction against the real API
+   - validate OpenAI response schema compatibility
+   - inspect confidence and uncertain-field quality with real chart images
+3. Add reranking regression datasets
    - price shape
    - body/wick structure
    - volume pattern
    - volatility
-5. Add request-stage logging and elapsed-time metrics
-6. Run production smoke tests
+4. Add request-stage logging and elapsed-time metrics
+5. Run production smoke tests
    - DB OHLCV lookup
    - fixed feature table routing
    - pgvector candidate search

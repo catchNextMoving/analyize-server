@@ -77,18 +77,35 @@ class OpenAIChartMetadataExtractor(ChartMetadataExtractor):
 
         parsed = _metadata_from_payload(payload)
         warnings = [*fallback.warnings, *parsed.warnings]
-        if parsed.confidence is not None and parsed.confidence < self.confidence_threshold:
+        low_confidence = parsed.confidence is not None and parsed.confidence < self.confidence_threshold
+        if low_confidence:
             warnings.append(
                 WarningMessage(
                     code=WarningCode.LOW_METADATA_CONFIDENCE,
                     message=f"metadata confidence is low: {parsed.confidence:.2f}",
                 )
             )
+        if _has_partial_date_range(payload):
+            warnings.append(
+                WarningMessage(
+                    code=WarningCode.PARTIAL_DATE_RANGE,
+                    message="visible_start_time and visible_end_time must both be present",
+                )
+            )
+        uncertain_fields = _normalize_uncertain_fields(parsed.uncertain_fields)
+        warnings.extend(_uncertain_field_warnings(uncertain_fields))
+        parsed_symbol = None if low_confidence or "symbol" in uncertain_fields else parsed.symbol
+        parsed_interval = None if low_confidence or "interval" in uncertain_fields else parsed.interval
+        parsed_date_range = (
+            None
+            if low_confidence or uncertain_fields.intersection({"date_range", "visible_start_time", "visible_end_time"})
+            else parsed.date_range
+        )
 
         return ExtractedChartMetadata(
-            symbol=request.symbol or fallback.symbol or parsed.symbol,
-            interval=request.interval or fallback.interval or parsed.interval,
-            date_range=request.date_range or fallback.date_range or parsed.date_range,
+            symbol=request.symbol or fallback.symbol or parsed_symbol,
+            interval=request.interval or fallback.interval or parsed_interval,
+            date_range=request.date_range or fallback.date_range or parsed_date_range,
             warnings=warnings,
             exchange=parsed.exchange or fallback.exchange,
             chart_type=parsed.chart_type or fallback.chart_type,
@@ -149,6 +166,27 @@ def _metadata_from_payload(payload: dict[str, Any]) -> ExtractedChartMetadata:
         confidence=_normalize_confidence(payload.get("confidence")),
         uncertain_fields=tuple(str(field) for field in uncertain_fields),
     )
+
+
+def _has_partial_date_range(payload: dict[str, Any]) -> bool:
+    has_start = bool(payload.get("visible_start_time"))
+    has_end = bool(payload.get("visible_end_time"))
+    return has_start != has_end
+
+
+def _normalize_uncertain_fields(fields: tuple[str, ...]) -> set[str]:
+    return {field.strip().lower() for field in fields if field.strip()}
+
+
+def _uncertain_field_warnings(fields: set[str]) -> list[WarningMessage]:
+    if not fields:
+        return []
+    return [
+        WarningMessage(
+            code=WarningCode.MISSING_CHART_METADATA,
+            message="metadata extractor marked fields as uncertain: " + ", ".join(sorted(fields)),
+        )
+    ]
 
 
 def _metadata_schema() -> dict[str, Any]:

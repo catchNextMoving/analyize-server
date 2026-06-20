@@ -44,8 +44,7 @@ class InMemoryCandidateSearchRepository(CandidateSearchRepository):
         filtered = [
             candidate
             for candidate in scored_candidates
-            if candidate.symbol not in options.exclude_symbols
-            and _passes_quote_volume(candidate, options.min_quote_volume)
+            if _passes_filters(candidate, options)
         ]
         return sorted(filtered, key=lambda candidate: candidate.vector_distance)[: options.top_k]
 
@@ -99,11 +98,44 @@ class InMemoryCandidateSearchRepository(CandidateSearchRepository):
         )
 
 
-def _passes_quote_volume(candidate: CandidateSegment, min_quote_volume: float | None) -> bool:
-    if min_quote_volume is None:
-        return True
-    max_quote_volume = max(candle.quote_volume for candle in candidate.candles)
-    return max_quote_volume >= min_quote_volume
+def _passes_filters(candidate: CandidateSegment, options: SearchOptions) -> bool:
+    if candidate.symbol in options.exclude_symbols:
+        return False
+    if options.market_types and (candidate.market_type or "").upper() not in options.market_types:
+        return False
+    if options.start_time_from and candidate.start_time < options.start_time_from:
+        return False
+    if options.end_time_to and candidate.end_time > options.end_time_to:
+        return False
+    if not _passes_numeric_filter(_candidate_max_quote_volume(candidate), options.min_quote_volume):
+        return False
+    if not _passes_numeric_filter(_candidate_avg_quote_volume(candidate), options.min_avg_quote_volume):
+        return False
+    if not _passes_numeric_filter(_candidate_total_quote_volume(candidate), options.min_total_quote_volume):
+        return False
+    return True
+
+
+def _candidate_max_quote_volume(candidate: CandidateSegment) -> float:
+    if candidate.max_quote_volume is not None:
+        return candidate.max_quote_volume
+    return max(candle.quote_volume for candle in candidate.candles)
+
+
+def _candidate_avg_quote_volume(candidate: CandidateSegment) -> float:
+    if candidate.avg_quote_volume is not None:
+        return candidate.avg_quote_volume
+    return sum(candle.quote_volume for candle in candidate.candles) / len(candidate.candles)
+
+
+def _candidate_total_quote_volume(candidate: CandidateSegment) -> float:
+    if candidate.total_quote_volume is not None:
+        return candidate.total_quote_volume
+    return sum(candle.quote_volume for candle in candidate.candles)
+
+
+def _passes_numeric_filter(actual: float, minimum: float | None) -> bool:
+    return minimum is None or actual >= minimum
 
 
 class PostgresCandidateSearchRepository(CandidateSearchRepository):
@@ -127,9 +159,25 @@ class PostgresCandidateSearchRepository(CandidateSearchRepository):
         if options.min_quote_volume is not None:
             conditions.append("max_quote_volume >= %s")
             filter_params.append(options.min_quote_volume)
+        if options.min_avg_quote_volume is not None:
+            conditions.append("avg_quote_volume >= %s")
+            filter_params.append(options.min_avg_quote_volume)
+        if options.min_total_quote_volume is not None:
+            conditions.append("total_quote_volume >= %s")
+            filter_params.append(options.min_total_quote_volume)
+        if options.market_types:
+            placeholders = ", ".join(["%s"] * len(options.market_types))
+            conditions.append(f"upper(market_type) in ({placeholders})")
+            filter_params.extend(options.market_types)
+        if options.start_time_from is not None:
+            conditions.append("window_start_time >= %s")
+            filter_params.append(options.start_time_from)
+        if options.end_time_to is not None:
+            conditions.append("window_end_time <= %s")
+            filter_params.append(options.end_time_to)
         if options.exclude_symbols:
             placeholders = ", ".join(["%s"] * len(options.exclude_symbols))
-            conditions.append(f"symbol not in ({placeholders})")
+            conditions.append(f"upper(symbol) not in ({placeholders})")
             filter_params.extend(options.exclude_symbols)
 
         sql = f"""
