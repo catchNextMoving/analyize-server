@@ -36,7 +36,20 @@ confidence
 uncertain_fields
 ```
 
-운영 metadata extractor는 OpenAI Responses API의 image input과 structured output을 사용한다.
+metadata extractor는 비용과 품질 요구에 따라 세 가지 backend를 지원한다.
+
+```text
+heuristic
+  - request field와 filename/prompt hint만 사용
+local_ocr
+  - OpenCV로 이미지 decode/debug crop 생성
+  - RapidOCR ONNX runtime으로 symbol, interval, x축 tick 텍스트 OCR
+  - rule parser로 date_range 추정
+openai
+  - OpenAI Responses API image input과 structured output 사용
+```
+
+운영 기본 정책은 request/UI 구조화 값과 prompt/filename hint를 먼저 신뢰하고, 이미지에서 읽어야 하는 필드가 남아 있으면 `local_ocr`를 먼저 시도한 뒤 confidence가 낮거나 필수 필드가 누락될 때만 OpenAI vision을 fallback으로 사용하는 것이다.
 
 프롬프트 원칙:
 
@@ -59,6 +72,11 @@ OpenAIChartMetadataExtractor
   - METADATA_EXTRACTOR_BACKEND=openai일 때 사용
   - image_bytes를 data URL로 변환
   - JSON schema strict output으로 metadata parsing
+
+LocalChartMetadataExtractor
+  - METADATA_EXTRACTOR_BACKEND=local_ocr일 때 사용
+  - request field > filename/prompt hint > OCR 결과 순서로 보완
+  - x축 tick 위치를 선형 보간해 visible date range 추정
 ```
 
 메타데이터가 부족하면 검색을 진행하지 않고 `needs_clarification`을 반환한다.
@@ -197,7 +215,44 @@ ImageExtractionQuality
 
 실제 운영 품질을 위해서는 테마별 색상 threshold, chart 영역 자동 탐지, 지표선/오버레이 제거, 흑백 candle 대응을 추가로 보강해야 한다.
 
-## 6. OpenAI Metadata Smoke Test
+## 6. Local OCR Metadata Smoke Test
+
+로컬 OpenCV/OCR metadata extraction만 단독으로 확인하려면 OCR extra를 설치한다.
+
+```powershell
+.venv\Scripts\python.exe -m pip install ".[ocr]"
+```
+
+이미지 파일 하나로 smoke test를 실행한다.
+
+```powershell
+.venv\Scripts\python.exe scripts\local_metadata_smoke.py testImg\testImg1.jpg
+```
+
+`testImg/testImg1.jpg` 기준 검증 결과:
+
+```text
+symbol: GUAUSDT
+interval: 1d
+date_range: 2026-04-12 09:00 ~ 2026-06-21 09:00 Asia/Seoul
+confidence: 0.839
+visible_time_ticks:
+  - 4-12 09:00
+  - 2026-05-1009:00
+  - 2026-06-0709:00
+```
+
+endpoint smoke:
+
+```powershell
+.venv\Scripts\python.exe scripts\search_endpoint_smoke.py testImg\testImg1.jpg --repository-backend auto --metadata-backend local_ocr --intent-backend heuristic --top-k 3
+```
+
+이 smoke는 OpenAI 호출 없이 `query.symbol=GUAUSDT`, `query.interval=1d`, `query.range_start=2026-04-12T09:00:00+09:00`, `query.range_end=2026-06-21T09:00:00+09:00`로 파이프라인에 진입하는지 확인한다.
+
+OCR confidence가 낮거나 symbol, interval, date_range 중 하나라도 누락되면 OpenAI backend 또는 사용자 보완 요청으로 fallback하는 정책을 유지한다.
+
+## 7. OpenAI Metadata Smoke Test
 
 OpenAI metadata extraction만 단독으로 확인하려면 아래 환경값을 `.env`에 넣는다.
 
@@ -237,7 +292,7 @@ warnings
 
 차트 이미지에 timezone이 명시되지 않으면 기본 timezone은 `OPENAI_METADATA_TIMEZONE`을 사용한다. 기본값은 `Asia/Seoul`이다. Binance 모바일 앱처럼 날짜축이 `09:00`으로 표시되는 daily candle은 이 기본 timezone을 기준으로 해석한다.
 
-## 7. DB OHLCV Coverage Policy
+## 8. DB OHLCV Coverage Policy
 
 DB 조회 결과가 일부라도 있다고 무조건 `db_ohlcv` source로 사용하지 않는다. 요청 구간 대비 DB candle coverage를 검사한다.
 
@@ -280,7 +335,7 @@ DB candle이 아예 없음
 
 반대로 테스트 DB처럼 5~6월 전체가 비어 있는 경우는 단순 최근 지연이 아니므로 DB source로 사용하지 않고 전체 image fallback으로 내려간다.
 
-## 8. Fixed Window Feature 생성
+## 9. Fixed Window Feature 생성
 
 DB OHLCV source:
 
@@ -315,7 +370,7 @@ lower_wick_ratio
 96
 ```
 
-## 9. 1차 후보 검색
+## 10. 1차 후보 검색
 
 `fixed_window`에서는 window size별 table을 분리한다.
 
@@ -349,7 +404,7 @@ min_volume_spike_ratio
 
 거래량/거래대금 hard filter는 feature table metadata column을 기준으로 1차 후보 검색에서 적용한다. `quote_volume`은 market quote asset 기준이다. 거래량의 시간적 모양 유사도는 2차 reranking의 `volume_pattern`에서 반영한다.
 
-## 10. 2차 Reranking
+## 11. 2차 Reranking
 
 후보별 원본 candle을 조회해 reranking한다.
 
@@ -384,7 +439,7 @@ price_shape + candle_shape + wick
 
 이미지 fallback 또는 이미지 꼬리 보강에서는 거래량/변동성을 끝까지 신뢰할 수 없으므로 `volume_pattern`과 `volatility` weight를 0으로 둔다.
 
-## 11. 응답
+## 12. 응답
 
 정상 응답:
 

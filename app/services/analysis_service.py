@@ -7,12 +7,9 @@ from app.clients.openai_metadata import OpenAIChartMetadataExtractor
 from app.clients.openai_search_intent import OpenAISearchIntentResolver
 from app.domain.enums import DistanceMetric, QuerySourceType, SearchProfile, SearchStatus, WarningCode
 from app.domain.models import SUPPORTED_WINDOW_SIZES, Candle, SearchOptions, WindowFeature
-from app.features.chart_image import (
-    ChartMetadataExtractor,
-    ExtractedChartMetadata,
-    ImageCandleExtractor,
-    ImageShapeExtractor,
-)
+from app.features.chart_metadata import ChartMetadataExtractor, ExtractedChartMetadata
+from app.features.chart_shape import ImageCandleExtractor, ImageShapeExtractor
+from app.features.chart_metadata_ocr import LocalChartMetadataExtractor
 from app.features.search_intent import HeuristicSearchIntentResolver, SearchIntentResolver
 from app.features.candle_window import (
     build_candle_window_feature,
@@ -628,6 +625,8 @@ def _metadata_extractor(settings: Settings) -> ChartMetadataExtractor:
     backend = settings.metadata_extractor_backend.lower()
     if backend == "heuristic":
         return ChartMetadataExtractor()
+    if backend == "local_ocr":
+        return LocalChartMetadataExtractor(default_timezone=settings.openai_metadata_timezone)
     if backend == "openai":
         if not settings.openai_api_key:
             raise ValueError("OPENAI_API_KEY is required when METADATA_EXTRACTOR_BACKEND=openai")

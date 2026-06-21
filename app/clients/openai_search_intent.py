@@ -4,7 +4,7 @@ from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.domain.enums import WarningCode
-from app.features.chart_image import ExtractedChartMetadata
+from app.features.chart_metadata import ExtractedChartMetadata
 from app.features.search_intent import (
     HeuristicSearchIntentResolver,
     SearchIntentResolution,

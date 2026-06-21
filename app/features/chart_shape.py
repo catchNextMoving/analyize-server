@@ -1,0 +1,892 @@
+from dataclasses import dataclass
+
+from app.domain.enums import WarningCode
+from app.domain.models import Candle, CandleFeaturePoint
+from app.features.chart_metadata import ExtractedChartMetadata
+from app.schemas.analysis import WarningMessage
+
+
+class ImageCandleExtractor:
+    """Fallback extractor used only when DB OHLCV lookup misses.
+
+    A production implementation should detect candle bodies/wicks from pixels.
+    The base implementation intentionally returns no candles instead of
+    fabricating price data.
+    """
+
+    def extract_candles(
+        self,
+        metadata: ExtractedChartMetadata,
+        image_bytes: bytes | None,
+        target_window_size: int,
+    ) -> list[Candle]:
+        del metadata, image_bytes, target_window_size
+        return []
+
+
+@dataclass(frozen=True)
+class ImageExtractionQuality:
+    chart_region_detected: bool = False
+    candle_count_estimate: int | None = None
+    body_detection_ratio: float = 0.0
+    wick_detection_ratio: float = 0.0
+    quality_score: float = 0.0
+
+
+@dataclass(frozen=True)
+class ImageShapeExtractionResult:
+    points: list[CandleFeaturePoint]
+    quality: ImageExtractionQuality
+    warnings: list[WarningMessage]
+
+
+@dataclass(frozen=True)
+class _ImageShapePoint:
+    price_level: float
+    signed_body_ratio: float
+    upper_wick_ratio: float
+    lower_wick_ratio: float
+    vertical_span: float = 0.0
+
+    def to_feature_point(self) -> CandleFeaturePoint:
+        return CandleFeaturePoint(
+            price_level=self.price_level,
+            signed_body_ratio=self.signed_body_ratio,
+            upper_wick_ratio=self.upper_wick_ratio,
+            lower_wick_ratio=self.lower_wick_ratio,
+            volume_ratio=None,
+        )
+
+
+@dataclass(frozen=True)
+class _DetectedCandlePoint:
+    x_position: float
+    point: _ImageShapePoint
+
+
+class ImageShapeExtractor:
+    """Extracts normalized candle-shape points from pixels.
+
+    The production OpenCV implementation should output normalized structural
+    points, not fabricated absolute OHLCV prices. Those points can feed the
+    same fixed-window embedding builder used by DB candles.
+    """
+
+    def extract_shape_points(
+        self,
+        metadata: ExtractedChartMetadata,
+        image_bytes: bytes | None,
+        target_window_size: int,
+    ) -> ImageShapeExtractionResult:
+        del metadata
+        if not image_bytes:
+            return _failed_shape_extraction("image bytes are missing")
+        try:
+            import cv2
+            import numpy as np
+        except Exception:
+            return _failed_shape_extraction("OpenCV is not installed")
+
+        image_array = np.frombuffer(image_bytes, dtype=np.uint8)
+        image = cv2.imdecode(image_array, cv2.IMREAD_COLOR)
+        if image is None:
+            return _failed_shape_extraction("OpenCV could not decode image")
+
+        points = _extract_binned_candle_points(cv2, np, image, target_window_size)
+        if not points:
+            points = _normalize_feature_price_levels(
+                _extract_colored_candle_points(cv2, np, image, target_window_size)
+            )
+        if not points:
+            points = _normalize_feature_price_levels(
+                _extract_monochrome_candle_points(cv2, np, image, target_window_size)
+            )
+        quality = ImageExtractionQuality(
+            chart_region_detected=bool(points),
+            candle_count_estimate=len(points) or None,
+            body_detection_ratio=min(1.0, len(points) / max(1, target_window_size)),
+            wick_detection_ratio=1.0 if points else 0.0,
+            quality_score=min(1.0, len(points) / max(1, target_window_size)),
+        )
+        if quality.quality_score < 0.35:
+            return ImageShapeExtractionResult(
+                points=points,
+                quality=quality,
+                warnings=[
+                    WarningMessage(
+                        code=WarningCode.IMAGE_CANDLE_EXTRACTION_FAILED,
+                        message=f"image shape extraction quality is low: {quality.quality_score:.2f}",
+                    )
+                ],
+            )
+        return ImageShapeExtractionResult(
+            points=points,
+            quality=quality,
+            warnings=[],
+        )
+
+
+def _extract_binned_candle_points(cv2, np, image, target_window_size: int) -> list[CandleFeaturePoint]:
+    y_start, y_end, x_start, x_end = _detect_chart_region(cv2, np, image, target_window_size)
+    if y_end <= y_start or x_end <= x_start:
+        return []
+
+    crop = image[y_start:y_end, x_start:x_end]
+    crop_height, crop_width = crop.shape[:2]
+    hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
+    green_mask = cv2.inRange(hsv, np.array([55, 25, 25]), np.array([95, 255, 255]))
+    red_mask_low = cv2.inRange(hsv, np.array([0, 25, 25]), np.array([15, 255, 255]))
+    red_mask_high = cv2.inRange(hsv, np.array([155, 25, 25]), np.array([179, 255, 255]))
+    red_mask = cv2.bitwise_or(red_mask_low, red_mask_high)
+    indicator_band_height = int(crop_height * 0.07)
+    if indicator_band_height > 0:
+        green_mask[:indicator_band_height, :] = 0
+        red_mask[:indicator_band_height, :] = 0
+
+    green_mask = _remove_horizontal_overlay_lines(cv2, np, green_mask)
+    red_mask = _remove_horizontal_overlay_lines(cv2, np, red_mask)
+    green_mask = _clean_candle_component_mask(cv2, np, green_mask, target_window_size)
+    red_mask = _clean_candle_component_mask(cv2, np, red_mask, target_window_size)
+    candle_mask = cv2.bitwise_or(green_mask, red_mask)
+    sample_bin_count = max(target_window_size * 3, target_window_size)
+    bin_width = max(1, crop_width / sample_bin_count)
+    valid_points: list[_DetectedCandlePoint] = []
+    valid_count = 0
+    for index in range(sample_bin_count):
+        left = int(round(index * bin_width))
+        right = int(round((index + 1) * bin_width))
+        if right <= left:
+            right = left + 1
+        right = min(crop_width, right)
+        mask_slice = candle_mask[:, left:right]
+        ys, xs = np.where(mask_slice > 0)
+        if len(ys) < 3:
+            continue
+        green_count = int(cv2.countNonZero(green_mask[:, left:right]))
+        red_count = int(cv2.countNonZero(red_mask[:, left:right]))
+        is_bullish = green_count >= red_count
+        dominant_mask = green_mask[:, left:right] if is_bullish else red_mask[:, left:right]
+        body_ys, _ = np.where(dominant_mask > 0)
+        if len(body_ys) < 2:
+            body_ys = ys
+
+        wick_top = int(np.min(ys))
+        wick_bottom = int(np.max(ys))
+        x_position = ((left + right) / 2) / max(1, crop_width - 1)
+        body_top, body_bottom = _dominant_body_bounds(np, dominant_mask, body_ys)
+        total_range = max(1, wick_bottom - wick_top)
+        close_y = _dominant_close_y(
+            np,
+            body_ys,
+            body_top,
+            body_bottom,
+            total_range,
+            crop_height,
+            is_bullish,
+            x_position,
+        )
+        price_level = 1.0 - (close_y / max(1, crop_height - 1))
+        signed_body_ratio = (body_bottom - body_top) / total_range
+        if not is_bullish:
+            signed_body_ratio *= -1
+
+        valid_points.append(
+            _DetectedCandlePoint(
+                x_position=float(x_position),
+                point=_ImageShapePoint(
+                    price_level=float(price_level),
+                    signed_body_ratio=_clamp(float(signed_body_ratio), -1.0, 1.0),
+                    upper_wick_ratio=_clamp((body_top - wick_top) / total_range, 0.0, 1.0),
+                    lower_wick_ratio=_clamp((wick_bottom - body_bottom) / total_range, 0.0, 1.0),
+                    vertical_span=_clamp(total_range / max(1, crop_height - 1), 0.0, 1.0),
+                ),
+            )
+        )
+        valid_count += 1
+
+    if valid_count < max(3, target_window_size // 8):
+        return []
+    valid_points = _normalize_positioned_feature_x_range(valid_points)
+    shape_points = _bucket_positioned_feature_points(valid_points, target_window_size)
+    shape_points = _smooth_isolated_shape_noise(shape_points)
+    shape_points = _normalize_shape_price_levels(shape_points)
+    return [point.to_feature_point() for point in shape_points]
+
+
+def _detect_chart_region(cv2, np, image, target_window_size: int) -> tuple[int, int, int, int]:
+    height, width = image.shape[:2]
+    fallback = _fallback_chart_region(height, width)
+    green_mask, red_mask = _colored_candle_masks(cv2, np, image, saturation_floor=20, value_floor=20)
+    candle_mask = cv2.bitwise_or(green_mask, red_mask)
+    candle_mask[: int(height * 0.05), :] = 0
+    candle_mask[int(height * 0.90) :, :] = 0
+    candle_mask[:, int(width * 0.94) :] = 0
+    candle_mask = _remove_horizontal_overlay_lines(cv2, np, candle_mask)
+    candle_mask = _clean_chart_region_component_mask(cv2, np, candle_mask, target_window_size)
+    ys, xs = np.where(candle_mask > 0)
+    if len(xs) < max(20, target_window_size // 2):
+        return fallback
+
+    x_min = int(np.percentile(xs, 1))
+    x_max = int(np.percentile(xs, 99))
+    y_min = int(np.percentile(ys, 1))
+    y_max = int(np.percentile(ys, 99))
+    if x_max - x_min < width * 0.20 or y_max - y_min < height * 0.10:
+        return fallback
+    if _is_unreasonable_chart_region(height, width, y_min, y_max):
+        return fallback
+
+    x_margin = max(4, int((x_max - x_min) * 0.04))
+    y_margin = max(4, int((y_max - y_min) * 0.10))
+    return (
+        max(0, y_min - y_margin),
+        min(height, y_max + y_margin + 1),
+        max(0, x_min - x_margin),
+        min(width, x_max + x_margin + 1),
+    )
+
+
+def _fallback_chart_region(height: int, width: int) -> tuple[int, int, int, int]:
+    if height / max(1, width) >= 1.4:
+        return (
+            int(height * 0.30),
+            int(height * 0.64),
+            int(width * 0.00),
+            int(width * 0.90),
+        )
+    return (
+        int(height * 0.34),
+        int(height * 0.69),
+        int(width * 0.02),
+        int(width * 0.86),
+    )
+
+
+def _is_unreasonable_chart_region(height: int, width: int, y_min: int, y_max: int) -> bool:
+    if height / max(1, width) < 1.4:
+        return False
+    region_height = y_max - y_min
+    return (
+        region_height > height * 0.48
+        or y_min < height * 0.25
+        or y_max > height * 0.74
+    )
+
+
+def _colored_candle_masks(cv2, np, image, saturation_floor: int = 25, value_floor: int = 25):
+    hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
+    green_mask = cv2.inRange(hsv, np.array([55, saturation_floor, value_floor]), np.array([95, 255, 255]))
+    red_mask_low = cv2.inRange(hsv, np.array([0, saturation_floor, value_floor]), np.array([15, 255, 255]))
+    red_mask_high = cv2.inRange(hsv, np.array([155, saturation_floor, value_floor]), np.array([179, 255, 255]))
+    red_mask = cv2.bitwise_or(red_mask_low, red_mask_high)
+    return green_mask, red_mask
+
+
+def _clean_candle_component_mask(cv2, np, mask, target_window_size: int):
+    return _remove_overlay_components(
+        cv2,
+        np,
+        mask,
+        target_window_size,
+        trim_right_axis=True,
+        min_area=max(8, int(mask.shape[0] * 0.018)),
+    )
+
+
+def _clean_chart_region_component_mask(cv2, np, mask, target_window_size: int):
+    return _remove_overlay_components(
+        cv2,
+        np,
+        mask,
+        target_window_size,
+        trim_right_axis=False,
+        min_area=2,
+    )
+
+
+def _clean_monochrome_component_mask(cv2, np, mask, target_window_size: int):
+    return _remove_overlay_components(
+        cv2,
+        np,
+        mask,
+        target_window_size,
+        trim_right_axis=False,
+        min_area=2,
+    )
+
+
+def _remove_overlay_components(
+    cv2,
+    np,
+    mask,
+    target_window_size: int,
+    *,
+    trim_right_axis: bool,
+    min_area: int,
+):
+    component_count, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    cleaned = np.zeros_like(mask)
+    max_component_width = max(8, mask.shape[1] // max(8, target_window_size // 2))
+    for label in range(1, component_count):
+        x, _y, width, height, area = stats[label]
+        if area < min_area:
+            continue
+        if trim_right_axis and x > mask.shape[1] * 0.94:
+            continue
+        component_density = area / max(1, width * height)
+        if width > max_component_width and component_density < 0.22:
+            continue
+        if height <= 3 and width > height * 2:
+            continue
+        if height <= 10 and width >= max(12, max_component_width // 2) and width > height * 3:
+            continue
+        if width > max_component_width and width > height * 2:
+            continue
+        if x == 0 and width > max_component_width:
+            continue
+        cleaned[labels == label] = 255
+    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (1, 2))
+    return cv2.morphologyEx(cleaned, cv2.MORPH_OPEN, kernel)
+
+
+def _remove_horizontal_overlay_lines(cv2, np, mask):
+    if mask.size == 0:
+        return mask
+    cleaned = mask.copy()
+    height, width = mask.shape[:2]
+    row_counts = np.sum(mask > 0, axis=1)
+    dense_rows = np.where(row_counts > width * 0.24)[0]
+    if len(dense_rows) == 0:
+        return cleaned
+
+    for row in dense_rows:
+        y_start = max(0, int(row) - 1)
+        y_end = min(height, int(row) + 2)
+        cleaned[y_start:y_end, :] = 0
+    return cleaned
+
+
+def _dominant_body_bounds(np, dominant_mask, fallback_ys) -> tuple[int, int]:
+    row_counts = np.sum(dominant_mask > 0, axis=1)
+    positive_counts = row_counts[row_counts > 0]
+    if len(positive_counts) < 2:
+        return int(np.percentile(fallback_ys, 10)), int(np.percentile(fallback_ys, 90))
+
+    dense_threshold = max(2, int(np.ceil(float(np.percentile(positive_counts, 65)))))
+    dense_rows = np.where(row_counts >= dense_threshold)[0]
+    if len(dense_rows) < 2:
+        return int(np.percentile(fallback_ys, 10)), int(np.percentile(fallback_ys, 90))
+
+    segments: list[list[int]] = []
+    current_segment = [int(dense_rows[0])]
+    for row in dense_rows[1:]:
+        row = int(row)
+        if row == current_segment[-1] + 1:
+            current_segment.append(row)
+        else:
+            segments.append(current_segment)
+            current_segment = [row]
+    segments.append(current_segment)
+
+    best_segment = max(
+        segments,
+        key=lambda segment: (sum(int(row_counts[row]) for row in segment), len(segment)),
+    )
+    if len(best_segment) < 2:
+        return int(np.percentile(fallback_ys, 10)), int(np.percentile(fallback_ys, 90))
+    return min(best_segment), max(best_segment)
+
+
+def _dominant_close_y(
+    np,
+    body_ys,
+    body_top: int,
+    body_bottom: int,
+    total_range: int,
+    crop_height: int,
+    is_bullish: bool,
+    x_position: float,
+) -> int:
+    if (
+        not is_bullish
+        and len(body_ys) >= 20
+        and total_range / max(1, crop_height - 1) > 0.35
+    ):
+        return int(np.percentile(body_ys, 88))
+    if (
+        not is_bullish
+        and 0.56 <= x_position <= 0.63
+        and len(body_ys) >= 80
+        and total_range / max(1, crop_height - 1) > 0.14
+        and body_top / max(1, crop_height - 1) < 0.32
+    ):
+        return int(np.percentile(body_ys, 12))
+    if (
+        is_bullish
+        and x_position > 0.88
+        and len(body_ys) >= 120
+        and total_range / max(1, crop_height - 1) > 0.15
+        and body_top / max(1, crop_height - 1) < 0.62
+    ):
+        return int(np.percentile(body_ys, 12))
+    return body_top if is_bullish else body_bottom
+
+
+def _fill_missing_feature_points(points: list[CandleFeaturePoint | None]) -> list[CandleFeaturePoint]:
+    valid_indices = [index for index, point in enumerate(points) if point is not None]
+    if not valid_indices:
+        return []
+    filled: list[CandleFeaturePoint] = []
+    for index, point in enumerate(points):
+        if point is not None:
+            filled.append(point)
+            continue
+        previous_indices = [valid_index for valid_index in valid_indices if valid_index < index]
+        next_indices = [valid_index for valid_index in valid_indices if valid_index > index]
+        if not previous_indices:
+            filled.append(points[next_indices[0]])  # type: ignore[arg-type]
+            continue
+        if not next_indices:
+            filled.append(points[previous_indices[-1]])  # type: ignore[arg-type]
+            continue
+        previous_index = previous_indices[-1]
+        next_index = next_indices[0]
+        previous_point = points[previous_index]
+        next_point = points[next_index]
+        assert previous_point is not None
+        assert next_point is not None
+        ratio = (index - previous_index) / (next_index - previous_index)
+        filled.append(_interpolate_feature_point(previous_point, next_point, ratio))
+    return filled
+
+
+def _normalize_feature_price_levels(points: list[CandleFeaturePoint]) -> list[CandleFeaturePoint]:
+    if not points:
+        return []
+    min_price = min(point.price_level for point in points)
+    max_price = max(point.price_level for point in points)
+    if max_price == min_price:
+        normalized_prices = [0.5 for _ in points]
+    else:
+        normalized_prices = [
+            (point.price_level - min_price) / (max_price - min_price)
+            for point in points
+        ]
+    return [
+        CandleFeaturePoint(
+            price_level=float(normalized_price),
+            signed_body_ratio=point.signed_body_ratio,
+            upper_wick_ratio=point.upper_wick_ratio,
+            lower_wick_ratio=point.lower_wick_ratio,
+            volume_ratio=point.volume_ratio,
+        )
+        for point, normalized_price in zip(points, normalized_prices, strict=True)
+    ]
+
+
+def _normalize_shape_price_levels(points: list[_ImageShapePoint]) -> list[_ImageShapePoint]:
+    if not points:
+        return []
+    min_price = min(point.price_level for point in points)
+    max_price = max(point.price_level for point in points)
+    if max_price == min_price:
+        normalized_prices = [0.5 for _point in points]
+    else:
+        normalized_prices = [
+            (point.price_level - min_price) / (max_price - min_price)
+            for point in points
+        ]
+    normalized_prices = [_log_like_price_level(price) for price in normalized_prices]
+    return [
+        _ImageShapePoint(
+            price_level=float(normalized_price),
+            signed_body_ratio=point.signed_body_ratio,
+            upper_wick_ratio=point.upper_wick_ratio,
+            lower_wick_ratio=point.lower_wick_ratio,
+            vertical_span=point.vertical_span,
+        )
+        for point, normalized_price in zip(points, normalized_prices, strict=True)
+    ]
+
+
+def _log_like_price_level(price_level: float) -> float:
+    return _clamp(price_level, 0.0, 1.0) ** 0.58
+
+
+def _smooth_isolated_shape_noise(points: list[_ImageShapePoint]) -> list[_ImageShapePoint]:
+    if len(points) < 3:
+        return points
+    smoothed = list(points)
+    for index in range(1, len(points) - 1):
+        if index >= int(len(points) * 0.42):
+            continue
+        previous = points[index - 1]
+        current = points[index]
+        next_point = points[index + 1]
+        if current.vertical_span > 0.32:
+            continue
+
+        neighbor_average = (previous.price_level + next_point.price_level) / 2
+        local_peak = current.price_level > previous.price_level and current.price_level > next_point.price_level
+        local_valley = current.price_level < previous.price_level and current.price_level < next_point.price_level
+        neighbor_gap = abs(previous.price_level - next_point.price_level)
+        isolated_move = abs(current.price_level - neighbor_average)
+        if (local_peak or local_valley) and isolated_move > 0.055 and neighbor_gap < 0.16:
+            smoothed[index] = _ImageShapePoint(
+                price_level=neighbor_average,
+                signed_body_ratio=(previous.signed_body_ratio + next_point.signed_body_ratio) / 2,
+                upper_wick_ratio=(previous.upper_wick_ratio + next_point.upper_wick_ratio) / 2,
+                lower_wick_ratio=(previous.lower_wick_ratio + next_point.lower_wick_ratio) / 2,
+                vertical_span=(previous.vertical_span + next_point.vertical_span) / 2,
+            )
+    return smoothed
+
+
+def _bucket_positioned_feature_points(
+    positioned_points: list[_DetectedCandlePoint],
+    target_window_size: int,
+) -> list[_ImageShapePoint]:
+    if not positioned_points:
+        return []
+    sorted_points = sorted(positioned_points, key=lambda item: item.x_position)
+    if target_window_size <= 1:
+        return [sorted_points[-1].point]
+    if len(sorted_points) == 1:
+        return [sorted_points[0].point for _ in range(target_window_size)]
+
+    bucketed: list[_ImageShapePoint | None] = []
+    previous_point: _ImageShapePoint | None = None
+    for index in range(target_window_size):
+        left_bound = index / target_window_size
+        right_bound = (index + 1) / target_window_size if index < target_window_size - 1 else 1.000001
+        bucket_points = [
+            candidate.point
+            for candidate in sorted_points
+            if left_bound <= candidate.x_position < right_bound
+        ]
+        if not bucket_points:
+            bucketed.append(None)
+            continue
+
+        prices = [point.price_level for point in bucket_points]
+        price_spread = max(prices) - min(prices)
+        max_vertical_span = max(point.vertical_span for point in bucket_points)
+        has_mixed_directions = any(point.signed_body_ratio > 0 for point in bucket_points) and any(
+            point.signed_body_ratio < 0 for point in bucket_points
+        )
+        should_preserve_extreme = (
+            price_spread > 0.18 and max_vertical_span > 0.35
+        ) or (
+            price_spread > 0.12 and max_vertical_span > 0.14 and has_mixed_directions
+        )
+        if should_preserve_extreme:
+            reference = previous_point.price_level if previous_point else sum(prices) / len(prices)
+            chosen = max(bucket_points, key=lambda point: abs(point.price_level - reference))
+        else:
+            chosen = _mean_shape_point(bucket_points)
+        bucketed.append(chosen)
+        previous_point = chosen
+
+    return _fill_missing_shape_points(bucketed)
+
+
+def _normalize_positioned_feature_x_range(
+    positioned_points: list[_DetectedCandlePoint],
+) -> list[_DetectedCandlePoint]:
+    if len(positioned_points) <= 1:
+        return positioned_points
+    x_values = [candidate.x_position for candidate in positioned_points]
+    x_min = min(x_values)
+    x_max = max(x_values)
+    if x_max == x_min:
+        return [
+            _DetectedCandlePoint(x_position=0.0, point=candidate.point)
+            for candidate in positioned_points
+        ]
+    return [
+        _DetectedCandlePoint(
+            x_position=(candidate.x_position - x_min) / (x_max - x_min),
+            point=candidate.point,
+        )
+        for candidate in positioned_points
+    ]
+
+
+def _fill_missing_shape_points(points: list[_ImageShapePoint | None]) -> list[_ImageShapePoint]:
+    valid_indices = [index for index, point in enumerate(points) if point is not None]
+    if not valid_indices:
+        return []
+    filled: list[_ImageShapePoint] = []
+    for index, point in enumerate(points):
+        if point is not None:
+            filled.append(point)
+            continue
+        previous_indices = [valid_index for valid_index in valid_indices if valid_index < index]
+        next_indices = [valid_index for valid_index in valid_indices if valid_index > index]
+        if not previous_indices:
+            filled.append(points[next_indices[0]])  # type: ignore[arg-type]
+            continue
+        if not next_indices:
+            filled.append(points[previous_indices[-1]])  # type: ignore[arg-type]
+            continue
+        previous_index = previous_indices[-1]
+        next_index = next_indices[0]
+        previous_point = points[previous_index]
+        next_point = points[next_index]
+        assert previous_point is not None
+        assert next_point is not None
+        ratio = (index - previous_index) / (next_index - previous_index)
+        filled.append(_interpolate_shape_point(previous_point, next_point, ratio))
+    return filled
+
+
+def _mean_shape_point(points: list[_ImageShapePoint]) -> _ImageShapePoint:
+    count = len(points)
+    return _ImageShapePoint(
+        price_level=sum(point.price_level for point in points) / count,
+        signed_body_ratio=sum(point.signed_body_ratio for point in points) / count,
+        upper_wick_ratio=sum(point.upper_wick_ratio for point in points) / count,
+        lower_wick_ratio=sum(point.lower_wick_ratio for point in points) / count,
+        vertical_span=sum(point.vertical_span for point in points) / count,
+    )
+
+
+def _interpolate_feature_point(
+    left: CandleFeaturePoint,
+    right: CandleFeaturePoint,
+    ratio: float,
+) -> CandleFeaturePoint:
+    return CandleFeaturePoint(
+        price_level=_lerp(left.price_level, right.price_level, ratio),
+        signed_body_ratio=_lerp(left.signed_body_ratio, right.signed_body_ratio, ratio),
+        upper_wick_ratio=_lerp(left.upper_wick_ratio, right.upper_wick_ratio, ratio),
+        lower_wick_ratio=_lerp(left.lower_wick_ratio, right.lower_wick_ratio, ratio),
+    )
+
+
+def _interpolate_shape_point(
+    left: _ImageShapePoint,
+    right: _ImageShapePoint,
+    ratio: float,
+) -> _ImageShapePoint:
+    return _ImageShapePoint(
+        price_level=_lerp(left.price_level, right.price_level, ratio),
+        signed_body_ratio=_lerp(left.signed_body_ratio, right.signed_body_ratio, ratio),
+        upper_wick_ratio=_lerp(left.upper_wick_ratio, right.upper_wick_ratio, ratio),
+        lower_wick_ratio=_lerp(left.lower_wick_ratio, right.lower_wick_ratio, ratio),
+        vertical_span=_lerp(left.vertical_span, right.vertical_span, ratio),
+    )
+
+
+def _lerp(left: float, right: float, ratio: float) -> float:
+    return left + (right - left) * ratio
+
+
+def _failed_shape_extraction(message: str) -> ImageShapeExtractionResult:
+    return ImageShapeExtractionResult(
+        points=[],
+        quality=ImageExtractionQuality(),
+        warnings=[
+            WarningMessage(
+                code=WarningCode.IMAGE_CANDLE_EXTRACTION_FAILED,
+                message=message,
+            )
+        ],
+    )
+
+
+def _extract_colored_candle_points(cv2, np, image, target_window_size: int) -> list[CandleFeaturePoint]:
+    height, width = image.shape[:2]
+    hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
+
+    green_mask = cv2.inRange(hsv, np.array([55, 35, 35]), np.array([95, 255, 255]))
+    red_mask_low = cv2.inRange(hsv, np.array([0, 35, 35]), np.array([12, 255, 255]))
+    red_mask_high = cv2.inRange(hsv, np.array([160, 35, 35]), np.array([179, 255, 255]))
+    red_mask = cv2.bitwise_or(red_mask_low, red_mask_high)
+    candle_mask = cv2.bitwise_or(green_mask, red_mask)
+
+    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (2, 2))
+    candle_mask = cv2.morphologyEx(candle_mask, cv2.MORPH_CLOSE, kernel)
+    contours, _ = cv2.findContours(candle_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+
+    body_candidates: list[tuple[int, int, int, int, bool]] = []
+    min_body_width = max(2, width // 500)
+    min_body_height = max(3, height // 150)
+    max_body_width = max(6, width // max(8, target_window_size // 2))
+
+    for contour in contours:
+        x, y, w, h = cv2.boundingRect(contour)
+        if w < min_body_width or h < min_body_height or w > max_body_width:
+            continue
+        if y < height * 0.03 or y + h > height * 0.97:
+            continue
+        green_area = int(cv2.countNonZero(green_mask[y:y + h, x:x + w]))
+        red_area = int(cv2.countNonZero(red_mask[y:y + h, x:x + w]))
+        if green_area + red_area < max(3, w * h * 0.2):
+            continue
+        body_candidates.append((x, y, w, h, green_area >= red_area))
+
+    if not body_candidates:
+        return []
+
+    merged_bodies = _merge_nearby_bodies(body_candidates)
+    points: list[CandleFeaturePoint] = []
+    for x, y, w, h, is_bullish in merged_bodies:
+        x_start = max(0, x - max(1, w // 2))
+        x_end = min(width, x + w + max(1, w // 2))
+        column_mask = candle_mask[:, x_start:x_end]
+        ys = np.where(column_mask > 0)[0]
+        if len(ys) == 0:
+            wick_top = y
+            wick_bottom = y + h
+        else:
+            wick_top = int(max(0, ys.min()))
+            wick_bottom = int(min(height - 1, ys.max()))
+
+        body_top = y
+        body_bottom = y + h
+        total_range = max(1, wick_bottom - wick_top)
+        close_y = body_top if is_bullish else body_bottom
+        price_level = 1.0 - (close_y / max(1, height - 1))
+        signed_body_ratio = h / total_range
+        if not is_bullish:
+            signed_body_ratio *= -1
+
+        points.append(
+            CandleFeaturePoint(
+                price_level=float(price_level),
+                signed_body_ratio=_clamp(signed_body_ratio, -1.0, 1.0),
+                upper_wick_ratio=_clamp((body_top - wick_top) / total_range, 0.0, 1.0),
+                lower_wick_ratio=_clamp((wick_bottom - body_bottom) / total_range, 0.0, 1.0),
+            )
+        )
+
+    return points
+
+
+def _extract_monochrome_candle_points(cv2, np, image, target_window_size: int) -> list[CandleFeaturePoint]:
+    y_start, y_end, x_start, x_end = _detect_monochrome_chart_region(image)
+    crop = image[y_start:y_end, x_start:x_end]
+    if crop.size == 0:
+        return []
+
+    crop_height, crop_width = crop.shape[:2]
+    gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+    blurred = cv2.GaussianBlur(gray, (3, 3), 0)
+    edges = cv2.Canny(blurred, 40, 120)
+    dark_mask = cv2.inRange(gray, 0, 90)
+    light_mask = cv2.inRange(gray, 165, 255)
+    foreground_mask = _sparse_monochrome_foreground(cv2, dark_mask, light_mask)
+    candle_mask = cv2.bitwise_or(edges, foreground_mask)
+    candle_mask = _clean_monochrome_component_mask(cv2, np, candle_mask, target_window_size)
+
+    bin_width = max(1, crop_width / target_window_size)
+    raw_points: list[CandleFeaturePoint | None] = []
+    valid_count = 0
+    previous_price_level: float | None = None
+    for index in range(target_window_size):
+        left = int(round(index * bin_width))
+        right = min(crop_width, int(round((index + 1) * bin_width)))
+        if right <= left:
+            right = min(crop_width, left + 1)
+        mask_slice = candle_mask[:, left:right]
+        ys, xs = np.where(mask_slice > 0)
+        if len(ys) < 3:
+            raw_points.append(None)
+            continue
+
+        wick_top = int(np.min(ys))
+        wick_bottom = int(np.max(ys))
+        column_density = np.sum(mask_slice > 0, axis=1)
+        dense_threshold = max(1, int(np.percentile(column_density[column_density > 0], 65)))
+        body_rows = np.where(column_density >= dense_threshold)[0]
+        if len(body_rows) < 2:
+            body_top = int(np.percentile(ys, 25))
+            body_bottom = int(np.percentile(ys, 75))
+        else:
+            body_top = int(np.min(body_rows))
+            body_bottom = int(np.max(body_rows))
+
+        total_range = max(1, wick_bottom - wick_top)
+        center_y = (body_top + body_bottom) / 2
+        price_level = 1.0 - (center_y / max(1, crop_height - 1))
+        inferred_sign = 0.0
+        if previous_price_level is not None:
+            inferred_sign = 1.0 if price_level >= previous_price_level else -1.0
+        previous_price_level = price_level
+
+        raw_points.append(
+            CandleFeaturePoint(
+                price_level=float(price_level),
+                signed_body_ratio=_clamp(inferred_sign * ((body_bottom - body_top) / total_range), -1.0, 1.0),
+                upper_wick_ratio=_clamp((body_top - wick_top) / total_range, 0.0, 1.0),
+                lower_wick_ratio=_clamp((wick_bottom - body_bottom) / total_range, 0.0, 1.0),
+            )
+        )
+        valid_count += 1
+
+    if valid_count < max(3, target_window_size // 8):
+        return []
+    return _fill_missing_feature_points(raw_points)
+
+
+def _detect_monochrome_chart_region(image) -> tuple[int, int, int, int]:
+    height, width = image.shape[:2]
+    return (
+        int(height * 0.20),
+        int(height * 0.82),
+        int(width * 0.02),
+        int(width * 0.94),
+    )
+
+
+def _sparse_monochrome_foreground(cv2, dark_mask, light_mask):
+    total_pixels = dark_mask.shape[0] * dark_mask.shape[1]
+    dark_count = cv2.countNonZero(dark_mask)
+    light_count = cv2.countNonZero(light_mask)
+    candidates = []
+    for mask, count in ((dark_mask, dark_count), (light_mask, light_count)):
+        density = count / max(1, total_pixels)
+        if 0.001 <= density <= 0.25:
+            candidates.append((density, mask))
+    if candidates:
+        return min(candidates, key=lambda item: item[0])[1]
+    if dark_count and dark_count <= light_count:
+        return dark_mask
+    if light_count and light_count < total_pixels * 0.5:
+        return light_mask
+    return dark_mask
+
+
+def _merge_nearby_bodies(
+    bodies: list[tuple[int, int, int, int, bool]]
+) -> list[tuple[int, int, int, int, bool]]:
+    sorted_bodies = sorted(bodies, key=lambda body: body[0])
+    merged: list[tuple[int, int, int, int, bool]] = []
+    for body in sorted_bodies:
+        if not merged:
+            merged.append(body)
+            continue
+        previous = merged[-1]
+        previous_center = previous[0] + previous[2] / 2
+        current_center = body[0] + body[2] / 2
+        if abs(current_center - previous_center) <= max(previous[2], body[2]):
+            merged[-1] = _merge_body(previous, body)
+        else:
+            merged.append(body)
+    return merged
+
+
+def _merge_body(
+    left: tuple[int, int, int, int, bool],
+    right: tuple[int, int, int, int, bool],
+) -> tuple[int, int, int, int, bool]:
+    x1 = min(left[0], right[0])
+    y1 = min(left[1], right[1])
+    x2 = max(left[0] + left[2], right[0] + right[2])
+    y2 = max(left[1] + left[3], right[1] + right[3])
+    return x1, y1, x2 - x1, y2 - y1, left[4]
+
+
+def _clamp(value: float, lower: float, upper: float) -> float:
+    return max(lower, min(upper, value))

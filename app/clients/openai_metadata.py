@@ -5,7 +5,7 @@ from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.domain.enums import CandleInterval, WarningCode
-from app.features.chart_image import ChartMetadataExtractor, ExtractedChartMetadata
+from app.features.chart_metadata import ChartMetadataExtractor, ExtractedChartMetadata
 from app.schemas.analysis import AnalysisSearchRequest, DateRange, WarningMessage
 
 

@@ -54,6 +54,10 @@ MVP 구현 대상은 `FIXED_WINDOW` profile이다. `MULTI_SCALE`은 문서상 �
 - 후보 원본 candle 기반 2차 reranking
 - `db_ohlcv`와 `image_extracted` source별 reranking weight 정책
 - OpenAI chart metadata extraction adapter
+- 로컬 OpenCV/OCR chart metadata extraction adapter
+  - RapidOCR ONNX runtime 기반 OCR
+  - symbol/interval/x축 tick rule parser
+  - x축 tick 위치 기반 visible date range 추정
 - 자연어/SearchOption 해석 resolver
   - 기본 `HeuristicSearchIntentResolver`
   - OpenAI structured output 기반 `OpenAISearchIntentResolver`
@@ -72,6 +76,7 @@ MVP 구현 대상은 `FIXED_WINDOW` profile이다. `MULTI_SCALE`은 문서상 �
 이미지/요청 수신
 -> chart metadata extraction
    -> 운영 설정: OpenAI Responses API structured output
+   -> 비용 절감 설정: local OpenCV/OCR extractor
    -> 개발 기본값: request/filename 기반 heuristic extractor
 -> natural language search intent resolution
    -> 운영 설정: OpenAI Responses API structured output
@@ -95,7 +100,7 @@ MVP 구현 대상은 `FIXED_WINDOW` profile이다. `MULTI_SCALE`은 문서상 �
 
 ```text
 SEARCH_REPOSITORY_BACKEND=auto|memory|postgres
-METADATA_EXTRACTOR_BACKEND=heuristic|openai
+METADATA_EXTRACTOR_BACKEND=heuristic|local_ocr|openai
 SEARCH_INTENT_RESOLVER_BACKEND=heuristic|openai
 OPENAI_API_KEY=...
 OPENAI_METADATA_MODEL=gpt-5.5
@@ -103,27 +108,33 @@ OPENAI_INTENT_MODEL=gpt-5.5
 OPENAI_REQUEST_TIMEOUT_SECONDS=20
 ```
 
-`METADATA_EXTRACTOR_BACKEND=heuristic`은 로컬/테스트 기본값이다. `openai`를 사용하면 이미지가 들어왔고 요청 필드가 부족할 때 OpenAI API로 메타데이터를 추출한다.
+`METADATA_EXTRACTOR_BACKEND=heuristic`은 로컬/테스트 기본값이다. `local_ocr`은 이미지가 들어왔고 요청 필드가 부족할 때 OpenCV/RapidOCR 기반 로컬 OCR로 메타데이터를 추출한다. `openai`를 사용하면 OpenAI API로 메타데이터를 추출한다.
 
 `SEARCH_INTENT_RESOLVER_BACKEND=heuristic`은 로컬/테스트 기본값이다. `openai`를 사용하면 `prompt_text`를 OpenAI structured output으로 해석해 metadata 보완값, hard filter, reranking weight로 정규화한다.
 
 ## 다음 구현 순서
 
-1. OpenCV image shape extractor 고도화
+1. 로컬 OCR metadata extractor 품질 확대 검증
+   - Binance 외 거래소 레이아웃
+   - light theme
+   - desktop screenshot
+   - 낮은 해상도/압축 이미지
+   - confidence threshold와 OpenAI fallback 기준 조정
+2. OpenCV image shape extractor 고도화
    - chart 영역 crop 검출
    - 테마별 색상 threshold 보정
    - 흑백/단색 candle 대응
    - 실제 샘플 이미지 기반 품질 기준 조정
-2. metadata/search intent extraction 실제 API smoke test
+3. metadata/search intent extraction 실제 API smoke test
    - OpenAI 응답 schema 호환성 검증
    - 실제 차트 이미지와 prompt에서 confidence, uncertain field, unsupported intent 품질 확인
-3. reranking score 회귀 테스트 데이터셋 추가
+4. reranking score 회귀 테스트 데이터셋 추가
    - 가격 개형
    - 몸통/꼬리 구조
    - volume pattern
    - volatility
-4. request stage별 logging과 elapsed time 측정
-5. 운영 smoke test
+5. request stage별 logging과 elapsed time 측정
+6. 운영 smoke test
    - DB OHLCV 조회
    - fixed feature table routing
    - pgvector 후보 검색
@@ -150,6 +161,7 @@ OPENAI_REQUEST_TIMEOUT_SECONDS=20
   - rerank weight 조정
   - 지원하지 않는 조건 처리
 - OpenAI metadata adapter 응답 parsing 단위 테스트
+- 로컬 OCR metadata parser와 backend factory 단위 테스트
 - OpenCV extractor 실제 이미지 fixture 테스트
 - metadata confidence별 응답 테스트
 - pgvector 후보 검색 SQL filter 테스트

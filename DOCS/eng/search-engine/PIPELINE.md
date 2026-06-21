@@ -36,7 +36,20 @@ confidence
 uncertain_fields
 ```
 
-The production metadata extractor uses OpenAI Responses API image input and structured output.
+Metadata extraction supports three backends depending on cost and quality requirements.
+
+```text
+heuristic
+  - uses only request fields and filename/prompt hints
+local_ocr
+  - decodes images and writes debug crops with OpenCV
+  - reads symbol, interval, and x-axis tick text with RapidOCR ONNX runtime
+  - estimates date_range with a rule parser
+openai
+  - uses OpenAI Responses API image input and structured output
+```
+
+The recommended production policy is to trust structured request/UI values and prompt/filename hints first, try `local_ocr` when image-only fields remain, and call OpenAI vision only when local confidence is low or required fields are still missing.
 
 Prompt principles:
 
@@ -59,6 +72,11 @@ OpenAIChartMetadataExtractor
   - used when METADATA_EXTRACTOR_BACKEND=openai
   - converts image_bytes to a data URL
   - parses strict JSON schema output
+
+LocalChartMetadataExtractor
+  - used when METADATA_EXTRACTOR_BACKEND=local_ocr
+  - fills metadata with request field > filename/prompt hint > OCR result precedence
+  - estimates the visible date range by linearly interpolating x-axis tick positions
 ```
 
 When required metadata is still missing, the server returns `needs_clarification`.
@@ -198,7 +216,44 @@ The current first-pass implementation crops the chart region for mobile dark cha
 
 Production quality still requires theme-specific color threshold calibration, automatic chart-region detection, indicator/overlay removal, and monochrome candle support.
 
-## 6. OpenAI Metadata Smoke Test
+## 6. Local OCR Metadata Smoke Test
+
+To test only local OpenCV/OCR metadata extraction, install the OCR extra.
+
+```powershell
+.venv\Scripts\python.exe -m pip install ".[ocr]"
+```
+
+Run the smoke test with one image file.
+
+```powershell
+.venv\Scripts\python.exe scripts\local_metadata_smoke.py testImg\testImg1.jpg
+```
+
+Observed result for `testImg/testImg1.jpg`:
+
+```text
+symbol: GUAUSDT
+interval: 1d
+date_range: 2026-04-12 09:00 ~ 2026-06-21 09:00 Asia/Seoul
+confidence: 0.839
+visible_time_ticks:
+  - 4-12 09:00
+  - 2026-05-1009:00
+  - 2026-06-0709:00
+```
+
+Endpoint smoke:
+
+```powershell
+.venv\Scripts\python.exe scripts\search_endpoint_smoke.py testImg\testImg1.jpg --repository-backend auto --metadata-backend local_ocr --intent-backend heuristic --top-k 3
+```
+
+This smoke verifies that the pipeline starts with `query.symbol=GUAUSDT`, `query.interval=1d`, `query.range_start=2026-04-12T09:00:00+09:00`, and `query.range_end=2026-06-21T09:00:00+09:00` without an OpenAI call.
+
+Keep the fallback policy: if OCR confidence is low or any required field among symbol, interval, and date_range is missing, route to the OpenAI backend or ask the user for clarification.
+
+## 7. OpenAI Metadata Smoke Test
 
 To test only OpenAI metadata extraction, set these values in `.env`.
 
@@ -238,7 +293,7 @@ Date ranges are the one field where approximate inference is allowed. If the cha
 
 When the chart image does not explicitly show a timezone, the default timezone is `OPENAI_METADATA_TIMEZONE`. The default is `Asia/Seoul`. Daily candles shown as `09:00` in mobile Binance-style screenshots are interpreted with this default timezone.
 
-## 7. DB OHLCV Coverage Policy
+## 8. DB OHLCV Coverage Policy
 
 The server does not use `db_ohlcv` source merely because at least one candle was returned. It validates DB candle coverage against the requested range.
 
@@ -281,7 +336,7 @@ This patch is not handled by immediate exchange API calls on the request path. H
 
 A test DB missing all May/June data is not treated as recent lag and must not be used as the DB query source. It falls through to full image fallback.
 
-## 8. Fixed Window Feature Creation
+## 9. Fixed Window Feature Creation
 
 DB OHLCV source:
 
@@ -316,7 +371,7 @@ Supported window sizes:
 96
 ```
 
-## 9. Primary Candidate Search
+## 10. Primary Candidate Search
 
 `fixed_window` uses separate tables per window size.
 
@@ -350,7 +405,7 @@ min_volume_spike_ratio
 
 Volume/quote-volume hard filters are applied during primary candidate search from feature-table metadata columns. `quote_volume` is denominated in the market quote asset. Temporal volume-shape similarity is handled in second-stage reranking through `volume_pattern`.
 
-## 10. Second-Stage Reranking
+## 11. Second-Stage Reranking
 
 The server fetches source candles for candidates and reranks them.
 
@@ -385,7 +440,7 @@ price_shape + candle_shape + wick
 
 For image fallback or image tail patching, `volume_pattern` and `volatility` weights are zero because those values are not reliable end to end.
 
-## 11. Response
+## 12. Response
 
 Successful response:
 

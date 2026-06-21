@@ -54,6 +54,10 @@ Implemented:
 - second-stage reranking from candidate source candles
 - source-aware reranking weights for `db_ohlcv` and `image_extracted`
 - OpenAI chart metadata extraction adapter
+- local OpenCV/OCR chart metadata extraction adapter
+  - OCR with RapidOCR ONNX runtime
+  - rule parser for symbol/interval/x-axis ticks
+  - visible date-range estimation from x-axis tick positions
 - natural-language/SearchOption interpretation resolver
   - default `HeuristicSearchIntentResolver`
   - OpenAI structured-output `OpenAISearchIntentResolver`
@@ -72,6 +76,7 @@ Detailed decisions live in `PIPELINE.md`.
 Receive image/request
 -> chart metadata extraction
    -> production setting: OpenAI Responses API structured output
+   -> cost-reduction setting: local OpenCV/OCR extractor
    -> development default: request/filename heuristic extractor
 -> natural language search intent resolution
    -> production setting: OpenAI Responses API structured output
@@ -95,7 +100,7 @@ Main search-engine server settings:
 
 ```text
 SEARCH_REPOSITORY_BACKEND=auto|memory|postgres
-METADATA_EXTRACTOR_BACKEND=heuristic|openai
+METADATA_EXTRACTOR_BACKEND=heuristic|local_ocr|openai
 SEARCH_INTENT_RESOLVER_BACKEND=heuristic|openai
 OPENAI_API_KEY=...
 OPENAI_METADATA_MODEL=gpt-5.5
@@ -103,27 +108,33 @@ OPENAI_INTENT_MODEL=gpt-5.5
 OPENAI_REQUEST_TIMEOUT_SECONDS=20
 ```
 
-`METADATA_EXTRACTOR_BACKEND=heuristic` is the local/test default. `openai` enables OpenAI metadata extraction when an image is present and required request fields are missing.
+`METADATA_EXTRACTOR_BACKEND=heuristic` is the local/test default. `local_ocr` enables OpenCV/RapidOCR metadata extraction when an image is present and required request fields are missing. `openai` enables OpenAI metadata extraction.
 
 `SEARCH_INTENT_RESOLVER_BACKEND=heuristic` is the local/test default. `openai` uses OpenAI structured output to interpret `prompt_text` into metadata supplements, hard filters, and reranking weights.
 
 ## Next Implementation Order
 
-1. Harden the OpenCV image shape extractor
+1. Expand quality validation for the local OCR metadata extractor
+   - non-Binance exchange layouts
+   - light theme
+   - desktop screenshots
+   - low-resolution/compressed images
+   - confidence thresholds and OpenAI fallback criteria
+2. Harden the OpenCV image shape extractor
    - chart region crop detection
    - theme-specific color threshold calibration
    - monochrome candle support
    - quality threshold tuning with real sample images
-2. Smoke-test metadata/search intent extraction against the real API
+3. Smoke-test metadata/search intent extraction against the real API
    - validate OpenAI response schema compatibility
    - inspect confidence, uncertain-field, and unsupported-intent quality with real chart images and prompts
-3. Add reranking regression datasets
+4. Add reranking regression datasets
    - price shape
    - body/wick structure
    - volume pattern
    - volatility
-4. Add request-stage logging and elapsed-time metrics
-5. Run production smoke tests
+5. Add request-stage logging and elapsed-time metrics
+6. Run production smoke tests
    - DB OHLCV lookup
    - fixed feature table routing
    - pgvector candidate search
@@ -150,6 +161,7 @@ Additional tests to add:
   - rerank weight adjustment
   - unsupported-condition handling
 - OpenAI metadata adapter response parsing
+- local OCR metadata parser and backend factory unit tests
 - OpenCV extractor tests with real image fixtures
 - metadata confidence response policy
 - pgvector candidate search SQL filters

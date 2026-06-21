@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Any
 
 from app.domain.enums import CandleInterval, SearchProfile, WarningCode
-from app.features.chart_image import ExtractedChartMetadata
+from app.features.chart_metadata import ExtractedChartMetadata
 from app.schemas.analysis import (
     AnalysisSearchRequest,
     DateRange,
