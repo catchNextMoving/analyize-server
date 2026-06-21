@@ -187,12 +187,14 @@ image_extracted
 ## 7. Spring이 처리해야 하는 Warning Code
 
 ```text
+low_image_quality
 missing_chart_metadata
 metadata_extraction_failed
 search_intent_interpretation_failed
 low_metadata_confidence
 low_search_intent_confidence
 unsupported_search_intent
+unsupported_symbol
 partial_date_range
 invalid_search_option
 market_data_lookup_failed
@@ -206,6 +208,7 @@ image_candle_extraction_failed
 feature_table_not_found
 candidate_search_failed
 low_candidate_count
+development_adapter
 ```
 
 중요 처리 규칙:
@@ -241,8 +244,11 @@ price_shape, candle_shape, wick, volume_pattern, volatility는 현재 MVP 공식
 OpenCV image extraction:
 
 ```text
-현재 extraction은 testImg1 기준 1차 구현이다.
-운영용으로는 chart 영역 자동 탐지, 지표선/오버레이 제거, 거래소별 UI 대응, 밝은 테마, 흑백 candle, volume 영역 추출 여부 결정이 남아 있다.
+현재 extraction은 OpenCV 기반 local fallback으로 동작한다.
+chart 영역 자동 탐지, 캔들 색상 후보 자동 탐지, 지표선/오버레이 제거, fixed_window feature point 추출을 수행한다.
+포인트가 전혀 없으면 image_candle_extraction_failed warning과 함께 not_found로 종료한다.
+품질이 낮지만 일부 포인트가 있으면 warning을 포함해 반환할 수 있다.
+운영용으로는 거래소별 UI 대응, 사용자별 상승/하락 색상 반전 설정, 밝은 테마, 흑백 candle, volume 영역 추출 여부 결정이 남아 있다.
 ```
 
 실제 DB 품질 테스트:

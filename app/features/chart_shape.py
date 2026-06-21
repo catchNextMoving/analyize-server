@@ -64,6 +64,31 @@ class _DetectedCandlePoint:
     point: _ImageShapePoint
 
 
+@dataclass(frozen=True)
+class _ColorMaskCandidate:
+    mask: object
+    hue: float
+    score: float
+
+
+@dataclass(frozen=True)
+class _ColorMaskSelection:
+    masks: list
+    polarity_hints: dict[int, bool]
+
+
+@dataclass(frozen=True)
+class _RawDetectedCandlePoint:
+    x_position: float
+    color_index: int
+    wick_top: int
+    wick_bottom: int
+    body_top: int
+    body_bottom: int
+    body_ys: object
+    vertical_span: float
+
+
 class ImageShapeExtractor:
     """Extracts normalized candle-shape points from pixels.
 
@@ -134,23 +159,26 @@ def _extract_binned_candle_points(cv2, np, image, target_window_size: int) -> li
     crop = image[y_start:y_end, x_start:x_end]
     crop_height, crop_width = crop.shape[:2]
     hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
-    green_mask = cv2.inRange(hsv, np.array([55, 25, 25]), np.array([95, 255, 255]))
-    red_mask_low = cv2.inRange(hsv, np.array([0, 25, 25]), np.array([15, 255, 255]))
-    red_mask_high = cv2.inRange(hsv, np.array([155, 25, 25]), np.array([179, 255, 255]))
-    red_mask = cv2.bitwise_or(red_mask_low, red_mask_high)
+    color_selection = _detect_candle_color_masks(cv2, np, hsv, target_window_size)
+    color_masks = color_selection.masks
     indicator_band_height = int(crop_height * 0.07)
     if indicator_band_height > 0:
-        green_mask[:indicator_band_height, :] = 0
-        red_mask[:indicator_band_height, :] = 0
+        for mask in color_masks:
+            mask[:indicator_band_height, :] = 0
 
-    green_mask = _remove_horizontal_overlay_lines(cv2, np, green_mask)
-    red_mask = _remove_horizontal_overlay_lines(cv2, np, red_mask)
-    green_mask = _clean_candle_component_mask(cv2, np, green_mask, target_window_size)
-    red_mask = _clean_candle_component_mask(cv2, np, red_mask, target_window_size)
-    candle_mask = cv2.bitwise_or(green_mask, red_mask)
+    color_masks = [
+        _clean_candle_component_mask(
+            cv2,
+            np,
+            _remove_horizontal_overlay_lines(cv2, np, mask),
+            target_window_size,
+        )
+        for mask in color_masks
+    ]
+    candle_mask = _combine_masks(cv2, np, color_masks, crop_height, crop_width)
     sample_bin_count = max(target_window_size * 3, target_window_size)
     bin_width = max(1, crop_width / sample_bin_count)
-    valid_points: list[_DetectedCandlePoint] = []
+    raw_points: list[_RawDetectedCandlePoint] = []
     valid_count = 0
     for index in range(sample_bin_count):
         left = int(round(index * bin_width))
@@ -162,10 +190,9 @@ def _extract_binned_candle_points(cv2, np, image, target_window_size: int) -> li
         ys, xs = np.where(mask_slice > 0)
         if len(ys) < 3:
             continue
-        green_count = int(cv2.countNonZero(green_mask[:, left:right]))
-        red_count = int(cv2.countNonZero(red_mask[:, left:right]))
-        is_bullish = green_count >= red_count
-        dominant_mask = green_mask[:, left:right] if is_bullish else red_mask[:, left:right]
+        color_counts = [int(cv2.countNonZero(mask[:, left:right])) for mask in color_masks]
+        color_index = max(range(len(color_counts)), key=lambda color_index: color_counts[color_index])
+        dominant_mask = color_masks[color_index][:, left:right]
         body_ys, _ = np.where(dominant_mask > 0)
         if len(body_ys) < 2:
             body_ys = ys
@@ -175,37 +202,56 @@ def _extract_binned_candle_points(cv2, np, image, target_window_size: int) -> li
         x_position = ((left + right) / 2) / max(1, crop_width - 1)
         body_top, body_bottom = _dominant_body_bounds(np, dominant_mask, body_ys)
         total_range = max(1, wick_bottom - wick_top)
-        close_y = _dominant_close_y(
-            np,
-            body_ys,
-            body_top,
-            body_bottom,
-            total_range,
-            crop_height,
-            is_bullish,
-            x_position,
-        )
-        price_level = 1.0 - (close_y / max(1, crop_height - 1))
-        signed_body_ratio = (body_bottom - body_top) / total_range
-        if not is_bullish:
-            signed_body_ratio *= -1
-
-        valid_points.append(
-            _DetectedCandlePoint(
+        raw_points.append(
+            _RawDetectedCandlePoint(
                 x_position=float(x_position),
-                point=_ImageShapePoint(
-                    price_level=float(price_level),
-                    signed_body_ratio=_clamp(float(signed_body_ratio), -1.0, 1.0),
-                    upper_wick_ratio=_clamp((body_top - wick_top) / total_range, 0.0, 1.0),
-                    lower_wick_ratio=_clamp((wick_bottom - body_bottom) / total_range, 0.0, 1.0),
-                    vertical_span=_clamp(total_range / max(1, crop_height - 1), 0.0, 1.0),
-                ),
+                color_index=int(color_index),
+                wick_top=wick_top,
+                wick_bottom=wick_bottom,
+                body_top=body_top,
+                body_bottom=body_bottom,
+                body_ys=body_ys,
+                vertical_span=_clamp(total_range / max(1, crop_height - 1), 0.0, 1.0),
             )
         )
         valid_count += 1
 
     if valid_count < max(3, target_window_size // 8):
         return []
+
+    color_polarities = _infer_color_polarities(raw_points, crop_height, color_selection.polarity_hints)
+    valid_points: list[_DetectedCandlePoint] = []
+    for raw_point in raw_points:
+        is_bullish = color_polarities.get(raw_point.color_index, True)
+        total_range = max(1, raw_point.wick_bottom - raw_point.wick_top)
+        close_y = _dominant_close_y(
+            np,
+            raw_point.body_ys,
+            raw_point.body_top,
+            raw_point.body_bottom,
+            total_range,
+            crop_height,
+            is_bullish,
+            raw_point.x_position,
+        )
+        price_level = 1.0 - (close_y / max(1, crop_height - 1))
+        signed_body_ratio = (raw_point.body_bottom - raw_point.body_top) / total_range
+        if not is_bullish:
+            signed_body_ratio *= -1
+
+        valid_points.append(
+            _DetectedCandlePoint(
+                x_position=raw_point.x_position,
+                point=_ImageShapePoint(
+                    price_level=float(price_level),
+                    signed_body_ratio=_clamp(float(signed_body_ratio), -1.0, 1.0),
+                    upper_wick_ratio=_clamp((raw_point.body_top - raw_point.wick_top) / total_range, 0.0, 1.0),
+                    lower_wick_ratio=_clamp((raw_point.wick_bottom - raw_point.body_bottom) / total_range, 0.0, 1.0),
+                    vertical_span=raw_point.vertical_span,
+                ),
+            )
+        )
+
     valid_points = _normalize_positioned_feature_x_range(valid_points)
     shape_points = _bucket_positioned_feature_points(valid_points, target_window_size)
     shape_points = _smooth_isolated_shape_noise(shape_points)
@@ -216,8 +262,7 @@ def _extract_binned_candle_points(cv2, np, image, target_window_size: int) -> li
 def _detect_chart_region(cv2, np, image, target_window_size: int) -> tuple[int, int, int, int]:
     height, width = image.shape[:2]
     fallback = _fallback_chart_region(height, width)
-    green_mask, red_mask = _colored_candle_masks(cv2, np, image, saturation_floor=20, value_floor=20)
-    candle_mask = cv2.bitwise_or(green_mask, red_mask)
+    candle_mask = _saturated_foreground_mask(cv2, np, image, saturation_floor=20, value_floor=20)
     candle_mask[: int(height * 0.05), :] = 0
     candle_mask[int(height * 0.90) :, :] = 0
     candle_mask[:, int(width * 0.94) :] = 0
@@ -282,6 +327,188 @@ def _colored_candle_masks(cv2, np, image, saturation_floor: int = 25, value_floo
     return green_mask, red_mask
 
 
+def _detect_candle_color_masks(cv2, np, hsv, target_window_size: int):
+    saturation_floor = 55
+    value_floor = 45
+    legacy_green_mask, legacy_red_mask = _legacy_candle_color_masks(cv2, np, hsv, 25, 25)
+    legacy_score = _score_candle_color_mask(cv2, np, legacy_green_mask, target_window_size)
+    legacy_score += _score_candle_color_mask(cv2, np, legacy_red_mask, target_window_size)
+    if legacy_score > max(2000, hsv.shape[0] * 2):
+        return _ColorMaskSelection(
+            masks=[legacy_green_mask, legacy_red_mask],
+            polarity_hints={0: True, 1: False},
+        )
+
+    foreground_mask = cv2.inRange(
+        hsv,
+        np.array([0, saturation_floor, value_floor]),
+        np.array([179, 255, 255]),
+    )
+    peaks = _dominant_hue_peaks(np, hsv, foreground_mask, max_peaks=8)
+    candidates: list[_ColorMaskCandidate] = []
+    for hue in peaks:
+        mask = _hue_band_mask(cv2, np, hsv, hue, radius=9, saturation_floor=saturation_floor, value_floor=value_floor)
+        score = _score_candle_color_mask(cv2, np, mask, target_window_size)
+        if score > 0:
+            candidates.append(_ColorMaskCandidate(mask=mask, hue=float(hue), score=float(score)))
+
+    candidates = sorted(candidates, key=lambda candidate: candidate.score, reverse=True)
+    selected: list[_ColorMaskCandidate] = []
+    for candidate in candidates:
+        if any(_hue_distance(candidate.hue, existing.hue) < 12 for existing in selected):
+            continue
+        selected.append(candidate)
+        if len(selected) >= 2:
+            break
+
+    if len(selected) >= 2:
+        return _ColorMaskSelection(
+            masks=[candidate.mask.copy() for candidate in selected],
+            polarity_hints={},
+        )
+
+    return _ColorMaskSelection(
+        masks=[legacy_green_mask, legacy_red_mask],
+        polarity_hints={0: True, 1: False},
+    )
+
+
+def _dominant_hue_peaks(np, hsv, foreground_mask, *, max_peaks: int) -> list[int]:
+    hue_values = hsv[:, :, 0][foreground_mask > 0]
+    if len(hue_values) == 0:
+        return []
+    histogram = np.bincount(hue_values.astype(np.int32), minlength=180).astype(float)
+    peaks: list[int] = []
+    suppression_radius = 9
+    min_count = max(24, int(len(hue_values) * 0.015))
+    for _ in range(max_peaks):
+        hue = int(np.argmax(histogram))
+        if histogram[hue] < min_count:
+            break
+        peaks.append(hue)
+        for offset in range(-suppression_radius, suppression_radius + 1):
+            histogram[(hue + offset) % 180] = 0
+    return peaks
+
+
+def _hue_band_mask(cv2, np, hsv, hue: int, *, radius: int, saturation_floor: int, value_floor: int):
+    lower = (hue - radius) % 180
+    upper = (hue + radius) % 180
+    if lower <= upper:
+        return cv2.inRange(
+            hsv,
+            np.array([lower, saturation_floor, value_floor]),
+            np.array([upper, 255, 255]),
+        )
+    low_mask = cv2.inRange(
+        hsv,
+        np.array([0, saturation_floor, value_floor]),
+        np.array([upper, 255, 255]),
+    )
+    high_mask = cv2.inRange(
+        hsv,
+        np.array([lower, saturation_floor, value_floor]),
+        np.array([179, 255, 255]),
+    )
+    return cv2.bitwise_or(low_mask, high_mask)
+
+
+def _score_candle_color_mask(cv2, np, mask, target_window_size: int) -> float:
+    component_count, _labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    max_component_width = max(8, mask.shape[1] // max(8, target_window_size // 2))
+    min_component_height = max(4, int(mask.shape[0] * 0.012))
+    score = 0.0
+    for label in range(1, component_count):
+        _x, _y, width, height, area = stats[label]
+        if area < 4 or height < min_component_height:
+            continue
+        density = area / max(1, width * height)
+        vertical_like = width <= max_component_width * 2 and height >= width * 0.8
+        if not vertical_like:
+            continue
+        score += float(area) * (1.0 + min(1.0, density))
+    return score
+
+
+def _legacy_candle_color_masks(cv2, np, hsv, saturation_floor: int, value_floor: int):
+    green_mask = cv2.inRange(hsv, np.array([55, saturation_floor, value_floor]), np.array([95, 255, 255]))
+    red_mask_low = cv2.inRange(hsv, np.array([0, saturation_floor, value_floor]), np.array([15, 255, 255]))
+    red_mask_high = cv2.inRange(hsv, np.array([155, saturation_floor, value_floor]), np.array([179, 255, 255]))
+    red_mask = cv2.bitwise_or(red_mask_low, red_mask_high)
+    return green_mask, red_mask
+
+
+def _saturated_foreground_mask(cv2, np, image, saturation_floor: int, value_floor: int):
+    hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
+    return cv2.inRange(
+        hsv,
+        np.array([0, saturation_floor, value_floor]),
+        np.array([179, 255, 255]),
+    )
+
+
+def _combine_masks(cv2, np, masks, height: int, width: int):
+    combined = np.zeros((height, width), dtype=np.uint8)
+    for mask in masks:
+        combined = cv2.bitwise_or(combined, mask)
+    return combined
+
+
+def _infer_color_polarities(
+    raw_points: list[_RawDetectedCandlePoint],
+    crop_height: int,
+    polarity_hints: dict[int, bool],
+) -> dict[int, bool]:
+    color_indices = sorted({point.color_index for point in raw_points})
+    if not color_indices:
+        return {}
+    if all(color_index in polarity_hints for color_index in color_indices):
+        return dict(polarity_hints)
+    if len(color_indices) > 4:
+        color_indices = color_indices[:4]
+
+    best_mapping: dict[int, bool] = {color_index: True for color_index in color_indices}
+    best_score: float | None = None
+    for bit_mask in range(1 << len(color_indices)):
+        mapping = {
+            color_index: bool(bit_mask & (1 << index))
+            for index, color_index in enumerate(color_indices)
+        }
+        prices = [
+            _raw_point_price_level(point, crop_height, mapping.get(point.color_index, True))
+            for point in raw_points
+        ]
+        score = _price_series_roughness(prices)
+        if best_score is None or score < best_score:
+            best_score = score
+            best_mapping = mapping
+    return best_mapping
+
+
+def _raw_point_price_level(point: _RawDetectedCandlePoint, crop_height: int, is_bullish: bool) -> float:
+    close_y = point.body_top if is_bullish else point.body_bottom
+    return 1.0 - (close_y / max(1, crop_height - 1))
+
+
+def _price_series_roughness(prices: list[float]) -> float:
+    if len(prices) < 2:
+        return 0.0
+    first_difference = sum(
+        abs(prices[index] - prices[index - 1])
+        for index in range(1, len(prices))
+    )
+    second_difference = sum(
+        abs(prices[index + 1] - (2 * prices[index]) + prices[index - 1])
+        for index in range(1, len(prices) - 1)
+    )
+    return first_difference + (0.75 * second_difference)
+
+
+def _hue_distance(left: float, right: float) -> float:
+    distance = abs(left - right)
+    return min(distance, 180 - distance)
+
+
 def _clean_candle_component_mask(cv2, np, mask, target_window_size: int):
     return _remove_overlay_components(
         cv2,
@@ -335,6 +562,8 @@ def _remove_overlay_components(
             continue
         component_density = area / max(1, width * height)
         if width > max_component_width and component_density < 0.22:
+            continue
+        if width > max_component_width * 2 and component_density < 0.30 and width > height:
             continue
         if height <= 3 and width > height * 2:
             continue
