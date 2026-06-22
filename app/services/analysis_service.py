@@ -5,7 +5,18 @@ from math import ceil
 from app.core.config import Settings, get_settings
 from app.clients.openai_metadata import OpenAIChartMetadataExtractor
 from app.clients.openai_search_intent import OpenAISearchIntentResolver
-from app.domain.enums import DistanceMetric, QuerySourceType, SearchProfile, SearchStatus, WarningCode
+from app.domain.enums import (
+    AssetScope,
+    CandleInterval,
+    DistanceMetric,
+    InstrumentTypeScope,
+    QuerySourceType,
+    SearchProfile,
+    SearchStatus,
+    SymbolMode,
+    TimeframeMode,
+    WarningCode,
+)
 from app.domain.models import SUPPORTED_WINDOW_SIZES, Candle, SearchOptions, WindowFeature
 from app.features.chart_metadata import ChartMetadataExtractor, ExtractedChartMetadata
 from app.features.chart_shape import ImageCandleExtractor, ImageShapeExtractor
@@ -150,7 +161,11 @@ class AnalysisService:
         if isinstance(prepared, AnalysisSearchResponse):
             return prepared
 
-        options = _search_options(request)
+        scope_validation = _validate_scope_requirements(request, metadata)
+        if scope_validation is not None:
+            return scope_validation
+
+        options = _search_options(request, metadata)
 
         try:
             candidates = self.candidate_search.search(
@@ -575,20 +590,128 @@ def _query_summary(
     )
 
 
-def _search_options(request: AnalysisSearchRequest) -> SearchOptions:
+def _validate_scope_requirements(
+    request: AnalysisSearchRequest,
+    metadata: ExtractedChartMetadata,
+) -> AnalysisSearchResponse | None:
+    missing_fields: list[str] = []
+    filters = request.search_options.filters
+    if filters.symbol_mode == SymbolMode.SAME_SYMBOL_ONLY and not metadata.symbol:
+        missing_fields.append("symbol")
+    if filters.timeframe_mode in {TimeframeMode.EXACT_TIMEFRAME, TimeframeMode.SAME_TIME_UNIT} and metadata.interval is None:
+        missing_fields.append("interval")
+    if filters.asset_scope == AssetScope.SAME_ASSET_CLASS and not _query_asset_class(metadata):
+        missing_fields.append("asset_class")
+    if filters.instrument_type_scope == InstrumentTypeScope.SAME_INSTRUMENT_TYPE and _query_instrument_market_types(request) is None:
+        missing_fields.append("instrument_type")
+
+    if not missing_fields:
+        return None
+
+    return AnalysisSearchResponse(
+        status=SearchStatus.NEEDS_CLARIFICATION,
+        request_id=request.request_id,
+        search_profile=request.search_options.search_profile,
+        search_options=request.search_options,
+        missing_fields=missing_fields,
+        warnings=[_warning(WarningCode.MISSING_CHART_METADATA, "required search scope metadata is missing")],
+    )
+
+
+def _search_options(request: AnalysisSearchRequest, metadata: ExtractedChartMetadata) -> SearchOptions:
+    filters = request.search_options.filters
+    market_types = tuple(market_type.upper() for market_type in filters.market_types)
+    if filters.instrument_type_scope == InstrumentTypeScope.SAME_INSTRUMENT_TYPE:
+        instrument_market_types = _query_instrument_market_types(request)
+        assert instrument_market_types is not None
+        market_types = _intersect_market_types(market_types, instrument_market_types)
+
     return SearchOptions(
         search_profile=request.search_options.search_profile,
         top_k=request.search_options.top_k,
         distance_metric=request.search_options.distance_metric,
-        market_types=tuple(market_type.upper() for market_type in request.search_options.filters.market_types),
-        start_time_from=request.search_options.filters.start_time_from,
-        end_time_to=request.search_options.filters.end_time_to,
-        exclude_symbols=tuple(symbol.upper() for symbol in request.search_options.filters.exclude_symbols),
-        min_avg_quote_volume=request.search_options.filters.min_avg_quote_volume,
-        min_max_quote_volume=request.search_options.filters.min_max_quote_volume,
-        min_total_quote_volume=request.search_options.filters.min_total_quote_volume,
-        min_volume_spike_ratio=request.search_options.filters.min_volume_spike_ratio,
+        candidate_intervals=_candidate_intervals(filters.timeframe_mode, metadata.interval),
+        market_types=market_types,
+        include_symbols=_include_symbols(filters.symbol_mode, metadata.symbol),
+        start_time_from=filters.start_time_from,
+        end_time_to=filters.end_time_to,
+        exclude_symbols=tuple(symbol.upper() for symbol in filters.exclude_symbols),
+        min_avg_quote_volume=filters.min_avg_quote_volume,
+        min_max_quote_volume=filters.min_max_quote_volume,
+        min_total_quote_volume=filters.min_total_quote_volume,
+        min_volume_spike_ratio=filters.min_volume_spike_ratio,
     )
+
+
+def _candidate_intervals(
+    timeframe_mode: TimeframeMode,
+    query_interval: CandleInterval | None,
+) -> tuple[CandleInterval, ...]:
+    if timeframe_mode == TimeframeMode.ANY_TIMEFRAME:
+        return tuple(CandleInterval)
+    assert query_interval is not None
+    if timeframe_mode == TimeframeMode.EXACT_TIMEFRAME:
+        return (query_interval,)
+    return tuple(
+        interval
+        for interval in CandleInterval
+        if _time_unit(interval) == _time_unit(query_interval)
+    )
+
+
+def _time_unit(interval: CandleInterval) -> str:
+    if interval in {CandleInterval.ONE_HOUR, CandleInterval.FOUR_HOURS}:
+        return "hour"
+    if interval in {CandleInterval.ONE_DAY, CandleInterval.THREE_DAYS}:
+        return "day"
+    return "week"
+
+
+def _include_symbols(
+    symbol_mode: SymbolMode,
+    query_symbol: str | None,
+) -> tuple[str, ...]:
+    if symbol_mode != SymbolMode.SAME_SYMBOL_ONLY:
+        return ()
+    assert query_symbol is not None
+    return (query_symbol.upper(),)
+
+
+def _query_asset_class(metadata: ExtractedChartMetadata) -> str | None:
+    if metadata.symbol:
+        return "CRYPTO"
+    return None
+
+
+def _query_instrument_market_types(request: AnalysisSearchRequest) -> tuple[str, ...] | None:
+    market_types = tuple(market_type.upper() for market_type in request.search_options.filters.market_types)
+    if not market_types:
+        return None
+    instrument_types = {_instrument_type(market_type) for market_type in market_types}
+    if None in instrument_types or len(instrument_types) != 1:
+        return None
+    instrument_type = next(iter(instrument_types))
+    if instrument_type == "spot":
+        return ("SPOT",)
+    return ("USD_M_FUTURES", "COIN_M_FUTURES")
+
+
+def _instrument_type(market_type: str) -> str | None:
+    if market_type == "SPOT":
+        return "spot"
+    if market_type in {"USD_M_FUTURES", "COIN_M_FUTURES"}:
+        return "futures"
+    return None
+
+
+def _intersect_market_types(
+    current: tuple[str, ...],
+    allowed: tuple[str, ...],
+) -> tuple[str, ...]:
+    if not current:
+        return allowed
+    allowed_set = set(allowed)
+    return tuple(market_type for market_type in current if market_type in allowed_set)
 
 
 def create_analysis_service(settings: Settings | None = None) -> AnalysisService:

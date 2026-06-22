@@ -26,6 +26,27 @@ class SearchProfile(StrEnum):
     FIXED_WINDOW = "fixed_window"
 
 
+class TimeframeMode(StrEnum):
+    ANY_TIMEFRAME = "ANY_TIMEFRAME"
+    EXACT_TIMEFRAME = "EXACT_TIMEFRAME"
+    SAME_TIME_UNIT = "SAME_TIME_UNIT"
+
+
+class SymbolMode(StrEnum):
+    ANY_SYMBOL = "ANY_SYMBOL"
+    SAME_SYMBOL_ONLY = "SAME_SYMBOL_ONLY"
+
+
+class AssetScope(StrEnum):
+    ANY_ASSET_CLASS = "ANY_ASSET_CLASS"
+    SAME_ASSET_CLASS = "SAME_ASSET_CLASS"
+
+
+class InstrumentTypeScope(StrEnum):
+    ANY = "ANY"
+    SAME_INSTRUMENT_TYPE = "SAME_INSTRUMENT_TYPE"
+
+
 class QuerySourceType(StrEnum):
     DB_OHLCV = "db_ohlcv"
     DB_OHLCV_WITH_IMAGE_TAIL = "db_ohlcv_with_image_tail"

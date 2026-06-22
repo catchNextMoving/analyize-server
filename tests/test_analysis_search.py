@@ -324,6 +324,171 @@ def test_analysis_search_applies_metadata_filters_with_fixture_adapters(monkeypa
     assert {result["symbol"] for result in body["results"]} == {"ETHUSDT"}
 
 
+def test_analysis_search_applies_same_symbol_scope(monkeypatch) -> None:
+    monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
+    get_settings.cache_clear()
+    client = TestClient(create_app())
+
+    response = client.post(
+        "/api/v1/analysis/search",
+        json={
+            "request_id": "req-same-symbol",
+            "symbol": "BTCUSDT",
+            "interval": "1h",
+            "date_range": {
+                "start_time": "2024-01-01T00:00:00+00:00",
+                "end_time": "2024-01-03T00:00:00+00:00",
+            },
+            "search_options": {
+                "search_profile": "fixed_window",
+                "window_size": 48,
+                "top_k": 10,
+                "filters": {
+                    "symbol_mode": "SAME_SYMBOL_ONLY",
+                },
+            },
+        },
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "ok"
+    assert {result["symbol"] for result in body["results"]} == {"BTCUSDT"}
+    assert body["search_options"]["filters"]["symbol_mode"] == "SAME_SYMBOL_ONLY"
+
+
+def test_analysis_search_applies_exact_timeframe_scope(monkeypatch) -> None:
+    monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
+    get_settings.cache_clear()
+    client = TestClient(create_app())
+
+    response = client.post(
+        "/api/v1/analysis/search",
+        json={
+            "request_id": "req-exact-timeframe",
+            "symbol": "BTCUSDT",
+            "interval": "1h",
+            "date_range": {
+                "start_time": "2024-01-01T00:00:00+00:00",
+                "end_time": "2024-01-03T00:00:00+00:00",
+            },
+            "search_options": {
+                "search_profile": "fixed_window",
+                "window_size": 48,
+                "top_k": 10,
+                "filters": {
+                    "timeframe_mode": "EXACT_TIMEFRAME",
+                },
+            },
+        },
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "ok"
+    assert {result["interval"] for result in body["results"]} == {"1h"}
+    assert body["search_options"]["filters"]["timeframe_mode"] == "EXACT_TIMEFRAME"
+
+
+def test_analysis_search_applies_same_time_unit_scope(monkeypatch) -> None:
+    monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
+    get_settings.cache_clear()
+    client = TestClient(create_app())
+
+    response = client.post(
+        "/api/v1/analysis/search",
+        json={
+            "request_id": "req-same-time-unit",
+            "symbol": "BTCUSDT",
+            "interval": "1h",
+            "date_range": {
+                "start_time": "2024-01-01T00:00:00+00:00",
+                "end_time": "2024-01-03T00:00:00+00:00",
+            },
+            "search_options": {
+                "search_profile": "fixed_window",
+                "window_size": 48,
+                "top_k": 20,
+                "filters": {
+                    "timeframe_mode": "SAME_TIME_UNIT",
+                },
+            },
+        },
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "ok"
+    assert {result["interval"] for result in body["results"]} == {"1h", "4h"}
+    assert body["search_options"]["filters"]["timeframe_mode"] == "SAME_TIME_UNIT"
+
+
+def test_analysis_search_requires_instrument_type_for_same_instrument_scope(monkeypatch) -> None:
+    monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
+    get_settings.cache_clear()
+    client = TestClient(create_app())
+
+    response = client.post(
+        "/api/v1/analysis/search",
+        json={
+            "request_id": "req-same-instrument-missing",
+            "symbol": "BTCUSDT",
+            "interval": "1h",
+            "date_range": {
+                "start_time": "2024-01-01T00:00:00+00:00",
+                "end_time": "2024-01-03T00:00:00+00:00",
+            },
+            "search_options": {
+                "search_profile": "fixed_window",
+                "window_size": 48,
+                "top_k": 3,
+                "filters": {
+                    "instrument_type_scope": "SAME_INSTRUMENT_TYPE",
+                },
+            },
+        },
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "needs_clarification"
+    assert body["missing_fields"] == ["instrument_type"]
+
+
+def test_analysis_search_applies_same_instrument_scope_when_market_type_is_known(monkeypatch) -> None:
+    monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
+    get_settings.cache_clear()
+    client = TestClient(create_app())
+
+    response = client.post(
+        "/api/v1/analysis/search",
+        json={
+            "request_id": "req-same-instrument",
+            "symbol": "BTCUSDT",
+            "interval": "1h",
+            "date_range": {
+                "start_time": "2024-01-01T00:00:00+00:00",
+                "end_time": "2024-01-03T00:00:00+00:00",
+            },
+            "search_options": {
+                "search_profile": "fixed_window",
+                "window_size": 48,
+                "top_k": 3,
+                "filters": {
+                    "market_types": ["USD_M_FUTURES"],
+                    "instrument_type_scope": "SAME_INSTRUMENT_TYPE",
+                },
+            },
+        },
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "ok"
+    assert {result["metadata"]["market_type"] for result in body["results"]} == {"USD_M_FUTURES"}
+    assert body["search_options"]["filters"]["instrument_type_scope"] == "SAME_INSTRUMENT_TYPE"
+
+
 def test_analysis_search_returns_not_found_when_filters_remove_all_candidates(monkeypatch) -> None:
     monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
     get_settings.cache_clear()

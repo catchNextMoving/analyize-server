@@ -21,6 +21,10 @@ POST /api/v1/searches
 
 For backward compatibility, the server also accepts `request` as a plain form text field containing a JSON string.
 
+The HTTP input adapter first reads `request` and `image` through FastAPI/Starlette's multipart form parser. If `request` is not available as a normal form key, the adapter scans the raw multipart body by boundary and recovers either the `name=request` part or an `application/json` part. This fallback is a compatibility layer for differences between Spring `RestClient` `application/json` multipart parts and python-multipart parsing. The recovered JSON must still pass the existing `AnalysisSearchRequest` Pydantic validation.
+
+If the `request` part is still missing, the server returns `400` with `missing_request_part` detail. The detail includes a summary of part names, filenames, and content types recognized by the form parser and raw parser for E2E debugging.
+
 Search execution logic does not use natural language directly. Natural language first goes through search-intent interpretation and is normalized into `SearchOption`, metadata supplements, filters, and reranking weights. Search then runs from those structured settings.
 
 ## 2. Chart Metadata Extraction
@@ -113,6 +117,10 @@ metadata_overrides
 
 filters
   market_types
+  timeframe_mode
+  symbol_mode
+  asset_scope
+  instrument_type_scope
   exclude_symbols
   start_time_from
   end_time_to
@@ -397,6 +405,10 @@ Currently supported metadata filters:
 ```text
 exclude_symbols
 market_types
+timeframe_mode
+symbol_mode
+asset_scope
+instrument_type_scope
 start_time_from
 end_time_to
 min_avg_quote_volume
@@ -406,6 +418,27 @@ min_volume_spike_ratio
 ```
 
 Volume/quote-volume hard filters are applied during primary candidate search from feature-table metadata columns. `quote_volume` is denominated in the market quote asset. Temporal volume-shape similarity is handled in second-stage reranking through `volume_pattern`.
+
+Search-scope filters are applied as candidate restrictions.
+
+```text
+symbol_mode = SAME_SYMBOL_ONLY
+-> search only candidates with the query symbol
+
+timeframe_mode = EXACT_TIMEFRAME
+-> search only candidates with the query interval
+
+timeframe_mode = SAME_TIME_UNIT
+-> search only candidates in the same time unit as the query interval
+
+asset_scope = SAME_ASSET_CLASS
+-> search only candidates in the query asset class
+
+instrument_type_scope = SAME_INSTRUMENT_TYPE
+-> search only candidates in the same market_type family as the query instrument type
+```
+
+If required query metadata is missing, the server does not widen to an unrestricted search. It returns `needs_clarification`. The current `SAME_INSTRUMENT_TYPE` implementation applies only when the query instrument type can be derived from `market_types`.
 
 ## 11. Second-Stage Reranking
 

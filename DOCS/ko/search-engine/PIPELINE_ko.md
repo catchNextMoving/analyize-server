@@ -21,6 +21,10 @@ POST /api/v1/searches
 
 하위 호환을 위해 `request`를 일반 form text field의 JSON string으로 보내는 방식도 허용한다.
 
+HTTP 입력 adapter는 먼저 FastAPI/Starlette의 multipart form parser로 `request`와 `image`를 읽는다. `request`가 표준 form key로 잡히지 않으면 raw multipart body를 boundary 기준으로 다시 훑어 `name=request` part 또는 `application/json` part를 복구한다. 이 fallback은 Spring `RestClient`가 만드는 `application/json` multipart part와 python-multipart 해석 차이를 흡수하기 위한 호환 계층이다. 복구된 JSON은 반드시 기존 `AnalysisSearchRequest` Pydantic validation을 통과해야 한다.
+
+`request` part가 끝까지 없으면 `400`과 `missing_request_part` detail을 반환한다. detail에는 form parser와 raw parser가 인식한 part 이름, filename, content type 요약을 포함해 E2E 디버깅에 사용한다.
+
 검색 실행 로직은 자연어를 직접 사용하지 않는다. 자연어는 먼저 검색 의도 해석 단계를 거쳐 `SearchOption`, metadata 보완값, filter, reranking weight로 정규화되고, 이후 검색은 이 구조화된 설정을 기준으로 실행한다.
 
 ## 2. Chart Metadata Extraction
@@ -113,6 +117,10 @@ metadata_overrides
 
 filters
   market_types
+  timeframe_mode
+  symbol_mode
+  asset_scope
+  instrument_type_scope
   exclude_symbols
   start_time_from
   end_time_to
@@ -396,6 +404,10 @@ feature table이 아직 없으면 서버는 실패로 터뜨리지 않고 `not_f
 ```text
 exclude_symbols
 market_types
+timeframe_mode
+symbol_mode
+asset_scope
+instrument_type_scope
 start_time_from
 end_time_to
 min_avg_quote_volume
@@ -405,6 +417,27 @@ min_volume_spike_ratio
 ```
 
 거래량/거래대금 hard filter는 feature table metadata column을 기준으로 1차 후보 검색에서 적용한다. `quote_volume`은 market quote asset 기준이다. 거래량의 시간적 모양 유사도는 2차 reranking의 `volume_pattern`에서 반영한다.
+
+검색 범위 filter는 후보군 축소 조건으로 적용한다.
+
+```text
+symbol_mode = SAME_SYMBOL_ONLY
+-> query symbol과 같은 symbol만 검색
+
+timeframe_mode = EXACT_TIMEFRAME
+-> query interval과 같은 interval만 검색
+
+timeframe_mode = SAME_TIME_UNIT
+-> query interval과 같은 시간 단위만 검색
+
+asset_scope = SAME_ASSET_CLASS
+-> query 자산군과 같은 자산군만 검색
+
+instrument_type_scope = SAME_INSTRUMENT_TYPE
+-> query 상품 유형과 같은 market_type 계열만 검색
+```
+
+필요한 query metadata가 없으면 전체 검색으로 넓히지 않고 `needs_clarification`을 반환한다. 현재 `SAME_INSTRUMENT_TYPE`은 query instrument type을 `market_types`에서 식별할 수 있을 때만 적용한다.
 
 ## 11. 2차 Reranking
 

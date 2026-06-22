@@ -17,7 +17,9 @@ parts:
 
 일반 이미지 검색 요청에서는 이 endpoint를 사용한다.
 
-하위 호환을 위해 `request`를 일반 form text field에 JSON string으로 담아 보내는 방식도 허용한다. 신규 Spring 연동은 구조화된 `application/json` part를 기본 계약으로 사용한다.
+하위 호환을 위해 `request`를 일반 form text field에 JSON string으로 담아 보내는 방식도 허용한다. 신규 Spring 연동은 구조화된 `application/json` part를 기본 계약으로 사용한다. 검색엔진 서버는 Spring `RestClient` 등 multipart 구현 차이를 흡수하기 위해 `request`가 filename 없는 JSON part, filename 있는 JSON file part, 일반 text field 중 어떤 형태로 들어와도 동일하게 `AnalysisSearchRequest`로 검증한다.
+
+`request` part를 찾지 못하면 `400`을 반환한다. 이때 detail에는 `code=missing_request_part`와 서버가 인식한 multipart part 요약이 포함되어, Spring/FastAPI 사이의 multipart 호환성 문제를 추적할 수 있어야 한다.
 
 ```text
 POST /api/v1/analysis/search
@@ -47,6 +49,10 @@ body:
     "top_k": 1500,
     "filters": {
       "market_types": [],
+      "timeframe_mode": "ANY_TIMEFRAME",
+      "symbol_mode": "ANY_SYMBOL",
+      "asset_scope": "ANY_ASSET_CLASS",
+      "instrument_type_scope": "ANY",
       "start_time_from": null,
       "end_time_to": null,
       "exclude_symbols": [],
@@ -105,6 +111,10 @@ date_range       이미지 tick에서 추정할 수 있으면 생략 가능
 
 ```text
 market_types            USD_M_FUTURES, SPOT 같은 대문자 market type
+timeframe_mode          ANY_TIMEFRAME, EXACT_TIMEFRAME, SAME_TIME_UNIT
+symbol_mode             ANY_SYMBOL, SAME_SYMBOL_ONLY
+asset_scope             ANY_ASSET_CLASS, SAME_ASSET_CLASS
+instrument_type_scope   ANY, SAME_INSTRUMENT_TYPE
 start_time_from         candidate window_start_time이 이 timestamp 이상이어야 함
 end_time_to             candidate window_end_time이 이 timestamp 이하여야 함
 exclude_symbols         candidate에서 제외할 대문자 symbol 목록
@@ -117,6 +127,30 @@ min_volume_spike_ratio  candidate window의 volume spike ratio 하한
 거래량/거래대금 hard filter는 feature table metadata를 기준으로 1차 후보 검색에서 적용한다. `quote_volume` 단위는 market quote asset 기준이다. 예를 들어 `BTCUSDT`는 USDT 기준이고, 사용자가 원화 기준 금액을 자연어로 입력한 경우에는 별도 환율 변환 정책이 필요하다.
 
 거래량의 시간적 모양 유사도는 hard filter가 아니라 2차 reranking의 `volume_pattern` 점수에서 반영한다.
+
+검색 범위 필터 처리:
+
+```text
+timeframe_mode = ANY_TIMEFRAME
+  지원하는 모든 interval 후보를 검색한다.
+
+timeframe_mode = EXACT_TIMEFRAME
+  query 차트와 동일한 interval 후보만 검색한다.
+
+timeframe_mode = SAME_TIME_UNIT
+  query 차트와 같은 시간 단위 후보만 검색한다. 1h/4h는 hour, 1d/3d는 day, 1w는 week 단위로 묶는다.
+
+symbol_mode = SAME_SYMBOL_ONLY
+  query 차트에서 식별한 symbol과 같은 symbol 후보만 검색한다.
+
+asset_scope = SAME_ASSET_CLASS
+  query 차트와 같은 자산군 후보만 검색한다. 현재 검색엔진 corpus는 crypto 기준이므로 crypto query에서는 추가 축소 없이 같은 자산군으로 취급한다.
+
+instrument_type_scope = SAME_INSTRUMENT_TYPE
+  query 차트와 같은 상품 유형 후보만 검색한다. 현재는 market_types에서 SPOT 또는 futures 계열(USD_M_FUTURES, COIN_M_FUTURES)을 식별해 적용한다.
+```
+
+위 제한 조건에 필요한 query metadata를 식별하지 못하면 조용히 전체 검색으로 넓히지 않는다. 서버는 `needs_clarification`과 `missing_fields`를 반환한다. 예를 들어 `SAME_SYMBOL_ONLY`인데 symbol을 모르면 `symbol`, `SAME_INSTRUMENT_TYPE`인데 상품 유형을 모르면 `instrument_type`을 요청한다.
 
 Spring과 프론트엔드는 MVP 연동에서 위 필드명과 의미를 고정 계약으로 취급한다.
 

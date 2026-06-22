@@ -405,12 +405,18 @@ top_k 후보:
 
 거래량/거래대금 hard filter는 feature table metadata를 기준으로 1차 후보 검색에서 적용한다. 거래량의 시간적 모양 유사도는 hard filter가 아니라 DB OHLCV query의 2차 reranking `volume_pattern` 점수에서 반영한다.
 
+프론트 검색 범위 설정도 metadata filter로 처리한다. `symbol_mode=SAME_SYMBOL_ONLY`는 query symbol과 같은 후보만 남기고, `timeframe_mode=EXACT_TIMEFRAME`은 같은 interval만, `timeframe_mode=SAME_TIME_UNIT`은 같은 시간 단위만 남긴다. `instrument_type_scope=SAME_INSTRUMENT_TYPE`은 query instrument type을 알 수 있을 때 같은 현물/선물 계열만 남긴다. 필요한 query metadata가 없으면 전체 검색으로 넓히지 않고 `needs_clarification`을 반환한다.
+
 feature 테이블에 저장할 요약값:
 
 ```text
 market_type
 symbol
 interval
+timeframe_mode
+symbol_mode
+asset_scope
+instrument_type_scope
 search_profile
 window_size              # FIXED_WINDOW
 raw_window_size          # MULTI_SCALE
@@ -504,6 +510,10 @@ MVP 현재 구현에서는 거래량/거래대금 hard filter를 `min_avg_quote_
   "top_k": 1500,
   "filters": {
     "market_types": ["USD_M_FUTURES"],
+    "timeframe_mode": "ANY_TIMEFRAME",
+    "symbol_mode": "ANY_SYMBOL",
+    "asset_scope": "ANY_ASSET_CLASS",
+    "instrument_type_scope": "ANY",
     "exclude_symbols": [],
     "min_avg_quote_volume": null,
     "min_max_quote_volume": null,
@@ -533,6 +543,10 @@ MVP 현재 구현에서는 거래량/거래대금 hard filter를 `min_avg_quote_
   "top_k": 1500,
   "filters": {
     "market_types": ["USD_M_FUTURES"],
+    "timeframe_mode": "ANY_TIMEFRAME",
+    "symbol_mode": "ANY_SYMBOL",
+    "asset_scope": "ANY_ASSET_CLASS",
+    "instrument_type_scope": "ANY",
     "exclude_symbols": [],
     "min_avg_quote_volume": null,
     "min_max_quote_volume": null,

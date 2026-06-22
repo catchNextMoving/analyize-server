@@ -2,7 +2,18 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.domain.enums import CandleInterval, DistanceMetric, QuerySourceType, SearchProfile, SearchStatus, WarningCode
+from app.domain.enums import (
+    AssetScope,
+    CandleInterval,
+    DistanceMetric,
+    InstrumentTypeScope,
+    QuerySourceType,
+    SearchProfile,
+    SearchStatus,
+    SymbolMode,
+    TimeframeMode,
+    WarningCode,
+)
 from app.domain.models import FEATURE_VERSION
 
 
@@ -15,6 +26,10 @@ class SearchFilters(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     market_types: list[str] = Field(default_factory=list)
+    timeframe_mode: TimeframeMode = TimeframeMode.ANY_TIMEFRAME
+    symbol_mode: SymbolMode = SymbolMode.ANY_SYMBOL
+    asset_scope: AssetScope = AssetScope.ANY_ASSET_CLASS
+    instrument_type_scope: InstrumentTypeScope = InstrumentTypeScope.ANY
     start_time_from: datetime | None = None
     end_time_to: datetime | None = None
     exclude_symbols: list[str] = Field(default_factory=list)

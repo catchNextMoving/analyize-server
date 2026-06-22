@@ -33,11 +33,16 @@ class InMemoryCandidateSearchRepository(CandidateSearchRepository):
         interval: CandleInterval,
         options: SearchOptions,
     ) -> list[CandidateSegment]:
-        candidates = [
-            self._candidate("fixture-btc-2024-01", "BTCUSDT", interval, query_feature.window_size, 0.95, 0.7),
-            self._candidate("fixture-eth-2024-03", "ETHUSDT", interval, query_feature.window_size, 0.75, 1.2),
-            self._candidate("fixture-btc-2023-11", "BTCUSDT", interval, query_feature.window_size, -0.15, 1.8),
-        ]
+        candidate_intervals = options.candidate_intervals or (interval,)
+        candidates = []
+        for candidate_interval in candidate_intervals:
+            candidates.extend(
+                [
+                    self._candidate("fixture-btc-2024-01", "BTCUSDT", candidate_interval, query_feature.window_size, 0.95, 0.7),
+                    self._candidate("fixture-eth-2024-03", "ETHUSDT", candidate_interval, query_feature.window_size, 0.75, 1.2),
+                    self._candidate("fixture-btc-2023-11", "BTCUSDT", candidate_interval, query_feature.window_size, -0.15, 1.8),
+                ]
+            )
         scored_candidates = [
             self._with_distance(candidate, query_feature)
             for candidate in candidates
@@ -108,6 +113,8 @@ class InMemoryCandidateSearchRepository(CandidateSearchRepository):
 
 
 def _passes_filters(candidate: CandidateSegment, options: SearchOptions) -> bool:
+    if options.include_symbols and candidate.symbol not in options.include_symbols:
+        return False
     if candidate.symbol in options.exclude_symbols:
         return False
     if options.market_types and (candidate.market_type or "").upper() not in options.market_types:
@@ -145,15 +152,19 @@ class PostgresCandidateSearchRepository(CandidateSearchRepository):
     ) -> list[CandidateSegment]:
         table_name = _feature_table_name(query_feature.window_size)
         vector_literal = _vector_literal(query_feature.vector)
+        candidate_intervals = options.candidate_intervals or (interval,)
         conditions = [
             "feature_version = %s",
-            "interval_code = %s",
         ]
         filter_params: list[Any] = []
 
+        placeholders = ", ".join(["%s"] * len(candidate_intervals))
+        conditions.append(f"interval_code in ({placeholders})")
+        filter_params.extend(interval.value for interval in candidate_intervals)
+
         if options.market_types:
-            placeholders = ", ".join(["%s"] * len(options.market_types))
-            conditions.append(f"upper(market_type) in ({placeholders})")
+            market_placeholders = ", ".join(["%s"] * len(options.market_types))
+            conditions.append(f"upper(market_type) in ({market_placeholders})")
             filter_params.extend(options.market_types)
         if options.start_time_from is not None:
             conditions.append("window_start_time >= %s")
@@ -162,9 +173,13 @@ class PostgresCandidateSearchRepository(CandidateSearchRepository):
             conditions.append("window_end_time <= %s")
             filter_params.append(options.end_time_to)
         if options.exclude_symbols:
-            placeholders = ", ".join(["%s"] * len(options.exclude_symbols))
-            conditions.append(f"upper(symbol) not in ({placeholders})")
+            exclude_placeholders = ", ".join(["%s"] * len(options.exclude_symbols))
+            conditions.append(f"upper(symbol) not in ({exclude_placeholders})")
             filter_params.extend(options.exclude_symbols)
+        if options.include_symbols:
+            include_placeholders = ", ".join(["%s"] * len(options.include_symbols))
+            conditions.append(f"upper(symbol) in ({include_placeholders})")
+            filter_params.extend(options.include_symbols)
         if options.min_avg_quote_volume is not None:
             conditions.append("avg_quote_volume >= %s")
             filter_params.append(options.min_avg_quote_volume)
@@ -203,7 +218,6 @@ class PostgresCandidateSearchRepository(CandidateSearchRepository):
         params = [
             vector_literal,
             FEATURE_VERSION,
-            interval.value,
             *filter_params,
             vector_literal,
             options.top_k,

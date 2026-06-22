@@ -41,7 +41,9 @@ class SearchOptions:
     search_profile: SearchProfile = SearchProfile.FIXED_WINDOW
     top_k: int = 1500
     distance_metric: DistanceMetric = DistanceMetric.L2
+    candidate_intervals: tuple[CandleInterval, ...] = ()
     market_types: tuple[str, ...] = ()
+    include_symbols: tuple[str, ...] = ()
     start_time_from: datetime | None = None
     end_time_to: datetime | None = None
     exclude_symbols: tuple[str, ...] = ()

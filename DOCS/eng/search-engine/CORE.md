@@ -404,12 +404,18 @@ Handle time range, market type, symbol, and volume/quote-volume conditions throu
 
 Volume/quote-volume hard filters are applied during primary candidate search from feature-table metadata. Temporal volume-shape similarity is not a hard filter; it is handled by second-stage DB OHLCV reranking through the `volume_pattern` score.
 
+Frontend search-scope settings are also metadata filters. `symbol_mode=SAME_SYMBOL_ONLY` keeps only candidates with the query symbol, `timeframe_mode=EXACT_TIMEFRAME` keeps only the same interval, and `timeframe_mode=SAME_TIME_UNIT` keeps only the same time unit. `instrument_type_scope=SAME_INSTRUMENT_TYPE` keeps the same spot/futures family when the query instrument type is known. If required query metadata is missing, the server returns `needs_clarification` instead of widening to an unrestricted search.
+
 Summary values to store in the feature table:
 
 ```text
 market_type
 symbol
 interval
+timeframe_mode
+symbol_mode
+asset_scope
+instrument_type_scope
 search_profile
 window_size              # FIXED_WINDOW
 raw_window_size          # MULTI_SCALE
@@ -503,6 +509,10 @@ In the current MVP implementation, volume/quote-volume hard filters are supporte
   "top_k": 1500,
   "filters": {
     "market_types": ["USD_M_FUTURES"],
+    "timeframe_mode": "ANY_TIMEFRAME",
+    "symbol_mode": "ANY_SYMBOL",
+    "asset_scope": "ANY_ASSET_CLASS",
+    "instrument_type_scope": "ANY",
     "exclude_symbols": [],
     "min_avg_quote_volume": null,
     "min_max_quote_volume": null,
@@ -532,6 +542,10 @@ In the current MVP implementation, volume/quote-volume hard filters are supporte
   "top_k": 1500,
   "filters": {
     "market_types": ["USD_M_FUTURES"],
+    "timeframe_mode": "ANY_TIMEFRAME",
+    "symbol_mode": "ANY_SYMBOL",
+    "asset_scope": "ANY_ASSET_CLASS",
+    "instrument_type_scope": "ANY",
     "exclude_symbols": [],
     "min_avg_quote_volume": null,
     "min_max_quote_volume": null,

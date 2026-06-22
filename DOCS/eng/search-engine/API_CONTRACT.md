@@ -17,7 +17,9 @@ parts:
 
 Use this endpoint for normal image search requests.
 
-For backward compatibility, the server also accepts `request` as a plain form text field containing a JSON string. New Spring integration should use the structured `application/json` part contract.
+For backward compatibility, the server also accepts `request` as a plain form text field containing a JSON string. New Spring integration should use the structured `application/json` part contract. To absorb differences between multipart implementations such as Spring `RestClient`, the search-engine server validates `request` the same way whether it arrives as a JSON part without a filename, a JSON file part with a filename, or a plain text field.
+
+If the `request` part cannot be found, the server returns `400`. The detail must include `code=missing_request_part` and a summary of the multipart parts recognized by the server so Spring/FastAPI multipart compatibility issues can be traced.
 
 ```text
 POST /api/v1/analysis/search
@@ -47,6 +49,10 @@ Minimum image request:
     "top_k": 1500,
     "filters": {
       "market_types": [],
+      "timeframe_mode": "ANY_TIMEFRAME",
+      "symbol_mode": "ANY_SYMBOL",
+      "asset_scope": "ANY_ASSET_CLASS",
+      "instrument_type_scope": "ANY",
       "start_time_from": null,
       "end_time_to": null,
       "exclude_symbols": [],
@@ -105,6 +111,10 @@ Currently supported filters:
 
 ```text
 market_types            uppercase market types, such as USD_M_FUTURES or SPOT
+timeframe_mode          ANY_TIMEFRAME, EXACT_TIMEFRAME, SAME_TIME_UNIT
+symbol_mode             ANY_SYMBOL, SAME_SYMBOL_ONLY
+asset_scope             ANY_ASSET_CLASS, SAME_ASSET_CLASS
+instrument_type_scope   ANY, SAME_INSTRUMENT_TYPE
 start_time_from         candidate window_start_time must be >= this timestamp
 end_time_to             candidate window_end_time must be <= this timestamp
 exclude_symbols         uppercase symbols to exclude from candidates
@@ -117,6 +127,30 @@ min_volume_spike_ratio  lower bound for candidate-window volume spike ratio
 Volume/quote-volume hard filters are applied during primary candidate search from feature-table metadata. `quote_volume` is denominated in the market quote asset. For example, `BTCUSDT` is USDT-denominated; KRW-denominated natural-language amounts require a separate FX conversion policy.
 
 Temporal volume-shape similarity is not a hard filter. It is handled by second-stage reranking through the `volume_pattern` score.
+
+Search-scope filter handling:
+
+```text
+timeframe_mode = ANY_TIMEFRAME
+  Search candidates across all supported intervals.
+
+timeframe_mode = EXACT_TIMEFRAME
+  Search only candidates with the same interval as the query chart.
+
+timeframe_mode = SAME_TIME_UNIT
+  Search only candidates with the same time unit as the query chart. 1h/4h are hour, 1d/3d are day, and 1w is week.
+
+symbol_mode = SAME_SYMBOL_ONLY
+  Search only candidates whose symbol matches the symbol identified from the query chart.
+
+asset_scope = SAME_ASSET_CLASS
+  Search only candidates in the same asset class as the query chart. The current corpus is crypto, so crypto queries are treated as already constrained to the same asset class.
+
+instrument_type_scope = SAME_INSTRUMENT_TYPE
+  Search only candidates in the same instrument type as the query chart. The current implementation derives this from market_types as SPOT or futures markets (USD_M_FUTURES, COIN_M_FUTURES).
+```
+
+If metadata required for a selected restriction cannot be identified, the server must not silently widen to an unrestricted search. It returns `needs_clarification` with `missing_fields`. For example, `SAME_SYMBOL_ONLY` without a symbol asks for `symbol`, and `SAME_INSTRUMENT_TYPE` without an instrument type asks for `instrument_type`.
 
 Spring and frontend should treat these names and meanings as stable for MVP integration.
 
