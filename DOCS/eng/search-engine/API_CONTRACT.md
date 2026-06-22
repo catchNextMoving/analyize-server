@@ -10,12 +10,14 @@ The server is an internal service. Authentication, authorization, payment, chat 
 POST /api/v1/searches
 Content-Type: multipart/form-data
 
-fields:
-- request: JSON string matching AnalysisSearchRequest
-- image: optional chart image file
+parts:
+- request: application/json part, AnalysisSearchRequest JSON
+- image: optional chart image file, image/jpeg or image/png
 ```
 
 Use this endpoint for normal image search requests.
+
+For backward compatibility, the server also accepts `request` as a plain form text field containing a JSON string. New Spring integration should use the structured `application/json` part contract.
 
 ```text
 POST /api/v1/analysis/search
@@ -187,12 +189,14 @@ image_extracted
 ## 7. Warning Codes Spring Should Handle
 
 ```text
+low_image_quality
 missing_chart_metadata
 metadata_extraction_failed
 search_intent_interpretation_failed
 low_metadata_confidence
 low_search_intent_confidence
 unsupported_search_intent
+unsupported_symbol
 partial_date_range
 invalid_search_option
 market_data_lookup_failed
@@ -206,6 +210,7 @@ image_candle_extraction_failed
 feature_table_not_found
 candidate_search_failed
 low_candidate_count
+development_adapter
 ```
 
 Important handling rules:

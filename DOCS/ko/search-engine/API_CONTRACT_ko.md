@@ -10,12 +10,14 @@
 POST /api/v1/searches
 Content-Type: multipart/form-data
 
-fields:
-- request: AnalysisSearchRequest JSON string
-- image: optional chart image file
+parts:
+- request: application/json part, AnalysisSearchRequest JSON
+- image: optional chart image file, image/jpeg 또는 image/png
 ```
 
 일반 이미지 검색 요청에서는 이 endpoint를 사용한다.
+
+하위 호환을 위해 `request`를 일반 form text field에 JSON string으로 담아 보내는 방식도 허용한다. 신규 Spring 연동은 구조화된 `application/json` part를 기본 계약으로 사용한다.
 
 ```text
 POST /api/v1/analysis/search

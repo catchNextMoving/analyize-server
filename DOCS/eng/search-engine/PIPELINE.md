@@ -15,9 +15,11 @@ POST /api/v1/analysis/search
 
 POST /api/v1/searches
 - multipart request
-- request: JSON string
-- image: optional image file
+- request: application/json part, AnalysisSearchRequest JSON
+- image: optional image/jpeg or image/png file
 ```
+
+For backward compatibility, the server also accepts `request` as a plain form text field containing a JSON string.
 
 Search execution logic does not use natural language directly. Natural language first goes through search-intent interpretation and is normalized into `SearchOption`, metadata supplements, filters, and reranking weights. Search then runs from those structured settings.
 

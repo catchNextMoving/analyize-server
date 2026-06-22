@@ -1,4 +1,4 @@
-﻿# Backend Integration Notes
+# Backend Integration Notes
 
 ## Purpose
 This document records the minimum backend context the FastAPI analysis server should know while the chart search feature is being designed.
@@ -64,4 +64,3 @@ Candidate results should identify historical windows by market symbol/listing, t
 For MVP, prefer Spring-orchestrated calls where possible. If FastAPI needs direct database access later for high-volume similarity search, keep it read-only for market/search feature data and avoid writing user-facing state directly.
 
 User-facing state should flow back through Spring so chat history, credit ledger, and search request/result state stay consistent.
-

@@ -1,4 +1,6 @@
+import json
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -425,6 +427,222 @@ def test_multipart_search_extracts_metadata_from_filename(monkeypatch) -> None:
     assert body["status"] == "ok"
     assert body["query"]["symbol"] == "BTCUSDT"
     assert body["query"]["interval"] == "1h"
+
+
+def test_multipart_search_accepts_json_request_part(monkeypatch) -> None:
+    monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
+    get_settings.cache_clear()
+    client = TestClient(create_app())
+
+    request_json = json.dumps(
+        {
+            "request_id": "req-json-part",
+            "search_options": {
+                "search_profile": "fixed_window",
+                "window_size": 48,
+                "top_k": 3,
+            },
+        }
+    )
+
+    response = client.post(
+        "/api/v1/searches",
+        files={
+            "request": ("request.json", request_json, "application/json"),
+            "image": (
+                "BTCUSDT_1h_2024-01-01_2024-01-03.png",
+                b"not-a-real-image",
+                "image/png",
+            ),
+        },
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "ok"
+    assert body["request_id"] == "req-json-part"
+    assert body["query"]["symbol"] == "BTCUSDT"
+    assert body["query"]["interval"] == "1h"
+
+
+def test_multipart_search_accepts_spring_style_raw_multipart(monkeypatch) -> None:
+    monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
+    monkeypatch.setenv("METADATA_EXTRACTOR_BACKEND", "heuristic")
+    get_settings.cache_clear()
+    client = TestClient(create_app())
+
+    image_path = Path(__file__).resolve().parents[2] / "backend" / "weasel" / "testsrc" / "testImg1-display-target100kb.jpg"
+    if not image_path.exists():
+        pytest.skip(f"Spring E2E fixture image is not available: {image_path}")
+
+    boundary = "spring-restclient-boundary"
+    request_json = json.dumps(_spring_e2e_request(), separators=(",", ":"))
+    body = _multipart_body(
+        boundary=boundary,
+        request_disposition='form-data; name="request"',
+        request_json=request_json,
+        image_disposition='form-data; name="image"; filename="testImg1-display-target100kb.jpg"',
+        image_content_type="image/jpeg",
+        image_bytes=image_path.read_bytes(),
+    )
+
+    response = client.post(
+        "/api/v1/searches",
+        content=body,
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["request_id"] == "100"
+
+
+def test_multipart_search_recovers_request_from_raw_parts_when_form_key_is_not_normalized(monkeypatch) -> None:
+    monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
+    monkeypatch.setenv("METADATA_EXTRACTOR_BACKEND", "heuristic")
+    get_settings.cache_clear()
+    client = TestClient(create_app())
+
+    boundary = "raw-fallback-boundary"
+    request_json = json.dumps(
+        {
+            "request_id": "req-raw-fallback",
+            "search_options": {
+                "search_profile": "fixed_window",
+                "window_size": 48,
+                "top_k": 3,
+            },
+        },
+        separators=(",", ":"),
+    )
+    body = _multipart_body(
+        boundary=boundary,
+        request_disposition="form-data; name*=UTF-8''request",
+        request_json=request_json,
+        image_disposition='form-data; name="image"; filename="BTCUSDT_1h_2024-01-01_2024-01-03.png"',
+        image_content_type="image/png",
+        image_bytes=b"not-a-real-image",
+    )
+
+    response = client.post(
+        "/api/v1/searches",
+        content=body,
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "ok"
+    assert body["request_id"] == "req-raw-fallback"
+    assert body["query"]["symbol"] == "BTCUSDT"
+    assert body["query"]["interval"] == "1h"
+
+
+def test_multipart_search_returns_400_when_request_part_is_missing(monkeypatch) -> None:
+    monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
+    get_settings.cache_clear()
+    client = TestClient(create_app())
+
+    response = client.post(
+        "/api/v1/searches",
+        files={
+            "image": (
+                "BTCUSDT_1h_2024-01-01_2024-01-03.png",
+                b"not-a-real-image",
+                "image/png",
+            )
+        },
+    )
+
+    assert response.status_code == 400
+    assert response.json()["detail"]["code"] == "missing_request_part"
+
+
+def test_multipart_search_returns_400_when_request_json_is_invalid(monkeypatch) -> None:
+    monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
+    get_settings.cache_clear()
+    client = TestClient(create_app())
+
+    response = client.post(
+        "/api/v1/searches",
+        data={"request": "{not-json"},
+        files={
+            "image": (
+                "BTCUSDT_1h_2024-01-01_2024-01-03.png",
+                b"not-a-real-image",
+                "image/png",
+            )
+        },
+    )
+
+    assert response.status_code == 400
+    assert response.json()["detail"]["code"] == "invalid_request_json"
+
+
+def _spring_e2e_request() -> dict:
+    return {
+        "request_id": "100",
+        "thread_id": "10",
+        "user_message_id": "20",
+        "image_ref": "30",
+        "prompt_text": None,
+        "symbol": None,
+        "interval": None,
+        "date_range": None,
+        "search_options": {
+            "search_profile": "fixed_window",
+            "window_size": 48,
+            "distance_metric": "l2",
+            "top_k": 20,
+            "filters": {
+                "market_types": [],
+                "start_time_from": None,
+                "end_time_to": None,
+                "exclude_symbols": [],
+                "min_avg_quote_volume": None,
+                "min_max_quote_volume": None,
+                "min_total_quote_volume": None,
+                "min_volume_spike_ratio": None,
+            },
+            "rerank_weights": {
+                "price_shape": 0.3,
+                "candle_shape": 0.3,
+                "wick": 0.2,
+                "volume_pattern": 0.15,
+                "volatility": 0.05,
+            },
+        },
+    }
+
+
+def _multipart_body(
+    *,
+    boundary: str,
+    request_disposition: str,
+    request_json: str,
+    image_disposition: str,
+    image_content_type: str,
+    image_bytes: bytes,
+) -> bytes:
+    boundary_bytes = boundary.encode("ascii")
+    return b"".join(
+        [
+            b"--",
+            boundary_bytes,
+            b"\r\n",
+            f"Content-Disposition: {request_disposition}\r\n".encode("ascii"),
+            b"Content-Type: application/json\r\n\r\n",
+            request_json.encode("utf-8"),
+            b"\r\n--",
+            boundary_bytes,
+            b"\r\n",
+            f"Content-Disposition: {image_disposition}\r\n".encode("ascii"),
+            f"Content-Type: {image_content_type}\r\n\r\n".encode("ascii"),
+            image_bytes,
+            b"\r\n--",
+            boundary_bytes,
+            b"--\r\n",
+        ]
+    )
 
 
 def test_db_miss_can_fallback_to_image_extracted_candles() -> None:

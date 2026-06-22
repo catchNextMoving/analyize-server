@@ -15,9 +15,11 @@ POST /api/v1/analysis/search
 
 POST /api/v1/searches
 - multipart 요청
-- request: JSON string
-- image: optional image file
+- request: application/json part, AnalysisSearchRequest JSON
+- image: optional image/jpeg 또는 image/png file
 ```
+
+하위 호환을 위해 `request`를 일반 form text field의 JSON string으로 보내는 방식도 허용한다.
 
 검색 실행 로직은 자연어를 직접 사용하지 않는다. 자연어는 먼저 검색 의도 해석 단계를 거쳐 `SearchOption`, metadata 보완값, filter, reranking weight로 정규화되고, 이후 검색은 이 구조화된 설정을 기준으로 실행한다.
 
