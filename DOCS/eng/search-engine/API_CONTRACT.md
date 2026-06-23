@@ -21,6 +21,29 @@ For backward compatibility, the server also accepts `request` as a plain form te
 
 If the `request` part cannot be found, the server returns `400`. The detail must include `code=missing_request_part` and a summary of the multipart parts recognized by the server so Spring/FastAPI multipart compatibility issues can be traced.
 
+Progressive chart search integrations should prefer the staged endpoints below.
+
+```text
+POST /api/v1/searches/input-pattern
+Content-Type: multipart/form-data
+
+parts:
+- request: application/json part, AnalysisSearchRequest JSON
+- image: optional chart image file, image/jpeg or image/png
+```
+
+This endpoint creates display-oriented `input_pattern` and search-resume `search_context` from the submitted image and request. Spring stores `input_pattern` as `contentJson.inputPattern` on the ASSISTANT message and uses it for SSE/polling snapshots. `search_context` is not display data; it is an internal payload to persist and send back to `/searches/results`.
+
+```text
+POST /api/v1/searches/results
+Content-Type: application/json
+
+body:
+- SearchResultsRequest
+```
+
+This endpoint receives `input_pattern`, `search_context`, and `search_options`, then returns the final `result_set`. Spring appends it to the same ASSISTANT message as `contentJson.resultSet`.
+
 ```text
 POST /api/v1/analysis/search
 Content-Type: application/json
@@ -178,7 +201,112 @@ Common response:
   "search_options": {},
   "warnings": [],
   "missing_fields": [],
-  "results": []
+  "results": [],
+  "input_pattern": {},
+  "search_context": {},
+  "result_set": {}
+}
+```
+
+`input_pattern`, `search_context`, and `result_set` are optional fields for progressive integration. Existing clients may continue to use `query` and `results`.
+
+Input pattern response:
+
+```json
+{
+  "status": "ok",
+  "request_id": "123",
+  "input_pattern": {
+    "assetClass": "crypto",
+    "market": "BINANCE_USDT_FUTURES",
+    "symbol": "BTCUSDT",
+    "exchange": "BINANCE",
+    "timeframe": "1h",
+    "instrumentType": "perpetual",
+    "dataProvider": "binance",
+    "pointCount": 48,
+    "extractionConfidence": 1.0,
+    "points": [
+      { "x": 0, "y": 0.0 },
+      { "x": 1, "y": 0.04 }
+    ]
+  },
+  "search_context": {
+    "request_id": "123",
+    "symbol": "BTCUSDT",
+    "timeframe": "1h",
+    "market_type": "USD_M_FUTURES",
+    "rangeStart": "2024-01-01T00:00:00Z",
+    "rangeEnd": "2024-01-03T00:00:00Z",
+    "querySource": "db_ohlcv",
+    "searchProfile": "fixed_window",
+    "windowSize": 48,
+    "distanceMetric": "l2",
+    "featureVersion": "chart-window-v1",
+    "featureVector": [0.0, 0.12, 0.04, 0.05]
+  },
+  "warnings": [],
+  "missing_fields": []
+}
+```
+
+`input_pattern.points` are for frontend display. `search_context` is required for `/searches/results`; the Search Engine Server uses `search_context.featureVector` and does not reconstruct search features from `input_pattern.points`. `request_id`, `searchProfile`, `distanceMetric`, and `windowSize` must match between `search_context` and the request `search_options`.
+
+Search results response:
+
+```json
+{
+  "status": "ok",
+  "request_id": "123",
+  "result_set": {
+    "status": "succeeded",
+    "resultCount": 20,
+    "chartPreviewLimit": 4,
+    "results": [
+      {
+        "rank": 1,
+        "similarityScore": 0.38,
+        "market": {
+          "listingId": "binance-perp-btcusdt",
+          "symbol": "BTCUSDT",
+          "displayName": "BTCUSDT",
+          "timeframe": "1h"
+        },
+        "chartTarget": {
+          "listingId": "binance-perp-btcusdt",
+          "timeframe": "1h",
+          "startTime": 1704067200,
+          "endTime": 1704240000,
+          "highlightStartTime": 1704067200,
+          "highlightEndTime": 1704240000
+        },
+        "window": {
+          "startTime": 1704067200,
+          "endTime": 1704240000
+        }
+      }
+    ]
+  },
+  "warnings": [],
+  "missing_fields": []
+}
+```
+
+`listingId` uses the Spring market catalog format, such as `binance-perp-btcusdt`. The current mapping is `USD_M_FUTURES -> perp`, `SPOT -> spot`, and `COIN_M_FUTURES -> coinm-perp`.
+
+Zero-result progressive responses are not treated as failures:
+
+```json
+{
+  "status": "ok",
+  "request_id": "123",
+  "result_set": {
+    "status": "not_found",
+    "resultCount": 0,
+    "chartPreviewLimit": 4,
+    "results": []
+  },
+  "warnings": []
 }
 ```
 

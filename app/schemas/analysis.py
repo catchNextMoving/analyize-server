@@ -8,6 +8,7 @@ from app.domain.enums import (
     DistanceMetric,
     InstrumentTypeScope,
     QuerySourceType,
+    ResultSetStatus,
     SearchProfile,
     SearchStatus,
     SymbolMode,
@@ -126,6 +127,138 @@ class SearchResult(BaseModel):
     explanation: str | None = None
 
 
+class PatternPoint(BaseModel):
+    x: int
+    y: float
+
+
+class InputPattern(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    asset_class: str = Field(serialization_alias="assetClass", validation_alias="assetClass")
+    market: str
+    symbol: str | None = None
+    exchange: str | None = None
+    timeframe: str | None = None
+    instrument_type: str | None = Field(
+        default=None,
+        serialization_alias="instrumentType",
+        validation_alias="instrumentType",
+    )
+    data_provider: str | None = Field(
+        default=None,
+        serialization_alias="dataProvider",
+        validation_alias="dataProvider",
+    )
+    point_count: int = Field(serialization_alias="pointCount", validation_alias="pointCount", ge=0)
+    extraction_confidence: float | None = Field(
+        default=None,
+        serialization_alias="extractionConfidence",
+        validation_alias="extractionConfidence",
+        ge=0,
+        le=1,
+    )
+    points: list[PatternPoint] = Field(default_factory=list)
+
+
+class SearchContext(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    request_id: str
+    symbol: str
+    timeframe: str
+    market_type: str | None = None
+    range_start: datetime | None = Field(default=None, serialization_alias="rangeStart", validation_alias="rangeStart")
+    range_end: datetime | None = Field(default=None, serialization_alias="rangeEnd", validation_alias="rangeEnd")
+    query_source: QuerySourceType = Field(serialization_alias="querySource", validation_alias="querySource")
+    search_profile: SearchProfile = Field(serialization_alias="searchProfile", validation_alias="searchProfile")
+    window_size: int = Field(serialization_alias="windowSize", validation_alias="windowSize")
+    distance_metric: DistanceMetric = Field(serialization_alias="distanceMetric", validation_alias="distanceMetric")
+    feature_version: str = Field(serialization_alias="featureVersion", validation_alias="featureVersion")
+    feature_vector: list[float] = Field(serialization_alias="featureVector", validation_alias="featureVector")
+
+
+class ResultMarket(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    listing_id: str = Field(serialization_alias="listingId", validation_alias="listingId")
+    symbol: str
+    display_name: str = Field(serialization_alias="displayName", validation_alias="displayName")
+    timeframe: str
+
+
+class ChartTarget(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    listing_id: str = Field(serialization_alias="listingId", validation_alias="listingId")
+    timeframe: str
+    start_time: int = Field(serialization_alias="startTime", validation_alias="startTime")
+    end_time: int = Field(serialization_alias="endTime", validation_alias="endTime")
+    highlight_start_time: int = Field(
+        serialization_alias="highlightStartTime",
+        validation_alias="highlightStartTime",
+    )
+    highlight_end_time: int = Field(
+        serialization_alias="highlightEndTime",
+        validation_alias="highlightEndTime",
+    )
+
+
+class ResultTimeWindow(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    start_time: int = Field(serialization_alias="startTime", validation_alias="startTime")
+    end_time: int = Field(serialization_alias="endTime", validation_alias="endTime")
+
+
+class ProgressiveSearchResult(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    rank: int = Field(ge=1)
+    similarity_score: float = Field(serialization_alias="similarityScore", validation_alias="similarityScore", ge=0, le=1)
+    market: ResultMarket
+    chart_target: ChartTarget = Field(serialization_alias="chartTarget", validation_alias="chartTarget")
+    window: ResultTimeWindow
+
+
+class ResultSet(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    status: ResultSetStatus
+    result_count: int = Field(serialization_alias="resultCount", validation_alias="resultCount", ge=0)
+    chart_preview_limit: int = Field(
+        default=4,
+        serialization_alias="chartPreviewLimit",
+        validation_alias="chartPreviewLimit",
+        ge=0,
+    )
+    results: list[ProgressiveSearchResult] = Field(default_factory=list)
+
+
+class InputPatternResponse(BaseModel):
+    status: SearchStatus
+    request_id: str
+    input_pattern: InputPattern | None = None
+    search_context: SearchContext | None = None
+    warnings: list[WarningMessage] = Field(default_factory=list)
+    missing_fields: list[str] = Field(default_factory=list)
+
+
+class SearchResultsRequest(BaseModel):
+    request_id: str
+    input_pattern: InputPattern
+    search_context: SearchContext
+    search_options: SearchOptionRequest = Field(default_factory=SearchOptionRequest)
+
+
+class SearchResultsResponse(BaseModel):
+    status: SearchStatus
+    request_id: str
+    result_set: ResultSet | None = None
+    warnings: list[WarningMessage] = Field(default_factory=list)
+    missing_fields: list[str] = Field(default_factory=list)
+
+
 class AnalysisSearchResponse(BaseModel):
     status: SearchStatus
     request_id: str
@@ -136,3 +269,6 @@ class AnalysisSearchResponse(BaseModel):
     warnings: list[WarningMessage] = Field(default_factory=list)
     missing_fields: list[str] = Field(default_factory=list)
     results: list[SearchResult] = Field(default_factory=list)
+    input_pattern: InputPattern | None = None
+    search_context: SearchContext | None = None
+    result_set: ResultSet | None = None

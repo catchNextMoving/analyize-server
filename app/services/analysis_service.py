@@ -11,13 +11,14 @@ from app.domain.enums import (
     DistanceMetric,
     InstrumentTypeScope,
     QuerySourceType,
+    ResultSetStatus,
     SearchProfile,
     SearchStatus,
     SymbolMode,
     TimeframeMode,
     WarningCode,
 )
-from app.domain.models import SUPPORTED_WINDOW_SIZES, Candle, SearchOptions, WindowFeature
+from app.domain.models import PER_CANDLE_FEATURE_COUNT, SUPPORTED_WINDOW_SIZES, Candle, SearchOptions, WindowFeature
 from app.features.chart_metadata import ChartMetadataExtractor, ExtractedChartMetadata
 from app.features.chart_shape import ImageCandleExtractor, ImageShapeExtractor
 from app.features.chart_metadata_ocr import LocalChartMetadataExtractor
@@ -33,7 +34,18 @@ from app.repositories.postgres import PostgresConnectionFactory
 from app.schemas.analysis import (
     AnalysisSearchRequest,
     AnalysisSearchResponse,
+    ChartTarget,
+    InputPattern,
+    InputPatternResponse,
+    PatternPoint,
+    ProgressiveSearchResult,
     QuerySummary,
+    ResultMarket,
+    ResultSet,
+    ResultTimeWindow,
+    SearchContext,
+    SearchResultsRequest,
+    SearchResultsResponse,
     WarningMessage,
 )
 from app.search.candidates import (
@@ -52,6 +64,12 @@ class PreparedQuery:
     source: QuerySourceType
     summary: QuerySummary
     warnings: list[WarningMessage]
+
+
+@dataclass(frozen=True)
+class ResolvedSearchRequest:
+    request: AnalysisSearchRequest
+    metadata: ExtractedChartMetadata
 
 
 class AnalysisService:
@@ -85,69 +103,15 @@ class AnalysisService:
         image_bytes: bytes | None = None,
         image_filename: str | None = None,
     ) -> AnalysisSearchResponse:
-        metadata = self.metadata_extractor.extract(
+        resolved = self._resolve_search_request(
             request=request,
             image_bytes=image_bytes,
             image_filename=image_filename,
         )
-        intent_resolution = self.search_intent_resolver.resolve(request, metadata)
-        request = intent_resolution.request
-        metadata = intent_resolution.metadata
-        if intent_resolution.warnings:
-            metadata = replace(metadata, warnings=[*metadata.warnings, *intent_resolution.warnings])
-        missing_fields = metadata.missing_fields
-        if missing_fields:
-            return AnalysisSearchResponse(
-                status=SearchStatus.NEEDS_CLARIFICATION,
-                request_id=request.request_id,
-                search_profile=request.search_options.search_profile,
-                search_options=request.search_options,
-                missing_fields=missing_fields,
-                warnings=[
-                    *metadata.warnings,
-                    _warning(WarningCode.MISSING_CHART_METADATA, "required chart metadata is missing"),
-                ],
-            )
-
-        if request.search_options.search_profile is None:
-            return AnalysisSearchResponse(
-                status=SearchStatus.INVALID_REQUEST,
-                request_id=request.request_id,
-                search_options=request.search_options,
-                warnings=[_warning(WarningCode.INVALID_SEARCH_OPTION, "search_options.search_profile is required")],
-            )
-
-        if request.search_options.search_profile != SearchProfile.FIXED_WINDOW:
-            return AnalysisSearchResponse(
-                status=SearchStatus.INVALID_REQUEST,
-                request_id=request.request_id,
-                search_profile=request.search_options.search_profile,
-                search_options=request.search_options,
-                warnings=[_warning(WarningCode.INVALID_SEARCH_OPTION, "only fixed_window search is enabled in MVP")],
-            )
-
-        if request.search_options.distance_metric != DistanceMetric.L2:
-            return AnalysisSearchResponse(
-                status=SearchStatus.INVALID_REQUEST,
-                request_id=request.request_id,
-                search_profile=request.search_options.search_profile,
-                search_options=request.search_options,
-                warnings=[
-                    _warning(
-                        WarningCode.INVALID_SEARCH_OPTION,
-                        "distance_metric=cosine is reserved for future experiments; only l2 is currently supported",
-                    )
-                ],
-            )
-
-        if metadata.date_range and metadata.date_range.end_time <= metadata.date_range.start_time:
-            return AnalysisSearchResponse(
-                status=SearchStatus.INVALID_REQUEST,
-                request_id=request.request_id,
-                search_profile=request.search_options.search_profile,
-                search_options=request.search_options,
-                warnings=[_warning(WarningCode.INVALID_SEARCH_OPTION, "date_range.end_time must be after date_range.start_time")],
-            )
+        if isinstance(resolved, AnalysisSearchResponse):
+            return resolved
+        request = resolved.request
+        metadata = resolved.metadata
 
         assert metadata.symbol is not None
         assert metadata.interval is not None
@@ -160,10 +124,11 @@ class AnalysisService:
         )
         if isinstance(prepared, AnalysisSearchResponse):
             return prepared
+        input_pattern, search_context = _progressive_payload(prepared, request, metadata)
 
         scope_validation = _validate_scope_requirements(request, metadata)
         if scope_validation is not None:
-            return scope_validation
+            return scope_validation.model_copy(update={"input_pattern": input_pattern, "search_context": search_context})
 
         options = _search_options(request, metadata)
 
@@ -181,6 +146,9 @@ class AnalysisService:
                 query_source=prepared.source,
                 query=prepared.summary,
                 search_options=request.search_options,
+                input_pattern=input_pattern,
+                search_context=search_context,
+                result_set=_result_set_from_results([]),
                 warnings=[
                     *prepared.warnings,
                     _warning(WarningCode.FEATURE_TABLE_NOT_FOUND, "fixed_window feature table is not available yet"),
@@ -194,6 +162,8 @@ class AnalysisService:
                 query_source=prepared.source,
                 query=prepared.summary,
                 search_options=request.search_options,
+                input_pattern=input_pattern,
+                search_context=search_context,
                 warnings=[*prepared.warnings, _warning(WarningCode.CANDIDATE_SEARCH_FAILED)],
             )
 
@@ -205,6 +175,9 @@ class AnalysisService:
                 query_source=prepared.source,
                 query=prepared.summary,
                 search_options=request.search_options,
+                input_pattern=input_pattern,
+                search_context=search_context,
+                result_set=_result_set_from_results([]),
                 warnings=[
                     *prepared.warnings,
                     _warning(WarningCode.LOW_CANDIDATE_COUNT, "primary candidate search returned no results"),
@@ -226,8 +199,168 @@ class AnalysisService:
             query=prepared.summary,
             search_options=request.search_options,
             results=ranked_results,
+            input_pattern=input_pattern,
+            search_context=search_context,
+            result_set=_result_set_from_results(ranked_results),
             warnings=[*prepared.warnings, *_backend_warnings(self.market_data, self.candidate_search)],
         )
+
+    def extract_input_pattern(
+        self,
+        request: AnalysisSearchRequest,
+        image_bytes: bytes | None = None,
+        image_filename: str | None = None,
+    ) -> InputPatternResponse:
+        resolved = self._resolve_search_request(
+            request=request,
+            image_bytes=image_bytes,
+            image_filename=image_filename,
+        )
+        if isinstance(resolved, AnalysisSearchResponse):
+            return _input_pattern_response_from_search_response(resolved)
+        request = resolved.request
+        metadata = resolved.metadata
+
+        prepared = self._prepare_query(
+            request=request,
+            metadata=metadata,
+            image_bytes=image_bytes,
+        )
+        if isinstance(prepared, AnalysisSearchResponse):
+            return _input_pattern_response_from_search_response(prepared)
+
+        input_pattern, search_context = _progressive_payload(prepared, request, metadata)
+        return InputPatternResponse(
+            status=SearchStatus.OK,
+            request_id=request.request_id,
+            input_pattern=input_pattern,
+            search_context=search_context,
+            warnings=prepared.warnings,
+        )
+
+    def _resolve_search_request(
+        self,
+        request: AnalysisSearchRequest,
+        image_bytes: bytes | None = None,
+        image_filename: str | None = None,
+    ) -> ResolvedSearchRequest | AnalysisSearchResponse:
+        metadata = self.metadata_extractor.extract(
+            request=request,
+            image_bytes=image_bytes,
+            image_filename=image_filename,
+        )
+        intent_resolution = self.search_intent_resolver.resolve(request, metadata)
+        request = intent_resolution.request
+        metadata = intent_resolution.metadata
+        if intent_resolution.warnings:
+            metadata = replace(metadata, warnings=[*metadata.warnings, *intent_resolution.warnings])
+
+        missing_fields = metadata.missing_fields
+        if missing_fields:
+            return AnalysisSearchResponse(
+                status=SearchStatus.NEEDS_CLARIFICATION,
+                request_id=request.request_id,
+                search_profile=request.search_options.search_profile,
+                search_options=request.search_options,
+                missing_fields=missing_fields,
+                warnings=[
+                    *metadata.warnings,
+                    _warning(WarningCode.MISSING_CHART_METADATA, "required chart metadata is missing"),
+                ],
+            )
+
+        validation_response = _validate_search_request(request, metadata)
+        if validation_response is not None:
+            return validation_response
+
+        return ResolvedSearchRequest(request=request, metadata=metadata)
+
+    def search_results(self, request: SearchResultsRequest) -> SearchResultsResponse:
+        validation_response = _validate_progressive_search_request(request)
+        if validation_response is not None:
+            return validation_response
+
+        assert request.search_options.search_profile is not None
+        input_interval = _progressive_interval(request)
+        missing_fields = _progressive_scope_missing_fields(request, input_interval)
+        if missing_fields:
+            return SearchResultsResponse(
+                status=SearchStatus.NEEDS_CLARIFICATION,
+                request_id=request.request_id,
+                missing_fields=missing_fields,
+                warnings=[_warning(WarningCode.MISSING_CHART_METADATA, "required search scope metadata is missing")],
+            )
+
+        window_size = _progressive_window_size(request)
+        if window_size not in SUPPORTED_WINDOW_SIZES:
+            return SearchResultsResponse(
+                status=SearchStatus.INVALID_REQUEST,
+                request_id=request.request_id,
+                warnings=[_warning(WarningCode.INVALID_SEARCH_OPTION, f"unsupported window_size: {window_size}")],
+            )
+
+        query_feature = _feature_from_progressive_request(request)
+        options = _progressive_search_options(request, input_interval)
+        try:
+            candidates = self.candidate_search.search(
+                query_feature=query_feature,
+                interval=input_interval or CandleInterval.ONE_HOUR,
+                options=options,
+            )
+        except FeatureTableNotFoundError:
+            return SearchResultsResponse(
+                status=SearchStatus.OK,
+                request_id=request.request_id,
+                result_set=_result_set_from_results([]),
+                warnings=[_warning(WarningCode.FEATURE_TABLE_NOT_FOUND, "fixed_window feature table is not available yet")],
+            )
+        except Exception:
+            return SearchResultsResponse(
+                status=SearchStatus.FAILED,
+                request_id=request.request_id,
+                warnings=[_warning(WarningCode.CANDIDATE_SEARCH_FAILED)],
+            )
+
+        if not candidates:
+            return SearchResultsResponse(
+                status=SearchStatus.OK,
+                request_id=request.request_id,
+                result_set=_result_set_from_results([]),
+                warnings=[_warning(WarningCode.LOW_CANDIDATE_COUNT, "primary candidate search returned no results")],
+            )
+
+        ranked_results = self.ranking_service.rerank(
+            query_candles=self._query_candles_from_search_context(request.search_context, input_interval),
+            candidates=candidates,
+            weights=request.search_options.rerank_weights,
+            query_source=request.search_context.query_source,
+            query_feature=query_feature,
+        )
+        return SearchResultsResponse(
+            status=SearchStatus.OK,
+            request_id=request.request_id,
+            result_set=_result_set_from_results(ranked_results),
+            warnings=_backend_warnings(self.market_data, self.candidate_search),
+        )
+
+    def _query_candles_from_search_context(
+        self,
+        search_context: SearchContext,
+        interval: CandleInterval | None,
+    ) -> list[Candle]:
+        if search_context.query_source != QuerySourceType.DB_OHLCV:
+            return []
+        if interval is None or search_context.range_start is None or search_context.range_end is None:
+            return []
+        try:
+            return self.market_data.get_candles(
+                symbol=search_context.symbol,
+                interval=interval,
+                start_time=search_context.range_start,
+                end_time=search_context.range_end,
+            )
+        except Exception:
+            return []
 
     def _prepare_query(
         self,
@@ -568,6 +701,158 @@ def _validate_window_size(
     )
 
 
+def _validate_search_request(
+    request: AnalysisSearchRequest,
+    metadata: ExtractedChartMetadata,
+) -> AnalysisSearchResponse | None:
+    if request.search_options.search_profile is None:
+        return AnalysisSearchResponse(
+            status=SearchStatus.INVALID_REQUEST,
+            request_id=request.request_id,
+            search_options=request.search_options,
+            warnings=[_warning(WarningCode.INVALID_SEARCH_OPTION, "search_options.search_profile is required")],
+        )
+
+    if request.search_options.search_profile != SearchProfile.FIXED_WINDOW:
+        return AnalysisSearchResponse(
+            status=SearchStatus.INVALID_REQUEST,
+            request_id=request.request_id,
+            search_profile=request.search_options.search_profile,
+            search_options=request.search_options,
+            warnings=[_warning(WarningCode.INVALID_SEARCH_OPTION, "only fixed_window search is enabled in MVP")],
+        )
+
+    if request.search_options.distance_metric != DistanceMetric.L2:
+        return AnalysisSearchResponse(
+            status=SearchStatus.INVALID_REQUEST,
+            request_id=request.request_id,
+            search_profile=request.search_options.search_profile,
+            search_options=request.search_options,
+            warnings=[
+                _warning(
+                    WarningCode.INVALID_SEARCH_OPTION,
+                    "distance_metric=cosine is reserved for future experiments; only l2 is currently supported",
+                )
+            ],
+        )
+
+    if metadata.date_range and metadata.date_range.end_time <= metadata.date_range.start_time:
+        return AnalysisSearchResponse(
+            status=SearchStatus.INVALID_REQUEST,
+            request_id=request.request_id,
+            search_profile=request.search_options.search_profile,
+            search_options=request.search_options,
+            warnings=[_warning(WarningCode.INVALID_SEARCH_OPTION, "date_range.end_time must be after date_range.start_time")],
+        )
+
+    return None
+
+
+def _validate_progressive_search_request(
+    request: SearchResultsRequest,
+) -> SearchResultsResponse | None:
+    if request.search_options.search_profile is None:
+        return SearchResultsResponse(
+            status=SearchStatus.INVALID_REQUEST,
+            request_id=request.request_id,
+            warnings=[_warning(WarningCode.INVALID_SEARCH_OPTION, "search_options.search_profile is required")],
+        )
+
+    if request.search_options.search_profile != SearchProfile.FIXED_WINDOW:
+        return SearchResultsResponse(
+            status=SearchStatus.INVALID_REQUEST,
+            request_id=request.request_id,
+            warnings=[_warning(WarningCode.INVALID_SEARCH_OPTION, "only fixed_window search is enabled in MVP")],
+        )
+
+    if request.search_options.distance_metric != DistanceMetric.L2:
+        return SearchResultsResponse(
+            status=SearchStatus.INVALID_REQUEST,
+            request_id=request.request_id,
+            warnings=[
+                _warning(
+                    WarningCode.INVALID_SEARCH_OPTION,
+                    "distance_metric=cosine is reserved for future experiments; only l2 is currently supported",
+                )
+            ],
+        )
+
+    if request.search_context.request_id != request.request_id:
+        return SearchResultsResponse(
+            status=SearchStatus.INVALID_REQUEST,
+            request_id=request.request_id,
+            warnings=[
+                _warning(
+                    WarningCode.INVALID_SEARCH_OPTION,
+                    "request_id must match search_context.request_id",
+                )
+            ],
+        )
+
+    if request.search_context.search_profile != request.search_options.search_profile:
+        return SearchResultsResponse(
+            status=SearchStatus.INVALID_REQUEST,
+            request_id=request.request_id,
+            warnings=[
+                _warning(
+                    WarningCode.INVALID_SEARCH_OPTION,
+                    "search_options.search_profile must match search_context.searchProfile",
+                )
+            ],
+        )
+
+    if request.search_context.distance_metric != request.search_options.distance_metric:
+        return SearchResultsResponse(
+            status=SearchStatus.INVALID_REQUEST,
+            request_id=request.request_id,
+            warnings=[
+                _warning(
+                    WarningCode.INVALID_SEARCH_OPTION,
+                    "search_options.distance_metric must match search_context.distanceMetric",
+                )
+            ],
+        )
+
+    if (
+        request.search_options.window_size is not None
+        and request.search_options.window_size != request.search_context.window_size
+    ):
+        return SearchResultsResponse(
+            status=SearchStatus.INVALID_REQUEST,
+            request_id=request.request_id,
+            warnings=[
+                _warning(
+                    WarningCode.INVALID_SEARCH_OPTION,
+                    "search_options.window_size must match search_context.windowSize",
+                )
+            ],
+        )
+
+    if not request.search_context.feature_vector:
+        return SearchResultsResponse(
+            status=SearchStatus.NOT_FOUND,
+            request_id=request.request_id,
+            warnings=[_warning(WarningCode.IMAGE_CANDLE_EXTRACTION_FAILED, "search_context has no feature_vector")],
+        )
+    expected_dimension = request.search_context.window_size * PER_CANDLE_FEATURE_COUNT
+    if len(request.search_context.feature_vector) != expected_dimension:
+        return SearchResultsResponse(
+            status=SearchStatus.INVALID_REQUEST,
+            request_id=request.request_id,
+            warnings=[
+                _warning(
+                    WarningCode.INVALID_SEARCH_OPTION,
+                    (
+                        "search_context.feature_vector dimension mismatch: "
+                        f"expected={expected_dimension}, actual={len(request.search_context.feature_vector)}"
+                    ),
+                )
+            ],
+        )
+
+    return None
+
+
 def _query_summary(
     request: AnalysisSearchRequest,
     metadata: ExtractedChartMetadata,
@@ -588,6 +873,290 @@ def _query_summary(
         window_size=window_size,
         distance_metric=request.search_options.distance_metric,
     )
+
+
+def _input_pattern_response_from_search_response(response: AnalysisSearchResponse) -> InputPatternResponse:
+    return InputPatternResponse(
+        status=response.status,
+        request_id=response.request_id,
+        input_pattern=response.input_pattern,
+        search_context=response.search_context,
+        warnings=response.warnings,
+        missing_fields=response.missing_fields,
+    )
+
+
+def _input_pattern_from_prepared(
+    prepared: PreparedQuery,
+    request: AnalysisSearchRequest,
+    metadata: ExtractedChartMetadata,
+) -> InputPattern:
+    market_identity = _market_identity(
+        symbol=prepared.summary.symbol,
+        market_type=_query_market_type(request),
+        exchange=metadata.exchange,
+    )
+    price_levels = prepared.feature.vector[0::4]
+    points = [
+        PatternPoint(x=index, y=round(float(value), 6))
+        for index, value in enumerate(price_levels)
+    ]
+    return InputPattern(
+        asset_class=market_identity["asset_class"],
+        market=market_identity["market"],
+        symbol=prepared.summary.symbol,
+        exchange=market_identity["exchange"],
+        timeframe=prepared.summary.interval.value,
+        instrument_type=market_identity["instrument_type"],
+        data_provider=market_identity["data_provider"],
+        point_count=len(points),
+        extraction_confidence=_input_pattern_confidence(metadata, prepared.source),
+        points=points,
+    )
+
+
+def _progressive_payload(
+    prepared: PreparedQuery,
+    request: AnalysisSearchRequest,
+    metadata: ExtractedChartMetadata,
+) -> tuple[InputPattern, SearchContext]:
+    return (
+        _input_pattern_from_prepared(prepared, request, metadata),
+        _search_context_from_prepared(prepared, request),
+    )
+
+
+def _search_context_from_prepared(
+    prepared: PreparedQuery,
+    request: AnalysisSearchRequest,
+) -> SearchContext:
+    assert request.search_options.search_profile is not None
+    return SearchContext(
+        request_id=request.request_id,
+        symbol=prepared.summary.symbol,
+        timeframe=prepared.summary.interval.value,
+        market_type=_query_market_type(request),
+        range_start=prepared.summary.range_start,
+        range_end=prepared.summary.range_end,
+        query_source=prepared.source,
+        search_profile=request.search_options.search_profile,
+        window_size=prepared.feature.window_size,
+        distance_metric=request.search_options.distance_metric,
+        feature_version=prepared.feature.feature_version,
+        feature_vector=[float(value) for value in prepared.feature.vector],
+    )
+
+
+def _input_pattern_confidence(
+    metadata: ExtractedChartMetadata,
+    source: QuerySourceType,
+) -> float:
+    if metadata.confidence is not None:
+        return round(_clamp(float(metadata.confidence), 0.0, 1.0), 6)
+    if source == QuerySourceType.DB_OHLCV:
+        return 1.0
+    if source == QuerySourceType.DB_OHLCV_WITH_IMAGE_TAIL:
+        return 0.85
+    return 0.7
+
+
+def _progressive_interval(request: SearchResultsRequest) -> CandleInterval | None:
+    try:
+        return CandleInterval(request.search_context.timeframe)
+    except ValueError:
+        return None
+
+
+def _progressive_window_size(request: SearchResultsRequest) -> int:
+    return request.search_context.window_size
+
+
+def _feature_from_progressive_request(
+    request: SearchResultsRequest,
+) -> WindowFeature:
+    return WindowFeature(
+        window_size=request.search_context.window_size,
+        dimension=len(request.search_context.feature_vector),
+        feature_version=request.search_context.feature_version,
+        vector=[float(value) for value in request.search_context.feature_vector],
+    )
+
+
+def _progressive_scope_missing_fields(
+    request: SearchResultsRequest,
+    input_interval: CandleInterval | None,
+) -> list[str]:
+    missing_fields: list[str] = []
+    filters = request.search_options.filters
+    if filters.symbol_mode == SymbolMode.SAME_SYMBOL_ONLY and not request.search_context.symbol:
+        missing_fields.append("symbol")
+    if filters.timeframe_mode in {TimeframeMode.EXACT_TIMEFRAME, TimeframeMode.SAME_TIME_UNIT} and input_interval is None:
+        missing_fields.append("timeframe")
+    if filters.asset_scope == AssetScope.SAME_ASSET_CLASS and not _context_asset_class(request.search_context):
+        missing_fields.append("asset_class")
+    if filters.instrument_type_scope == InstrumentTypeScope.SAME_INSTRUMENT_TYPE and not request.search_context.market_type:
+        missing_fields.append("instrument_type")
+    return missing_fields
+
+
+def _progressive_search_options(
+    request: SearchResultsRequest,
+    input_interval: CandleInterval | None,
+) -> SearchOptions:
+    filters = request.search_options.filters
+    market_types = tuple(market_type.upper() for market_type in filters.market_types)
+    if filters.instrument_type_scope == InstrumentTypeScope.SAME_INSTRUMENT_TYPE:
+        instrument_market_types = _market_types_for_market_type(request.search_context.market_type)
+        assert instrument_market_types is not None
+        market_types = _intersect_market_types(market_types, instrument_market_types)
+
+    return SearchOptions(
+        search_profile=request.search_options.search_profile,
+        top_k=request.search_options.top_k,
+        distance_metric=request.search_options.distance_metric,
+        candidate_intervals=_candidate_intervals(filters.timeframe_mode, input_interval),
+        market_types=market_types,
+        include_symbols=_include_symbols(filters.symbol_mode, request.search_context.symbol),
+        start_time_from=filters.start_time_from,
+        end_time_to=filters.end_time_to,
+        exclude_symbols=tuple(symbol.upper() for symbol in filters.exclude_symbols),
+        min_avg_quote_volume=filters.min_avg_quote_volume,
+        min_max_quote_volume=filters.min_max_quote_volume,
+        min_total_quote_volume=filters.min_total_quote_volume,
+        min_volume_spike_ratio=filters.min_volume_spike_ratio,
+    )
+
+
+def _result_set_from_results(results) -> ResultSet:
+    return ResultSet(
+        status=ResultSetStatus.SUCCEEDED if results else ResultSetStatus.NOT_FOUND,
+        result_count=len(results),
+        chart_preview_limit=4,
+        results=[_progressive_result(result) for result in results],
+    )
+
+
+def _progressive_result(result) -> ProgressiveSearchResult:
+    market_type = result.metadata.market_type or "USD_M_FUTURES"
+    market_identity = _market_identity(
+        symbol=result.symbol,
+        market_type=market_type,
+        exchange=None,
+    )
+    start_time = _epoch_seconds(result.start_time)
+    end_time = _epoch_seconds(result.end_time)
+    market = ResultMarket(
+        listing_id=market_identity["listing_id"],
+        symbol=result.symbol,
+        display_name=result.symbol,
+        timeframe=result.interval.value,
+    )
+    chart_target = ChartTarget(
+        listing_id=market_identity["listing_id"],
+        timeframe=result.interval.value,
+        start_time=start_time,
+        end_time=end_time,
+        highlight_start_time=start_time,
+        highlight_end_time=end_time,
+    )
+    return ProgressiveSearchResult(
+        rank=result.rank,
+        similarity_score=result.score,
+        market=market,
+        chart_target=chart_target,
+        window=ResultTimeWindow(start_time=start_time, end_time=end_time),
+    )
+
+
+def _epoch_seconds(value: datetime) -> int:
+    return int(value.timestamp())
+
+
+def _query_market_type(request: AnalysisSearchRequest) -> str:
+    market_types = request.search_options.filters.market_types
+    return market_types[0].upper() if market_types else "USD_M_FUTURES"
+
+
+def _market_identity(
+    symbol: str,
+    market_type: str | None,
+    exchange: str | None,
+) -> dict[str, str]:
+    normalized_exchange = (exchange or "BINANCE").upper()
+    normalized_market_type = (market_type or "USD_M_FUTURES").upper()
+    market_slug = _market_type_slug(normalized_market_type)
+    return {
+        "asset_class": "crypto" if normalized_exchange == "BINANCE" else "unknown",
+        "market": f"{normalized_exchange}_{market_slug.upper()}",
+        "exchange": normalized_exchange,
+        "instrument_type": _display_instrument_type(normalized_market_type),
+        "data_provider": normalized_exchange.lower(),
+        "listing_id": _spring_listing_id(normalized_exchange, normalized_market_type, symbol),
+    }
+
+
+def _market_type_slug(market_type: str) -> str:
+    return {
+        "USD_M_FUTURES": "usdt_futures",
+        "COIN_M_FUTURES": "coin_futures",
+        "SPOT": "spot",
+    }.get(market_type.upper(), market_type.lower())
+
+
+def _spring_listing_id(
+    exchange: str,
+    market_type: str,
+    symbol: str,
+) -> str:
+    exchange_slug = exchange.lower()
+    market_slug = {
+        "USD_M_FUTURES": "perp",
+        "COIN_M_FUTURES": "coinm-perp",
+        "SPOT": "spot",
+    }.get(market_type.upper(), market_type.lower().replace("_", "-"))
+    return f"{exchange_slug}-{market_slug}-{symbol.lower()}"
+
+
+def _market_types_for_instrument_type(instrument_type: str | None) -> tuple[str, ...] | None:
+    if instrument_type is None:
+        return None
+    normalized = instrument_type.lower()
+    if normalized == "spot":
+        return ("SPOT",)
+    if normalized in {"perpetual", "future", "futures"}:
+        return ("USD_M_FUTURES", "COIN_M_FUTURES")
+    return None
+
+
+def _market_types_for_market_type(market_type: str | None) -> tuple[str, ...] | None:
+    if market_type is None:
+        return None
+    instrument_type = _instrument_type(market_type.upper())
+    if instrument_type is None:
+        return None
+    return _market_types_for_instrument_type(instrument_type)
+
+
+def _context_asset_class(search_context: SearchContext) -> str | None:
+    if search_context.market_type:
+        return "crypto"
+    if search_context.symbol.upper().endswith(("USDT", "BTC", "ETH")):
+        return "crypto"
+    return None
+
+
+def _display_instrument_type(market_type: str) -> str:
+    if market_type.upper() == "SPOT":
+        return "spot"
+    if market_type.upper() == "USD_M_FUTURES":
+        return "perpetual"
+    if market_type.upper() == "COIN_M_FUTURES":
+        return "futures"
+    return "unknown"
+
+
+def _clamp(value: float, lower: float, upper: float) -> float:
+    return max(lower, min(upper, value))
 
 
 def _validate_scope_requirements(

@@ -9,6 +9,11 @@ class SearchStatus(StrEnum):
     FAILED = "failed"
 
 
+class ResultSetStatus(StrEnum):
+    SUCCEEDED = "succeeded"
+    NOT_FOUND = "not_found"
+
+
 class CandleInterval(StrEnum):
     ONE_HOUR = "1h"
     FOUR_HOURS = "4h"

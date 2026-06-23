@@ -6,7 +6,13 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import ValidationError
 from starlette.datastructures import FormData, UploadFile
 
-from app.schemas.analysis import AnalysisSearchRequest, AnalysisSearchResponse
+from app.schemas.analysis import (
+    AnalysisSearchRequest,
+    AnalysisSearchResponse,
+    InputPatternResponse,
+    SearchResultsRequest,
+    SearchResultsResponse,
+)
 from app.services.analysis_service import create_analysis_service
 
 router = APIRouter(prefix="/analysis", tags=["analysis"])
@@ -23,6 +29,39 @@ async def search_analysis(request: AnalysisSearchRequest) -> AnalysisSearchRespo
 async def create_search(
     http_request: Request,
 ) -> AnalysisSearchResponse:
+    parsed_request, image_bytes, image_filename = await _read_multipart_search_request(http_request)
+    service = create_analysis_service()
+    return service.search(
+        parsed_request,
+        image_bytes=image_bytes,
+        image_filename=image_filename,
+    )
+
+
+@searches_router.post("/searches/input-pattern", response_model=InputPatternResponse)
+async def create_input_pattern(
+    http_request: Request,
+) -> InputPatternResponse:
+    parsed_request, image_bytes, image_filename = await _read_multipart_search_request(http_request)
+    service = create_analysis_service()
+    return service.extract_input_pattern(
+        parsed_request,
+        image_bytes=image_bytes,
+        image_filename=image_filename,
+    )
+
+
+@searches_router.post("/searches/results", response_model=SearchResultsResponse)
+async def create_search_results(
+    request: SearchResultsRequest,
+) -> SearchResultsResponse:
+    service = create_analysis_service()
+    return service.search_results(request)
+
+
+async def _read_multipart_search_request(
+    http_request: Request,
+) -> tuple[AnalysisSearchRequest, bytes | None, str | None]:
     body = await http_request.body()
     form = await _read_form(http_request)
     raw_parts = _parse_multipart_parts(body, http_request.headers.get("content-type", ""))
@@ -56,12 +95,7 @@ async def create_search(
         raise HTTPException(status_code=400, detail="image multipart part must be a file")
     image_bytes = await _read_image_bytes(image)
     image_filename = image.filename if image is not None else None
-    service = create_analysis_service()
-    return service.search(
-        parsed_request,
-        image_bytes=image_bytes,
-        image_filename=image_filename,
-    )
+    return parsed_request, image_bytes, image_filename
 
 
 @dataclass(frozen=True)

@@ -21,6 +21,29 @@ parts:
 
 `request` part를 찾지 못하면 `400`을 반환한다. 이때 detail에는 `code=missing_request_part`와 서버가 인식한 multipart part 요약이 포함되어, Spring/FastAPI 사이의 multipart 호환성 문제를 추적할 수 있어야 한다.
 
+Progressive chart search 연동에서는 아래 단계별 endpoint를 우선 사용한다.
+
+```text
+POST /api/v1/searches/input-pattern
+Content-Type: multipart/form-data
+
+parts:
+- request: application/json part, AnalysisSearchRequest JSON
+- image: optional chart image file, image/jpeg 또는 image/png
+```
+
+입력 이미지와 요청에서 표시용 `input_pattern`과 검색 재개용 `search_context`를 먼저 만든다. Spring은 `input_pattern`을 ASSISTANT 메시지 `contentJson.inputPattern`으로 저장하고 SSE/polling snapshot에 사용한다. `search_context`는 프론트 표시용이 아니라 `/searches/results` 호출을 위해 저장하는 내부 payload다.
+
+```text
+POST /api/v1/searches/results
+Content-Type: application/json
+
+body:
+- SearchResultsRequest
+```
+
+`input_pattern`, `search_context`, `search_options`를 받아 최종 `result_set`을 반환한다. Spring은 같은 ASSISTANT 메시지에 `contentJson.resultSet`을 추가한다.
+
 ```text
 POST /api/v1/analysis/search
 Content-Type: application/json
@@ -178,7 +201,112 @@ Spring과 프론트엔드는 MVP 연동에서 위 필드명과 의미를 고정 
   "search_options": {},
   "warnings": [],
   "missing_fields": [],
-  "results": []
+  "results": [],
+  "input_pattern": {},
+  "search_context": {},
+  "result_set": {}
+}
+```
+
+`input_pattern`, `search_context`, `result_set`은 progressive 연동을 위한 선택 필드다. 기존 클라이언트는 `query`와 `results`를 계속 사용할 수 있다.
+
+입력 패턴 응답:
+
+```json
+{
+  "status": "ok",
+  "request_id": "123",
+  "input_pattern": {
+    "assetClass": "crypto",
+    "market": "BINANCE_USDT_FUTURES",
+    "symbol": "BTCUSDT",
+    "exchange": "BINANCE",
+    "timeframe": "1h",
+    "instrumentType": "perpetual",
+    "dataProvider": "binance",
+    "pointCount": 48,
+    "extractionConfidence": 1.0,
+    "points": [
+      { "x": 0, "y": 0.0 },
+      { "x": 1, "y": 0.04 }
+    ]
+  },
+  "search_context": {
+    "request_id": "123",
+    "symbol": "BTCUSDT",
+    "timeframe": "1h",
+    "market_type": "USD_M_FUTURES",
+    "rangeStart": "2024-01-01T00:00:00Z",
+    "rangeEnd": "2024-01-03T00:00:00Z",
+    "querySource": "db_ohlcv",
+    "searchProfile": "fixed_window",
+    "windowSize": 48,
+    "distanceMetric": "l2",
+    "featureVersion": "chart-window-v1",
+    "featureVector": [0.0, 0.12, 0.04, 0.05]
+  },
+  "warnings": [],
+  "missing_fields": []
+}
+```
+
+`input_pattern.points`는 프론트 표시용이다. `/searches/results`에서 `search_context`는 필수이며, 검색엔진 서버는 `search_context.featureVector`를 사용한다. `input_pattern.points`만으로 검색 feature를 재구성하지 않는다. `request_id`, `searchProfile`, `distanceMetric`, `windowSize`는 `search_context`와 요청 `search_options`가 서로 일치해야 한다.
+
+검색 결과 응답:
+
+```json
+{
+  "status": "ok",
+  "request_id": "123",
+  "result_set": {
+    "status": "succeeded",
+    "resultCount": 20,
+    "chartPreviewLimit": 4,
+    "results": [
+      {
+        "rank": 1,
+        "similarityScore": 0.38,
+        "market": {
+          "listingId": "binance-perp-btcusdt",
+          "symbol": "BTCUSDT",
+          "displayName": "BTCUSDT",
+          "timeframe": "1h"
+        },
+        "chartTarget": {
+          "listingId": "binance-perp-btcusdt",
+          "timeframe": "1h",
+          "startTime": 1704067200,
+          "endTime": 1704240000,
+          "highlightStartTime": 1704067200,
+          "highlightEndTime": 1704240000
+        },
+        "window": {
+          "startTime": 1704067200,
+          "endTime": 1704240000
+        }
+      }
+    ]
+  },
+  "warnings": [],
+  "missing_fields": []
+}
+```
+
+`listingId`는 Spring market catalog 포맷인 `binance-perp-btcusdt` 계열을 사용한다. 현재 매핑은 `USD_M_FUTURES -> perp`, `SPOT -> spot`, `COIN_M_FUTURES -> coinm-perp`다.
+
+0건 결과는 progressive 응답에서 실패로 보지 않고 아래처럼 표현한다.
+
+```json
+{
+  "status": "ok",
+  "request_id": "123",
+  "result_set": {
+    "status": "not_found",
+    "resultCount": 0,
+    "chartPreviewLimit": 4,
+    "results": []
+  },
+  "warnings": []
 }
 ```
 

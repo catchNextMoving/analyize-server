@@ -17,9 +17,10 @@ from app.features.chart_image import (
 )
 from app.main import create_app
 from app.repositories.market_data import InMemoryMarketDataRepository, MarketDataRepository, build_fixture_candles
-from app.schemas.analysis import AnalysisSearchRequest
+from app.schemas.analysis import AnalysisSearchRequest, SearchResultsRequest
 from app.search.candidates import CandidateSearchRepository, FeatureTableNotFoundError, _feature_table_name
-from app.services.analysis_service import AnalysisService
+from app.services.ranking_service import RankingService
+from app.services.analysis_service import AnalysisService, _spring_listing_id
 
 
 def test_analysis_search_needs_clarification_when_metadata_is_missing(monkeypatch) -> None:
@@ -628,6 +629,266 @@ def test_multipart_search_accepts_json_request_part(monkeypatch) -> None:
     assert body["request_id"] == "req-json-part"
     assert body["query"]["symbol"] == "BTCUSDT"
     assert body["query"]["interval"] == "1h"
+
+
+def test_multipart_input_pattern_endpoint_returns_progressive_contract(monkeypatch) -> None:
+    monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
+    get_settings.cache_clear()
+    client = TestClient(create_app())
+
+    response = client.post(
+        "/api/v1/searches/input-pattern",
+        data={
+            "request": (
+                '{"request_id":"req-input-pattern",'
+                '"search_options":{"search_profile":"fixed_window","window_size":48,"top_k":3}}'
+            )
+        },
+        files={
+            "image": (
+                "BTCUSDT_1h_2024-01-01_2024-01-03.png",
+                b"not-a-real-image",
+                "image/png",
+            )
+        },
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "ok"
+    assert body["request_id"] == "req-input-pattern"
+    assert body["input_pattern"]["assetClass"] == "crypto"
+    assert body["input_pattern"]["market"] == "BINANCE_USDT_FUTURES"
+    assert body["input_pattern"]["symbol"] == "BTCUSDT"
+    assert body["input_pattern"]["timeframe"] == "1h"
+    assert body["input_pattern"]["instrumentType"] == "perpetual"
+    assert body["input_pattern"]["dataProvider"] == "binance"
+    assert body["input_pattern"]["pointCount"] == 48
+    assert body["input_pattern"]["points"][0] == {"x": 0, "y": 0.0}
+    assert body["search_context"]["querySource"] == "db_ohlcv"
+    assert body["search_context"]["rangeStart"] == "2024-01-01T00:00:00Z"
+    assert body["search_context"]["rangeEnd"] == "2024-01-03T00:00:00Z"
+    assert body["search_context"]["windowSize"] == 48
+    assert body["search_context"]["featureVersion"] == "chart-window-v1"
+    assert len(body["search_context"]["featureVector"]) == 48 * 4
+
+
+def test_search_results_endpoint_returns_chart_targets(monkeypatch) -> None:
+    monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
+    get_settings.cache_clear()
+    client = TestClient(create_app())
+
+    input_pattern_response = client.post(
+        "/api/v1/searches/input-pattern",
+        data={
+            "request": (
+                '{"request_id":"req-progressive-results",'
+                '"search_options":{"search_profile":"fixed_window","window_size":48,"top_k":3}}'
+            )
+        },
+        files={
+            "image": (
+                "BTCUSDT_1h_2024-01-01_2024-01-03.png",
+                b"not-a-real-image",
+                "image/png",
+            )
+        },
+    )
+    assert input_pattern_response.status_code == 200
+    input_pattern_body = input_pattern_response.json()
+
+    response = client.post(
+        "/api/v1/searches/results",
+        json={
+            "request_id": "req-progressive-results",
+            "input_pattern": input_pattern_body["input_pattern"],
+            "search_context": input_pattern_body["search_context"],
+            "search_options": {
+                "search_profile": "fixed_window",
+                "window_size": 48,
+                "top_k": 3,
+            },
+        },
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "ok"
+    assert body["result_set"]["status"] == "succeeded"
+    assert body["result_set"]["resultCount"] == 3
+    assert body["result_set"]["chartPreviewLimit"] == 4
+    first_result = body["result_set"]["results"][0]
+    assert first_result["rank"] == 1
+    assert 0 <= first_result["similarityScore"] <= 1
+    assert first_result["market"]["listingId"] == "binance-perp-btcusdt"
+    assert first_result["chartTarget"]["listingId"] == "binance-perp-btcusdt"
+    assert first_result["chartTarget"]["timeframe"] == first_result["market"]["timeframe"]
+    assert isinstance(first_result["chartTarget"]["startTime"], int)
+
+
+def test_spring_listing_id_uses_market_catalog_format() -> None:
+    assert _spring_listing_id("BINANCE", "USD_M_FUTURES", "BTCUSDT") == "binance-perp-btcusdt"
+    assert _spring_listing_id("BINANCE", "SPOT", "BTCUSDT") == "binance-spot-btcusdt"
+    assert _spring_listing_id("BINANCE", "COIN_M_FUTURES", "BTCUSD") == "binance-coinm-perp-btcusd"
+
+
+def test_search_results_endpoint_requires_search_context(monkeypatch) -> None:
+    monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
+    get_settings.cache_clear()
+    client = TestClient(create_app())
+
+    response = client.post(
+        "/api/v1/searches/results",
+        json={
+            "request_id": "req-missing-search-context",
+            "input_pattern": {
+                "assetClass": "crypto",
+                "market": "BINANCE_USDT_FUTURES",
+                "symbol": "BTCUSDT",
+                "exchange": "BINANCE",
+                "timeframe": "1h",
+                "instrumentType": "perpetual",
+                "dataProvider": "binance",
+                "pointCount": 48,
+                "extractionConfidence": 1.0,
+                "points": [{"x": index, "y": index / 47} for index in range(48)],
+            },
+            "search_options": {
+                "search_profile": "fixed_window",
+                "window_size": 48,
+                "top_k": 3,
+            },
+        },
+    )
+
+    assert response.status_code == 422
+
+
+def test_search_results_rejects_mismatched_search_context_options() -> None:
+    service = AnalysisService()
+    input_response = service.extract_input_pattern(
+        AnalysisSearchRequest.model_validate(
+            {
+                "request_id": "req-progressive-option-mismatch",
+                "symbol": "BTCUSDT",
+                "interval": "1h",
+                "date_range": {
+                    "start_time": "2024-01-01T00:00:00+00:00",
+                    "end_time": "2024-01-03T00:00:00+00:00",
+                },
+                "search_options": {
+                    "search_profile": "fixed_window",
+                    "window_size": 48,
+                    "top_k": 3,
+                },
+            }
+        )
+    )
+
+    assert input_response.input_pattern is not None
+    assert input_response.search_context is not None
+    result_response = service.search_results(
+        SearchResultsRequest.model_validate(
+            {
+                "request_id": "req-progressive-option-mismatch",
+                "input_pattern": input_response.input_pattern.model_dump(by_alias=True),
+                "search_context": input_response.search_context.model_dump(by_alias=True),
+                "search_options": {
+                    "search_profile": "fixed_window",
+                    "window_size": 96,
+                    "top_k": 3,
+                },
+            }
+        )
+    )
+
+    assert result_response.status == "invalid_request"
+    assert result_response.warnings[0].message == "search_options.window_size must match search_context.windowSize"
+
+
+def test_search_results_uses_search_context_source_and_reloads_query_candles() -> None:
+    class SpyRankingService(RankingService):
+        def __init__(self) -> None:
+            self.query_candle_count = 0
+            self.query_source = None
+
+        def rerank(self, query_candles, candidates, weights, query_source, query_feature=None):
+            self.query_candle_count = len(query_candles)
+            self.query_source = query_source
+            return super().rerank(query_candles, candidates, weights, query_source, query_feature)
+
+    ranking_service = SpyRankingService()
+    service = AnalysisService(ranking_service=ranking_service)
+    input_response = service.extract_input_pattern(
+        AnalysisSearchRequest.model_validate(
+            {
+                "request_id": "req-progressive-rerank-source",
+                "symbol": "BTCUSDT",
+                "interval": "1h",
+                "date_range": {
+                    "start_time": "2024-01-01T00:00:00+00:00",
+                    "end_time": "2024-01-03T00:00:00+00:00",
+                },
+                "search_options": {
+                    "search_profile": "fixed_window",
+                    "window_size": 48,
+                    "top_k": 3,
+                },
+            }
+        )
+    )
+
+    assert input_response.input_pattern is not None
+    assert input_response.search_context is not None
+    result_response = service.search_results(
+        SearchResultsRequest.model_validate(
+            {
+                "request_id": "req-progressive-rerank-source",
+                "input_pattern": input_response.input_pattern.model_dump(by_alias=True),
+                "search_context": input_response.search_context.model_dump(by_alias=True),
+                "search_options": {
+                    "search_profile": "fixed_window",
+                    "window_size": 48,
+                    "top_k": 3,
+                },
+            }
+        )
+    )
+
+    assert result_response.status == "ok"
+    assert ranking_service.query_source == "db_ohlcv"
+    assert ranking_service.query_candle_count == 48
+
+
+def test_multipart_search_compatibility_includes_progressive_snapshot(monkeypatch) -> None:
+    monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
+    get_settings.cache_clear()
+    client = TestClient(create_app())
+
+    response = client.post(
+        "/api/v1/searches",
+        data={
+            "request": (
+                '{"request_id":"req-progressive-compat",'
+                '"search_options":{"search_profile":"fixed_window","window_size":48,"top_k":3}}'
+            )
+        },
+        files={
+            "image": (
+                "BTCUSDT_1h_2024-01-01_2024-01-03.png",
+                b"not-a-real-image",
+                "image/png",
+            )
+        },
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "ok"
+    assert body["input_pattern"]["symbol"] == "BTCUSDT"
+    assert len(body["search_context"]["featureVector"]) == 48 * 4
+    assert body["result_set"]["status"] == "succeeded"
+    assert body["result_set"]["results"][0]["chartTarget"]["listingId"] == "binance-perp-btcusdt"
 
 
 def test_multipart_search_accepts_spring_style_raw_multipart(monkeypatch) -> None:
