@@ -3,7 +3,6 @@ from datetime import datetime, timedelta
 from math import ceil
 
 from app.core.config import Settings, get_settings
-from app.clients.openai_metadata import OpenAIChartMetadataExtractor
 from app.clients.openai_search_intent import OpenAISearchIntentResolver
 from app.domain.enums import (
     AssetScope,
@@ -20,7 +19,7 @@ from app.domain.enums import (
 )
 from app.domain.models import PER_CANDLE_FEATURE_COUNT, SUPPORTED_WINDOW_SIZES, Candle, SearchOptions, WindowFeature
 from app.features.chart_metadata import ChartMetadataExtractor, ExtractedChartMetadata
-from app.features.chart_shape import ImageCandleExtractor, ImageShapeExtractor
+from app.features.chart_shape import ImageCandleExtractor, ImageShapeExtractionResult, ImageShapeExtractor
 from app.features.chart_metadata_ocr import LocalChartMetadataExtractor
 from app.features.search_intent import HeuristicSearchIntentResolver, SearchIntentResolver
 from app.features.candle_window import (
@@ -497,7 +496,7 @@ class AnalysisService:
         image_bytes: bytes | None,
         source_warnings: list[WarningMessage],
     ) -> tuple[list[Candle], WindowFeature | None, int] | AnalysisSearchResponse:
-        fallback_window_size = request.search_options.window_size or 48
+        requested_window_size = request.search_options.window_size
         if not any(
             warning.code in {WarningCode.DB_OHLCV_PARTIAL_COVERAGE, WarningCode.DB_OHLCV_RECENT_LAG}
             for warning in source_warnings
@@ -512,12 +511,12 @@ class AnalysisService:
         shape_result = self.image_shape_extractor.extract_shape_points(
             metadata=metadata,
             image_bytes=image_bytes,
-            target_window_size=fallback_window_size,
+            target_window_size=requested_window_size,
         )
         source_warnings.extend(shape_result.warnings)
         if shape_result.points:
-            detected_candle_count = len(shape_result.points)
-            window_size = request.search_options.window_size or choose_window_size(detected_candle_count)
+            detected_candle_count = shape_result.quality.candle_count_estimate or len(shape_result.points)
+            window_size = requested_window_size or choose_window_size(detected_candle_count)
             validation_response = _validate_window_size(request, window_size)
             if validation_response is not None:
                 return validation_response
@@ -533,7 +532,7 @@ class AnalysisService:
         query_candles = self.image_candle_extractor.extract_candles(
             metadata=metadata,
             image_bytes=image_bytes,
-            target_window_size=fallback_window_size,
+            target_window_size=requested_window_size or _fallback_window_size_from_shape_result(shape_result),
         )
         if not query_candles:
             return AnalysisSearchResponse(
@@ -902,6 +901,12 @@ def _input_pattern_response_from_search_response(response: AnalysisSearchRespons
         warnings=response.warnings,
         missing_fields=response.missing_fields,
     )
+
+
+def _fallback_window_size_from_shape_result(shape_result: ImageShapeExtractionResult) -> int:
+    if shape_result.quality.candle_count_estimate is not None:
+        return choose_window_size(shape_result.quality.candle_count_estimate)
+    return 48
 
 
 def _input_pattern_from_prepared(
@@ -1365,21 +1370,7 @@ def create_analysis_service(settings: Settings | None = None) -> AnalysisService
 
 
 def _metadata_extractor(settings: Settings) -> ChartMetadataExtractor:
-    backend = settings.metadata_extractor_backend.lower()
-    if backend == "heuristic":
-        return ChartMetadataExtractor()
-    if backend == "local_ocr":
-        return LocalChartMetadataExtractor(default_timezone=settings.openai_metadata_timezone)
-    if backend == "openai":
-        if not settings.openai_api_key:
-            raise ValueError("OPENAI_API_KEY is required when METADATA_EXTRACTOR_BACKEND=openai")
-        return OpenAIChartMetadataExtractor(
-            api_key=settings.openai_api_key,
-            model=settings.openai_metadata_model,
-            timeout_seconds=settings.openai_request_timeout_seconds,
-            default_timezone=settings.openai_metadata_timezone,
-        )
-    raise ValueError(f"unsupported METADATA_EXTRACTOR_BACKEND: {backend}")
+    return LocalChartMetadataExtractor(default_timezone=settings.openai_metadata_timezone)
 
 
 def _search_intent_resolver(settings: Settings) -> SearchIntentResolver:

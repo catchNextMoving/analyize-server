@@ -116,7 +116,7 @@ def test_openai_extractor_ignores_uncertain_required_fields_and_warns_partial_da
     ]
 
 
-def test_openai_extractor_allows_inferred_date_range_from_visible_ticks() -> None:
+def test_openai_extractor_rejects_date_range_when_visible_edges_are_uncertain() -> None:
     class FakeOpenAIExtractor(OpenAIChartMetadataExtractor):
         def _request_metadata(self, image_bytes, image_filename):
             return {
@@ -138,9 +138,38 @@ def test_openai_extractor_allows_inferred_date_range_from_visible_ticks() -> Non
         image_bytes=b"image",
     )
 
+    assert metadata.missing_fields == ["date_range"]
+    assert metadata.symbol == "GUAUSDT"
+    assert metadata.interval == "1d"
+    assert metadata.date_range is None
+    assert metadata.date_range_is_inferred is True
+    assert metadata.visible_time_ticks == ("2026-05-10 09:00", "2026-06-07 09:00")
+
+
+def test_openai_extractor_allows_confident_inferred_date_range_from_visible_ticks() -> None:
+    class FakeOpenAIExtractor(OpenAIChartMetadataExtractor):
+        def _request_metadata(self, image_bytes, image_filename):
+            return {
+                "symbol": "GUAUSDT",
+                "exchange": "Binance",
+                "interval": "1d",
+                "visible_start_time": "2026-04-12T09:00:00Z",
+                "visible_end_time": "2026-06-21T09:00:00Z",
+                "visible_time_ticks": ["2026-05-10 09:00", "2026-06-07 09:00"],
+                "date_range_is_inferred": True,
+                "date_range_inference_reason": "Estimated from visible 1D interval and x-axis ticks.",
+                "chart_type": "candlestick",
+                "confidence": 0.9,
+                "uncertain_fields": [],
+            }
+
+    metadata = FakeOpenAIExtractor(api_key="test", model="test").extract(
+        AnalysisSearchRequest.model_validate({"request_id": "req-confident-inferred-date"}),
+        image_bytes=b"image",
+    )
+
     assert metadata.missing_fields == []
     assert metadata.symbol == "GUAUSDT"
     assert metadata.interval == "1d"
     assert metadata.date_range is not None
     assert metadata.date_range_is_inferred is True
-    assert metadata.visible_time_ticks == ("2026-05-10 09:00", "2026-06-07 09:00")

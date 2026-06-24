@@ -100,7 +100,7 @@ Main search-engine server settings:
 
 ```text
 SEARCH_REPOSITORY_BACKEND=auto|memory|postgres
-METADATA_EXTRACTOR_BACKEND=heuristic|local_ocr|openai
+METADATA_EXTRACTOR_BACKEND=local_ocr
 SEARCH_INTENT_RESOLVER_BACKEND=heuristic|openai
 OPENAI_API_KEY=...
 OPENAI_METADATA_MODEL=gpt-5.5
@@ -108,7 +108,7 @@ OPENAI_INTENT_MODEL=gpt-5.5
 OPENAI_REQUEST_TIMEOUT_SECONDS=20
 ```
 
-`METADATA_EXTRACTOR_BACKEND=heuristic` is the local/test default. `local_ocr` enables OpenCV/RapidOCR metadata extraction when an image is present and required request fields are missing. `openai` enables OpenAI metadata extraction.
+Metadata extraction currently ignores runtime backend selection and always uses the OpenCV/RapidOCR `local_ocr` extractor. `METADATA_EXTRACTOR_BACKEND` remains only for backward-compatible local env files and does not affect metadata extractor selection.
 
 `SEARCH_INTENT_RESOLVER_BACKEND=heuristic` is the local/test default. `openai` uses OpenAI structured output to interpret `prompt_text` into metadata supplements, hard filters, and reranking weights.
 

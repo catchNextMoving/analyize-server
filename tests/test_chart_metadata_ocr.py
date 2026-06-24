@@ -1,12 +1,16 @@
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+import pytest
+
 from app.core.config import Settings
 from app.domain.enums import CandleInterval
+from app.schemas.analysis import DateRange
 from app.features.chart_metadata_ocr import (
     LocalChartMetadataExtractor,
     OcrTextCandidate,
     _infer_visible_date_range,
+    _infer_interval_from_date_range_and_candle_count,
     _interval_candidates,
     _symbol_candidates,
     _visible_time_ticks,
@@ -41,10 +45,59 @@ def test_local_ocr_parser_extracts_metadata_from_binance_mobile_text() -> None:
     assert date_range.end_time == datetime(2026, 6, 21, 9, tzinfo=ZoneInfo("Asia/Seoul"))
 
 
-def test_metadata_factory_supports_local_ocr_backend() -> None:
+def test_local_ocr_parser_extracts_bottom_year_axis_ticks() -> None:
+    image_height = 1756
+    candidates = [
+        _candidate("2017-08-01", 0.83, 140, 1710, 260, 1734),
+        _candidate("2018", 0.68, 260, 1710, 314, 1735),
+        _candidate("2019", 0.75, 455, 1710, 510, 1735),
+        _candidate("2020", 0.80, 655, 1710, 709, 1735),
+        _candidate("2026", 0.60, 1848, 1710, 1901, 1735),
+        _candidate("2027", 0.60, 2048, 1710, 2099, 1735),
+    ]
+
+    ticks = _visible_time_ticks(candidates, image_height, "Asia/Seoul")
+    date_range = _infer_visible_date_range(ticks, image_width=2236)
+
+    assert [tick.timestamp.year for tick in ticks] == [2017, 2018, 2019, 2020, 2026, 2027]
+    assert date_range is not None
+    assert date_range.start_time.year == 2017
+    assert date_range.end_time.year == 2027
+
+
+def test_interval_candidates_prefer_visually_selected_text() -> None:
+    np = pytest.importorskip("numpy")
+    image = np.zeros((200, 500, 3), dtype=np.uint8)
+    image[:] = (32, 32, 32)
+    candidates = [
+        _candidate("4h", 0.95, 100, 50, 130, 72),
+        _candidate("1D", 0.60, 180, 50, 210, 72),
+    ]
+    image[48:75, 98:133] = (105, 105, 105)
+    image[48:75, 178:213] = (235, 235, 235)
+
+    intervals = _interval_candidates(candidates, image_height=200, image=image)
+
+    assert intervals[0].text == "1d"
+
+
+def test_interval_can_be_inferred_from_date_range_and_candle_count() -> None:
+    date_range = DateRange(
+        start_time=datetime(2017, 8, 1, tzinfo=ZoneInfo("Asia/Seoul")),
+        end_time=datetime(2027, 1, 1, tzinfo=ZoneInfo("Asia/Seoul")),
+    )
+
+    assert _infer_interval_from_date_range_and_candle_count(date_range, 93) == CandleInterval.ONE_WEEK
+
+
+def test_metadata_factory_always_uses_local_ocr_backend() -> None:
     extractor = _metadata_extractor(Settings(metadata_extractor_backend="local_ocr"))
+    openai_configured_extractor = _metadata_extractor(Settings(metadata_extractor_backend="openai"))
+    heuristic_configured_extractor = _metadata_extractor(Settings(metadata_extractor_backend="heuristic"))
 
     assert isinstance(extractor, LocalChartMetadataExtractor)
+    assert isinstance(openai_configured_extractor, LocalChartMetadataExtractor)
+    assert isinstance(heuristic_configured_extractor, LocalChartMetadataExtractor)
 
 
 def _candidate(

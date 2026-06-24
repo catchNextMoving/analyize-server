@@ -2,6 +2,7 @@ import pytest
 
 from app.domain.enums import CandleInterval
 from app.features.chart_image import ExtractedChartMetadata, ImageShapeExtractor
+from app.features import chart_shape
 from app.schemas.analysis import DateRange
 
 
@@ -23,6 +24,34 @@ def test_image_shape_extractor_detects_colored_chart_region() -> None:
     assert len(result.points) == 24
     assert result.quality.chart_region_detected is True
     assert result.quality.quality_score >= 0.9
+
+
+def test_image_shape_extractor_auto_selects_nearest_supported_window() -> None:
+    image = np.zeros((420, 760, 3), dtype=np.uint8)
+    image[:] = (18, 18, 18)
+    _draw_colored_candles(image, count=24)
+
+    result = ImageShapeExtractor().extract_shape_points(
+        metadata=_metadata(),
+        image_bytes=_encode_jpeg(image),
+        target_window_size=None,
+    )
+
+    assert len(result.points) == 24
+    assert result.quality.candle_count_estimate in {23, 24}
+    assert result.quality.chart_region_detected is True
+
+
+def test_candle_count_estimate_uses_larger_valid_detector(monkeypatch) -> None:
+    monkeypatch.setattr(chart_shape, "_estimate_colored_candle_count", lambda cv2, np, image: 4)
+    monkeypatch.setattr(chart_shape, "_estimate_monochrome_candle_count", lambda cv2, np, image: 41)
+
+    assert chart_shape._estimate_candle_count(cv2, np, object()) == 41
+
+
+def test_candle_count_merge_preserves_dense_mobile_candles() -> None:
+    assert chart_shape._merged_x_position_count([10.0, 14.0, 18.0, 22.0], 1000, merge_gap_ratio=0.002) == 4
+    assert chart_shape._merged_x_position_count([10.0, 11.0, 30.0, 31.0], 1000, merge_gap_ratio=0.002) == 2
 
 
 def test_image_shape_extractor_falls_back_to_monochrome_candles() -> None:

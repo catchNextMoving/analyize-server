@@ -42,45 +42,38 @@ confidence
 uncertain_fields
 ```
 
-Metadata extraction supports three backends depending on cost and quality requirements.
+The current search pipeline always uses `local_ocr` for metadata extraction. Runtime backend selection by environment variable is disabled for metadata extraction.
 
 ```text
-heuristic
-  - uses only request fields and filename/prompt hints
 local_ocr
+  - trusts request fields and filename/prompt hints first
   - decodes images and writes debug crops with OpenCV
   - reads symbol, interval, and x-axis tick text with RapidOCR ONNX runtime
   - estimates date_range with a rule parser
-openai
-  - uses OpenAI Responses API image input and structured output
 ```
 
-The recommended production policy is to trust structured request/UI values and prompt/filename hints first, try `local_ocr` when image-only fields remain, and call OpenAI vision only when local confidence is low or required fields are still missing.
+The OpenAI vision metadata extractor implementation remains in the codebase, but the runtime does not select it. `METADATA_EXTRACTOR_BACKEND` is kept only for backward-compatible local env files and does not affect metadata extractor selection.
 
-Prompt principles:
+Local OCR principles:
 
 ```text
-This image is a cryptocurrency chart screenshot.
-Extract symbol, exchange, interval, visible_start_time, visible_end_time,
-chart_type, confidence, and uncertain_fields.
-Do not guess unknown values. Return null for unknown values.
-Return JSON that matches the schema.
+Trust structured request/UI values and prompt/filename hints first.
+Use local OCR only for missing image-derived fields.
+When required metadata is still missing, return needs_clarification without running search.
 ```
 
 Server implementation:
 
 ```text
 ChartMetadataExtractor
-  - baseline heuristic extractor
+  - fallback extractor used by LocalChartMetadataExtractor
   - request field > filename/prompt hint precedence
 
 OpenAIChartMetadataExtractor
-  - used when METADATA_EXTRACTOR_BACKEND=openai
-  - converts image_bytes to a data URL
-  - parses strict JSON schema output
+  - not used by the current runtime
 
 LocalChartMetadataExtractor
-  - used when METADATA_EXTRACTOR_BACKEND=local_ocr
+  - always used by the current runtime
   - fills metadata with request field > filename/prompt hint > OCR result precedence
   - estimates the visible date range by linearly interpolating x-axis tick positions
 ```
@@ -223,6 +216,8 @@ ImageExtractionQuality
 If no points are detected, the server stops with `image_candle_extraction_failed`. If quality is low but some points exist, the extractor returns them with a warning, and the search pipeline decides whether to use them for tail patching or full fallback based on the query source situation.
 
 The current first-pass implementation crops the chart region for mobile dark charts, splits green/red candle color masks into target window bins, and creates normalized structure points. Empty bins are interpolated from nearby feature points. Contour-based candle separation remains as a secondary fallback.
+
+When `search_options.window_size` is explicitly provided, image fallback uses that window size. When the request omits window size, the extractor first estimates the visible candle candidate count, then resamples to the nearest supported window size among `12, 24, 48, 96`. Image fallback is therefore no longer fixed to 48 points by default.
 
 Production quality still requires theme-specific color threshold calibration, automatic chart-region detection, indicator/overlay removal, and monochrome candle support.
 

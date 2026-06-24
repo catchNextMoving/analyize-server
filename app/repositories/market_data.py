@@ -32,8 +32,8 @@ class InMemoryMarketDataRepository(MarketDataRepository):
         if end_time <= start_time:
             return []
 
-        candle_count = 48
-        step = (end_time - start_time) / candle_count
+        step = _interval_step(interval)
+        candle_count = _fixture_candle_count(start_time, end_time, step)
         return build_fixture_candles(
             symbol=symbol.upper(),
             interval=interval,
@@ -43,6 +43,24 @@ class InMemoryMarketDataRepository(MarketDataRepository):
             drift=1.0,
             wave=0.9,
         )
+
+
+def _fixture_candle_count(start_time: datetime, end_time: datetime, step: timedelta) -> int:
+    total_seconds = (end_time - start_time).total_seconds()
+    step_seconds = step.total_seconds()
+    if total_seconds <= 0 or step_seconds <= 0:
+        return 0
+    return max(1, min(1000, int(total_seconds // step_seconds)))
+
+
+def _interval_step(interval: CandleInterval) -> timedelta:
+    return {
+        CandleInterval.ONE_HOUR: timedelta(hours=1),
+        CandleInterval.FOUR_HOURS: timedelta(hours=4),
+        CandleInterval.ONE_DAY: timedelta(days=1),
+        CandleInterval.THREE_DAYS: timedelta(days=3),
+        CandleInterval.ONE_WEEK: timedelta(weeks=1),
+    }[interval]
 
 
 def build_fixture_candles(

@@ -100,7 +100,7 @@ MVP 구현 대상은 `FIXED_WINDOW` profile이다. `MULTI_SCALE`은 문서상 �
 
 ```text
 SEARCH_REPOSITORY_BACKEND=auto|memory|postgres
-METADATA_EXTRACTOR_BACKEND=heuristic|local_ocr|openai
+METADATA_EXTRACTOR_BACKEND=local_ocr
 SEARCH_INTENT_RESOLVER_BACKEND=heuristic|openai
 OPENAI_API_KEY=...
 OPENAI_METADATA_MODEL=gpt-5.5
@@ -108,7 +108,7 @@ OPENAI_INTENT_MODEL=gpt-5.5
 OPENAI_REQUEST_TIMEOUT_SECONDS=20
 ```
 
-`METADATA_EXTRACTOR_BACKEND=heuristic`은 로컬/테스트 기본값이다. `local_ocr`은 이미지가 들어왔고 요청 필드가 부족할 때 OpenCV/RapidOCR 기반 로컬 OCR로 메타데이터를 추출한다. `openai`를 사용하면 OpenAI API로 메타데이터를 추출한다.
+현재 metadata extractor는 환경변수 선택을 사용하지 않고 항상 OpenCV/RapidOCR 기반 `local_ocr`로 동작한다. `METADATA_EXTRACTOR_BACKEND`는 하위 호환용 설정으로만 남아 있으며 metadata extractor 선택에는 영향을 주지 않는다.
 
 `SEARCH_INTENT_RESOLVER_BACKEND=heuristic`은 로컬/테스트 기본값이다. `openai`를 사용하면 `prompt_text`를 OpenAI structured output으로 해석해 metadata 보완값, hard filter, reranking weight로 정규화한다.
 

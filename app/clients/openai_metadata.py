@@ -115,7 +115,11 @@ class OpenAIChartMetadataExtractor(ChartMetadataExtractor):
         warnings.extend(_uncertain_field_warnings(uncertain_fields))
         parsed_symbol = None if low_confidence or "symbol" in uncertain_fields else parsed.symbol
         parsed_interval = None if low_confidence or "interval" in uncertain_fields else parsed.interval
-        parsed_date_range = None if low_confidence or "date_range" in uncertain_fields else parsed.date_range
+        parsed_date_range = (
+            None
+            if low_confidence or _date_range_is_uncertain(uncertain_fields)
+            else parsed.date_range
+        )
 
         return ExtractedChartMetadata(
             symbol=request.symbol or fallback.symbol or parsed_symbol,
@@ -213,6 +217,10 @@ def _has_partial_date_range(payload: dict[str, Any]) -> bool:
 
 def _normalize_uncertain_fields(fields: tuple[str, ...]) -> set[str]:
     return {field.strip().lower() for field in fields if field.strip()}
+
+
+def _date_range_is_uncertain(fields: set[str]) -> bool:
+    return any(field in fields for field in ("date_range", "visible_start_time", "visible_end_time"))
 
 
 def _uncertain_field_warnings(fields: set[str]) -> list[WarningMessage]:

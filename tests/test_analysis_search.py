@@ -1293,6 +1293,71 @@ def test_db_miss_can_use_image_shape_points_without_fake_ohlcv() -> None:
     assert "volume and volatility weights disabled" in (response.results[0].explanation or "")
 
 
+def test_image_shape_fallback_auto_selects_window_when_request_omits_window_size() -> None:
+    class EmptyMarketDataRepository(MarketDataRepository):
+        def get_candles(self, symbol, interval, start_time, end_time):
+            return []
+
+    class FixtureImageShapeExtractor(ImageShapeExtractor):
+        def extract_shape_points(
+            self,
+            metadata: ExtractedChartMetadata,
+            image_bytes: bytes | None,
+            target_window_size: int | None,
+        ):
+            assert image_bytes == b"image"
+            assert target_window_size is None
+            return ImageShapeExtractionResult(
+                points=[
+                    CandleFeaturePoint(
+                        price_level=index / 23,
+                        signed_body_ratio=0.35 if index % 2 == 0 else -0.2,
+                        upper_wick_ratio=0.1,
+                        lower_wick_ratio=0.12,
+                    )
+                    for index in range(24)
+                ],
+                quality=ImageExtractionQuality(
+                    chart_region_detected=True,
+                    candle_count_estimate=24,
+                    body_detection_ratio=1.0,
+                    wick_detection_ratio=1.0,
+                    quality_score=1.0,
+                ),
+                warnings=[],
+            )
+
+    service = AnalysisService(
+        market_data=EmptyMarketDataRepository(),
+        image_shape_extractor=FixtureImageShapeExtractor(),
+    )
+
+    response = service.extract_input_pattern(
+        AnalysisSearchRequest.model_validate(
+            {
+                "request_id": "req-auto-image-window",
+                "symbol": "BTCUSDT",
+                "interval": "1h",
+                "date_range": {
+                    "start_time": "2024-01-01T00:00:00+00:00",
+                    "end_time": "2024-01-02T00:00:00+00:00",
+                },
+                "search_options": {
+                    "search_profile": "fixed_window",
+                    "top_k": 3,
+                },
+            }
+        ),
+        image_bytes=b"image",
+    )
+
+    assert response.status == "ok"
+    assert response.input_pattern is not None
+    assert response.search_context is not None
+    assert response.input_pattern.point_count == 24
+    assert response.search_context.window_size == 24
+
+
 def test_partial_db_coverage_falls_back_to_image_shape_points() -> None:
     class PartialMarketDataRepository(MarketDataRepository):
         def get_candles(self, symbol, interval, start_time, end_time):

@@ -42,45 +42,38 @@ confidence
 uncertain_fields
 ```
 
-metadata extractor는 비용과 품질 요구에 따라 세 가지 backend를 지원한다.
+현재 검색 파이프라인의 metadata extractor는 환경변수 선택을 사용하지 않고 `local_ocr`로 고정한다.
 
 ```text
-heuristic
-  - request field와 filename/prompt hint만 사용
 local_ocr
+  - request field와 filename/prompt hint를 먼저 사용
   - OpenCV로 이미지 decode/debug crop 생성
   - RapidOCR ONNX runtime으로 symbol, interval, x축 tick 텍스트 OCR
   - rule parser로 date_range 추정
-openai
-  - OpenAI Responses API image input과 structured output 사용
 ```
 
-운영 기본 정책은 request/UI 구조화 값과 prompt/filename hint를 먼저 신뢰하고, 이미지에서 읽어야 하는 필드가 남아 있으면 `local_ocr`를 먼저 시도한 뒤 confidence가 낮거나 필수 필드가 누락될 때만 OpenAI vision을 fallback으로 사용하는 것이다.
+OpenAI vision metadata extractor 구현은 남아 있지만 현재 런타임에서는 선택하지 않는다. `METADATA_EXTRACTOR_BACKEND` 값은 하위 호환용 설정으로만 남아 있으며 metadata extractor 선택에는 영향을 주지 않는다.
 
-프롬프트 원칙:
+로컬 OCR 원칙:
 
 ```text
-이 이미지는 암호화폐 차트 캡처다.
-이미지에서 symbol, exchange, interval, visible_start_time, visible_end_time,
-chart_type, confidence, uncertain_fields를 추출한다.
-모르면 추측하지 말고 null로 반환한다.
-반드시 JSON schema에 맞게 반환한다.
+request/UI 구조화 값과 prompt/filename hint를 먼저 신뢰한다.
+이미지에서 읽어야 하는 필드가 남아 있으면 local OCR로 보완한다.
+필수 metadata가 부족하면 검색을 진행하지 않고 needs_clarification을 반환한다.
 ```
 
 서버 구현:
 
 ```text
 ChartMetadataExtractor
-  - 기본 heuristic extractor
+  - LocalChartMetadataExtractor의 fallback extractor
   - request field > filename/prompt hint 순서로 보완
 
 OpenAIChartMetadataExtractor
-  - METADATA_EXTRACTOR_BACKEND=openai일 때 사용
-  - image_bytes를 data URL로 변환
-  - JSON schema strict output으로 metadata parsing
+  - 현재 런타임에서는 사용하지 않음
 
 LocalChartMetadataExtractor
-  - METADATA_EXTRACTOR_BACKEND=local_ocr일 때 사용
+  - 현재 런타임에서 항상 사용
   - request field > filename/prompt hint > OCR 결과 순서로 보완
   - x축 tick 위치를 선형 보간해 visible date range 추정
 ```
@@ -222,6 +215,8 @@ ImageExtractionQuality
 포인트가 전혀 없으면 `image_candle_extraction_failed`로 종료한다. 품질이 낮지만 일부 포인트가 있으면 warning을 포함해 반환하고, 검색 파이프라인은 요청 source 상황에 따라 tail patch 또는 fallback 사용 여부를 결정한다.
 
 현재 1차 구현은 모바일 다크 차트 기준으로 chart 영역을 crop하고, 초록/빨강 candle 색상 mask를 target window bin으로 나눠 normalized 구조 point를 만든다. 빈 bin은 주변 feature point로 보간한다. contour 기반 candle 분리는 보조 fallback으로 유지한다.
+
+요청이 `search_options.window_size`를 명시하면 image fallback도 해당 window size를 그대로 사용한다. 요청이 window size를 생략하면 extractor가 먼저 이미지 내 candle 후보 수를 추정한 뒤, 지원 window size인 `12, 24, 48, 96` 중 가장 가까운 값으로 최종 feature point를 리샘플한다. 따라서 image fallback은 더 이상 기본적으로 48개 point에 고정되지 않는다.
 
 실제 운영 품질을 위해서는 테마별 색상 threshold, chart 영역 자동 탐지, 지표선/오버레이 제거, 흑백 candle 대응을 추가로 보강해야 한다.
 

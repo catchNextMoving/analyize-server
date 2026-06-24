@@ -2,6 +2,7 @@ from dataclasses import dataclass
 
 from app.domain.enums import WarningCode
 from app.domain.models import Candle, CandleFeaturePoint
+from app.features.candle_window import choose_window_size
 from app.features.chart_metadata import ExtractedChartMetadata
 from app.schemas.analysis import WarningMessage
 
@@ -101,7 +102,7 @@ class ImageShapeExtractor:
         self,
         metadata: ExtractedChartMetadata,
         image_bytes: bytes | None,
-        target_window_size: int,
+        target_window_size: int | None,
     ) -> ImageShapeExtractionResult:
         del metadata
         if not image_bytes:
@@ -117,6 +118,11 @@ class ImageShapeExtractor:
         if image is None:
             return _failed_shape_extraction("OpenCV could not decode image")
 
+        candle_count_estimate = _estimate_candle_count(cv2, np, image)
+        if target_window_size is None and candle_count_estimate is not None:
+            target_window_size = choose_window_size(candle_count_estimate)
+        target_window_size = target_window_size or 48
+
         points = _extract_binned_candle_points(cv2, np, image, target_window_size)
         if not points:
             points = _normalize_feature_price_levels(
@@ -128,7 +134,7 @@ class ImageShapeExtractor:
             )
         quality = ImageExtractionQuality(
             chart_region_detected=bool(points),
-            candle_count_estimate=len(points) or None,
+            candle_count_estimate=candle_count_estimate or len(points) or None,
             body_detection_ratio=min(1.0, len(points) / max(1, target_window_size)),
             wick_detection_ratio=1.0 if points else 0.0,
             quality_score=min(1.0, len(points) / max(1, target_window_size)),
@@ -149,6 +155,89 @@ class ImageShapeExtractor:
             quality=quality,
             warnings=[],
         )
+
+
+def _estimate_candle_count(cv2, np, image) -> int | None:
+    colored_count = _estimate_colored_candle_count(cv2, np, image)
+    monochrome_count = _estimate_monochrome_candle_count(cv2, np, image)
+    estimates = [estimate for estimate in (colored_count, monochrome_count) if estimate is not None]
+    if not estimates:
+        return None
+    return max(estimates)
+
+
+def _estimate_colored_candle_count(cv2, np, image) -> int | None:
+    probe_window_size = 48
+    y_start, y_end, x_start, x_end = _detect_chart_region(cv2, np, image, probe_window_size)
+    if y_end <= y_start or x_end <= x_start:
+        return None
+
+    crop = image[y_start:y_end, x_start:x_end]
+    crop_height, crop_width = crop.shape[:2]
+    hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
+    color_selection = _detect_candle_color_masks(cv2, np, hsv, probe_window_size)
+    color_masks = [
+        _clean_candle_component_mask(
+            cv2,
+            np,
+            _remove_horizontal_overlay_lines(cv2, np, mask),
+            probe_window_size,
+        )
+        for mask in color_selection.masks
+    ]
+    candle_mask = _combine_masks(cv2, np, color_masks, crop_height, crop_width)
+    return _estimate_component_count(cv2, candle_mask, crop_width, crop_height, merge_gap_ratio=0.002)
+
+
+def _estimate_monochrome_candle_count(cv2, np, image) -> int | None:
+    probe_window_size = 48
+    y_start, y_end, x_start, x_end = _detect_monochrome_chart_region(image)
+    crop = image[y_start:y_end, x_start:x_end]
+    if crop.size == 0:
+        return None
+
+    crop_height, crop_width = crop.shape[:2]
+    gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+    blurred = cv2.GaussianBlur(gray, (3, 3), 0)
+    edges = cv2.Canny(blurred, 40, 120)
+    dark_mask = cv2.inRange(gray, 0, 90)
+    light_mask = cv2.inRange(gray, 165, 255)
+    foreground_mask = _sparse_monochrome_foreground(cv2, dark_mask, light_mask)
+    candle_mask = cv2.bitwise_or(edges, foreground_mask)
+    candle_mask = _clean_monochrome_component_mask(cv2, np, candle_mask, probe_window_size)
+    return _estimate_component_count(cv2, candle_mask, crop_width, crop_height, merge_gap_ratio=0.006)
+
+
+def _estimate_component_count(cv2, mask, width: int, height: int, merge_gap_ratio: float) -> int | None:
+    component_count, _labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    x_centers: list[float] = []
+    min_height = max(4, int(height * 0.012))
+    max_width = max(10, int(width * 0.045))
+    for label in range(1, component_count):
+        x, y, component_width, component_height, area = stats[label]
+        if area < 4 or component_height < min_height:
+            continue
+        if component_width > max_width and component_height < height * 0.20:
+            continue
+        if y < height * 0.01 or y + component_height > height * 0.99:
+            continue
+        x_centers.append(float(x + (component_width / 2)))
+
+    merged_count = _merged_x_position_count(sorted(x_centers), width, merge_gap_ratio=merge_gap_ratio)
+    return merged_count if merged_count >= 3 else None
+
+
+def _merged_x_position_count(x_positions: list[float], width: int, merge_gap_ratio: float = 0.006) -> int:
+    if not x_positions:
+        return 0
+    merge_gap = max(2.0, width * merge_gap_ratio)
+    count = 1
+    previous = x_positions[0]
+    for position in x_positions[1:]:
+        if position - previous > merge_gap:
+            count += 1
+        previous = position
+    return count
 
 
 def _extract_binned_candle_points(cv2, np, image, target_window_size: int) -> list[CandleFeaturePoint]:

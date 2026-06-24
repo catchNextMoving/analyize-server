@@ -169,11 +169,16 @@ def extract_local_chart_metadata(
     debug_images = _write_debug_images(cv2, image, debug_dir)
     ocr_candidates = _run_ocr(RapidOCR(), image)
     symbol_candidates = _symbol_candidates(ocr_candidates, image.shape[0])
-    interval_candidates = _interval_candidates(ocr_candidates, image.shape[0])
+    interval_candidates = _interval_candidates(ocr_candidates, image.shape[0], image)
     symbol = symbol_candidates[0].text.upper() if symbol_candidates else None
     interval = _parse_interval(interval_candidates[0].text) if interval_candidates else None
     time_ticks = _visible_time_ticks(ocr_candidates, image.shape[0], default_timezone)
     date_range = _infer_visible_date_range(time_ticks, image.shape[1], interval)
+    if interval is None and date_range is not None:
+        candle_count_estimate = _estimate_visible_candle_count(cv2, np, image)
+        interval = _infer_interval_from_date_range_and_candle_count(date_range, candle_count_estimate)
+        if interval is not None:
+            date_range = _infer_visible_date_range(time_ticks, image.shape[1], interval)
     confidence = _metadata_confidence(symbol_candidates, interval_candidates, time_ticks, date_range)
 
     return LocalMetadataExtraction(
@@ -223,7 +228,7 @@ def _symbol_candidates(candidates: list[OcrTextCandidate], image_height: int) ->
     return sorted(matches, key=lambda item: item.confidence, reverse=True)
 
 
-def _interval_candidates(candidates: list[OcrTextCandidate], image_height: int) -> list[OcrTextCandidate]:
+def _interval_candidates(candidates: list[OcrTextCandidate], image_height: int, image=None) -> list[OcrTextCandidate]:
     matches: list[OcrTextCandidate] = []
     for candidate in candidates:
         if candidate.center_y > image_height * 0.36:
@@ -238,7 +243,28 @@ def _interval_candidates(candidates: list[OcrTextCandidate], image_height: int) 
                 box=candidate.box,
             )
         )
-    return sorted(matches, key=lambda item: item.confidence, reverse=True)
+    return sorted(matches, key=lambda item: _interval_candidate_score(item, image), reverse=True)
+
+
+def _interval_candidate_score(candidate: OcrTextCandidate, image) -> float:
+    if image is None:
+        return candidate.confidence
+    try:
+        import cv2
+        import numpy as np
+    except Exception:
+        return candidate.confidence
+    height, width = image.shape[:2]
+    left = max(0, int(min(point[0] for point in candidate.box)) - 2)
+    right = min(width, int(max(point[0] for point in candidate.box)) + 3)
+    top = max(0, int(min(point[1] for point in candidate.box)) - 2)
+    bottom = min(height, int(max(point[1] for point in candidate.box)) + 3)
+    crop = image[top:bottom, left:right]
+    if crop.size == 0:
+        return candidate.confidence
+    gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+    brightness = float(np.percentile(gray, 90)) / 255.0
+    return (candidate.confidence * 0.35) + (brightness * 0.65)
 
 
 def _parse_interval(text: str) -> CandleInterval | None:
@@ -263,7 +289,7 @@ def _visible_time_ticks(
     year_hint = _first_visible_year(candidates)
     ticks: list[ParsedTimeTick] = []
     for candidate in candidates:
-        if not (image_height * 0.55 <= candidate.center_y <= image_height * 0.82):
+        if not (image_height * 0.55 <= candidate.center_y <= image_height * 0.99):
             continue
         timestamp = _parse_time_tick(candidate.text, timezone, year_hint)
         if timestamp is None:
@@ -303,6 +329,10 @@ def _parse_time_tick(text: str, timezone: ZoneInfo, year_hint: int | None) -> da
             int(minute or 0),
             timezone,
         )
+
+    year_only = re.fullmatch(r"\s*(20\d{2})\s*", normalized)
+    if year_only:
+        return _safe_datetime(int(year_only.group(1)), 1, 1, 0, 0, timezone)
 
     partial = re.search(r"(?<!\d)(\d{1,2})[-./](\d{1,2})\s+(\d{1,2}):(\d{2})(?!\d)", normalized)
     if partial and year_hint is not None:
@@ -371,11 +401,43 @@ def _infer_visible_date_range(
     inferred_end = last.timestamp + timedelta(seconds=(chart_right_x - last.center_x) * seconds_per_pixel)
     min_tick = min(tick.timestamp for tick in ticks)
     max_tick = max(tick.timestamp for tick in ticks)
-    start_time = min(min_tick, _round_to_interval_anchor(inferred_start, interval, min_tick))
+    start_time = _round_to_interval_anchor(inferred_start, interval, min_tick)
+    if first.center_x <= image_width * 0.12 and start_time < min_tick:
+        start_time = min_tick
+    else:
+        start_time = min(min_tick, start_time)
     end_time = max(max_tick, _round_to_interval_anchor(inferred_end, interval, max_tick))
     if end_time <= start_time:
         return None
     return DateRange(start_time=start_time, end_time=end_time)
+
+
+def _estimate_visible_candle_count(cv2, np, image) -> int | None:
+    try:
+        from app.features.chart_shape import _estimate_candle_count
+    except Exception:
+        return None
+    return _estimate_candle_count(cv2, np, image)
+
+
+def _infer_interval_from_date_range_and_candle_count(
+    date_range: DateRange,
+    candle_count: int | None,
+) -> CandleInterval | None:
+    if candle_count is None or candle_count <= 0:
+        return None
+    total_seconds = (date_range.end_time - date_range.start_time).total_seconds()
+    if total_seconds <= 0:
+        return None
+    seconds_per_candle = total_seconds / candle_count
+    intervals = {
+        CandleInterval.ONE_HOUR: timedelta(hours=1).total_seconds(),
+        CandleInterval.FOUR_HOURS: timedelta(hours=4).total_seconds(),
+        CandleInterval.ONE_DAY: timedelta(days=1).total_seconds(),
+        CandleInterval.THREE_DAYS: timedelta(days=3).total_seconds(),
+        CandleInterval.ONE_WEEK: timedelta(weeks=1).total_seconds(),
+    }
+    return min(intervals, key=lambda interval: abs(intervals[interval] - seconds_per_candle))
 
 
 def _round_to_interval_anchor(
