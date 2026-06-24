@@ -54,7 +54,7 @@ assistant.contentJson.inputPattern = input_pattern
 emit SSE chart-search
 ```
 
-`input_pattern` is display data. `search_context` is internal data for the later `/results` call.
+`input_pattern` is display data. `search_context` is internal data for the later `/results` call. `assetClass`, `market`, `exchange`, and `instrumentType` are resolved from the `market_symbol` catalog when possible. Base-only symbols such as `BTC` are normalized from catalog candidates. Without an explicit hint, quote priority is `USDT > USDC > USD > FDUSD > BUSD > BTC > ETH`.
 
 ## 2. Similar Result Search
 

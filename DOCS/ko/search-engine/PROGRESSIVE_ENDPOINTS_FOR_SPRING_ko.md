@@ -99,7 +99,7 @@ assistant.contentJson.inputPattern = input_pattern
 SSE chart-search 발행
 ```
 
-`input_pattern`은 프론트 표시용이다. `search_context`는 프론트 표시용이 아니라 다음 `/results` 호출을 위한 내부 payload다.
+`input_pattern`은 프론트 표시용이다. `search_context`는 프론트 표시용이 아니라 다음 `/results` 호출을 위한 내부 payload다. `assetClass`, `market`, `exchange`, `instrumentType`은 가능한 경우 `market_symbol` catalog 기준으로 결정한다. `BTC`처럼 quote가 없는 base symbol은 catalog 후보를 조회해 보정하며, 명시 힌트가 없으면 quote 우선순위는 `USDT > USDC > USD > FDUSD > BUSD > BTC > ETH`다.
 
 ## 2. 유사 구간 검색 결과 생성
 

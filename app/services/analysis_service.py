@@ -30,6 +30,7 @@ from app.features.candle_window import (
     choose_window_size,
 )
 from app.repositories.market_data import InMemoryMarketDataRepository, MarketDataRepository, PostgresMarketDataRepository
+from app.repositories.market_symbol import InMemoryMarketSymbolRepository, MarketSymbolRepository, PostgresMarketSymbolRepository
 from app.repositories.postgres import PostgresConnectionFactory
 from app.schemas.analysis import (
     AnalysisSearchRequest,
@@ -55,6 +56,7 @@ from app.search.candidates import (
     PostgresCandidateSearchRepository,
 )
 from app.services.ranking_service import RankingService
+from app.services.market_symbol_resolver import MarketSymbolResolver, ResolvedMarketSymbol
 
 
 @dataclass(frozen=True)
@@ -70,6 +72,7 @@ class PreparedQuery:
 class ResolvedSearchRequest:
     request: AnalysisSearchRequest
     metadata: ExtractedChartMetadata
+    market_symbol: ResolvedMarketSymbol | None = None
 
 
 class AnalysisService:
@@ -77,6 +80,7 @@ class AnalysisService:
         self,
         market_data: MarketDataRepository | None = None,
         candidate_search: CandidateSearchRepository | None = None,
+        market_symbol_repository: MarketSymbolRepository | None = None,
         ranking_service: RankingService | None = None,
         metadata_extractor: ChartMetadataExtractor | None = None,
         search_intent_resolver: SearchIntentResolver | None = None,
@@ -88,6 +92,7 @@ class AnalysisService:
     ) -> None:
         self.market_data = market_data or InMemoryMarketDataRepository()
         self.candidate_search = candidate_search or InMemoryCandidateSearchRepository()
+        self.market_symbol_resolver = MarketSymbolResolver(market_symbol_repository or InMemoryMarketSymbolRepository())
         self.ranking_service = ranking_service or RankingService()
         self.metadata_extractor = metadata_extractor or ChartMetadataExtractor()
         self.search_intent_resolver = search_intent_resolver or HeuristicSearchIntentResolver()
@@ -112,6 +117,7 @@ class AnalysisService:
             return resolved
         request = resolved.request
         metadata = resolved.metadata
+        market_symbol = resolved.market_symbol
 
         assert metadata.symbol is not None
         assert metadata.interval is not None
@@ -124,7 +130,7 @@ class AnalysisService:
         )
         if isinstance(prepared, AnalysisSearchResponse):
             return prepared
-        input_pattern, search_context = _progressive_payload(prepared, request, metadata)
+        input_pattern, search_context = _progressive_payload(prepared, request, metadata, market_symbol)
 
         scope_validation = _validate_scope_requirements(request, metadata)
         if scope_validation is not None:
@@ -220,6 +226,7 @@ class AnalysisService:
             return _input_pattern_response_from_search_response(resolved)
         request = resolved.request
         metadata = resolved.metadata
+        market_symbol = resolved.market_symbol
 
         prepared = self._prepare_query(
             request=request,
@@ -229,7 +236,7 @@ class AnalysisService:
         if isinstance(prepared, AnalysisSearchResponse):
             return _input_pattern_response_from_search_response(prepared)
 
-        input_pattern, search_context = _progressive_payload(prepared, request, metadata)
+        input_pattern, search_context = _progressive_payload(prepared, request, metadata, market_symbol)
         return InputPatternResponse(
             status=SearchStatus.OK,
             request_id=request.request_id,
@@ -273,7 +280,18 @@ class AnalysisService:
         if validation_response is not None:
             return validation_response
 
-        return ResolvedSearchRequest(request=request, metadata=metadata)
+        market_symbol = self.market_symbol_resolver.resolve(
+            metadata.symbol,
+            market_type_hint=_query_market_type_hint(request),
+            exchange_hint=metadata.exchange,
+        )
+        metadata = replace(
+            metadata,
+            symbol=market_symbol.symbol,
+            exchange=market_symbol.exchange or metadata.exchange,
+        )
+
+        return ResolvedSearchRequest(request=request, metadata=metadata, market_symbol=market_symbol)
 
     def search_results(self, request: SearchResultsRequest) -> SearchResultsResponse:
         validation_response = _validate_progressive_search_request(request)
@@ -890,11 +908,13 @@ def _input_pattern_from_prepared(
     prepared: PreparedQuery,
     request: AnalysisSearchRequest,
     metadata: ExtractedChartMetadata,
+    market_symbol: ResolvedMarketSymbol | None,
 ) -> InputPattern:
     market_identity = _market_identity(
         symbol=prepared.summary.symbol,
-        market_type=_query_market_type(request),
+        market_type=_query_market_type(request, market_symbol),
         exchange=metadata.exchange,
+        market_symbol=market_symbol,
     )
     price_levels = prepared.feature.vector[0::4]
     points = [
@@ -919,23 +939,25 @@ def _progressive_payload(
     prepared: PreparedQuery,
     request: AnalysisSearchRequest,
     metadata: ExtractedChartMetadata,
+    market_symbol: ResolvedMarketSymbol | None,
 ) -> tuple[InputPattern, SearchContext]:
     return (
-        _input_pattern_from_prepared(prepared, request, metadata),
-        _search_context_from_prepared(prepared, request),
+        _input_pattern_from_prepared(prepared, request, metadata, market_symbol),
+        _search_context_from_prepared(prepared, request, market_symbol),
     )
 
 
 def _search_context_from_prepared(
     prepared: PreparedQuery,
     request: AnalysisSearchRequest,
+    market_symbol: ResolvedMarketSymbol | None,
 ) -> SearchContext:
     assert request.search_options.search_profile is not None
     return SearchContext(
         request_id=request.request_id,
         symbol=prepared.summary.symbol,
         timeframe=prepared.summary.interval.value,
-        market_type=_query_market_type(request),
+        market_type=_query_market_type(request, market_symbol),
         range_start=prepared.summary.range_start,
         range_end=prepared.summary.range_end,
         query_source=prepared.source,
@@ -1072,27 +1094,55 @@ def _epoch_seconds(value: datetime) -> int:
     return int(value.timestamp())
 
 
-def _query_market_type(request: AnalysisSearchRequest) -> str:
+def _query_market_type_hint(request: AnalysisSearchRequest) -> str | None:
     market_types = request.search_options.filters.market_types
-    return market_types[0].upper() if market_types else "USD_M_FUTURES"
+    return market_types[0].upper() if market_types else None
+
+
+def _query_market_type(
+    request: AnalysisSearchRequest,
+    market_symbol: ResolvedMarketSymbol | None = None,
+) -> str:
+    return _query_market_type_hint(request) or (market_symbol.market_type if market_symbol else None) or "USD_M_FUTURES"
 
 
 def _market_identity(
     symbol: str,
     market_type: str | None,
     exchange: str | None,
+    market_symbol: ResolvedMarketSymbol | None = None,
 ) -> dict[str, str]:
+    if market_symbol is not None:
+        normalized_market_type = (market_type or market_symbol.market_type or "USD_M_FUTURES").upper()
+        resolved_exchange = market_symbol.exchange or exchange or "BINANCE"
+        return {
+            "asset_class": market_symbol.asset_class,
+            "market": f"{resolved_exchange.upper()}_{_market_type_slug(normalized_market_type).upper()}",
+            "exchange": resolved_exchange.upper(),
+            "instrument_type": market_symbol.instrument_type,
+            "data_provider": (market_symbol.data_provider or resolved_exchange).lower(),
+            "listing_id": market_symbol.listing_id or _spring_listing_id(resolved_exchange, normalized_market_type, symbol),
+        }
+
     normalized_exchange = (exchange or "BINANCE").upper()
     normalized_market_type = (market_type or "USD_M_FUTURES").upper()
     market_slug = _market_type_slug(normalized_market_type)
     return {
-        "asset_class": "crypto" if normalized_exchange == "BINANCE" else "unknown",
+        "asset_class": _fallback_asset_class(symbol, normalized_exchange),
         "market": f"{normalized_exchange}_{market_slug.upper()}",
         "exchange": normalized_exchange,
         "instrument_type": _display_instrument_type(normalized_market_type),
         "data_provider": normalized_exchange.lower(),
         "listing_id": _spring_listing_id(normalized_exchange, normalized_market_type, symbol),
     }
+
+
+def _fallback_asset_class(symbol: str, exchange: str) -> str:
+    if exchange in {"BINANCE", "BYBIT", "OKX", "UPBIT", "BITHUMB", "COINBASE"}:
+        return "crypto"
+    if symbol.upper().endswith(("USDT", "USDC", "USD", "FDUSD", "BUSD", "BTC", "ETH")):
+        return "crypto"
+    return "unknown"
 
 
 def _market_type_slug(market_type: str) -> str:
@@ -1297,6 +1347,7 @@ def create_analysis_service(settings: Settings | None = None) -> AnalysisService
         return AnalysisService(
             market_data=PostgresMarketDataRepository(connection_factory),
             candidate_search=PostgresCandidateSearchRepository(connection_factory),
+            market_symbol_repository=PostgresMarketSymbolRepository(connection_factory),
             metadata_extractor=_metadata_extractor(resolved_settings),
             search_intent_resolver=_search_intent_resolver(resolved_settings),
             db_min_coverage_ratio=resolved_settings.db_min_coverage_ratio,

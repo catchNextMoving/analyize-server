@@ -17,10 +17,12 @@ from app.features.chart_image import (
 )
 from app.main import create_app
 from app.repositories.market_data import InMemoryMarketDataRepository, MarketDataRepository, build_fixture_candles
-from app.schemas.analysis import AnalysisSearchRequest, SearchResultsRequest
+from app.repositories.market_symbol import InMemoryMarketSymbolRepository, MarketSymbol
+from app.schemas.analysis import AnalysisSearchRequest, DateRange, SearchResultsRequest
 from app.search.candidates import CandidateSearchRepository, FeatureTableNotFoundError, _feature_table_name
 from app.services.ranking_service import RankingService
 from app.services.analysis_service import AnalysisService, _spring_listing_id
+from app.services.market_symbol_resolver import MarketSymbolResolver
 
 
 def test_analysis_search_needs_clarification_when_metadata_is_missing(monkeypatch) -> None:
@@ -730,6 +732,104 @@ def test_spring_listing_id_uses_market_catalog_format() -> None:
     assert _spring_listing_id("BINANCE", "USD_M_FUTURES", "BTCUSDT") == "binance-perp-btcusdt"
     assert _spring_listing_id("BINANCE", "SPOT", "BTCUSDT") == "binance-spot-btcusdt"
     assert _spring_listing_id("BINANCE", "COIN_M_FUTURES", "BTCUSD") == "binance-coinm-perp-btcusd"
+
+
+def test_market_symbol_resolver_prefers_catalog_over_hardcoded_usdt() -> None:
+    resolver = MarketSymbolResolver(
+        InMemoryMarketSymbolRepository(
+            [
+                MarketSymbol(
+                    symbol="BTCUSDC",
+                    market_type="SPOT",
+                    exchange="BINANCE",
+                    base_asset="BTC",
+                    quote_asset="USDC",
+                    status="TRADING",
+                )
+            ]
+        )
+    )
+
+    resolved = resolver.resolve("BTCUSDC")
+
+    assert resolved.symbol == "BTCUSDC"
+    assert resolved.quote_asset == "USDC"
+    assert resolved.asset_class == "crypto"
+    assert resolved.listing_id == "binance-spot-btcusdc"
+
+
+def test_market_symbol_resolver_infers_base_symbol_from_catalog() -> None:
+    resolved = MarketSymbolResolver(InMemoryMarketSymbolRepository()).resolve("btc")
+
+    assert resolved.symbol == "BTCUSDT"
+    assert resolved.quote_asset == "USDT"
+    assert resolved.asset_class == "crypto"
+    assert resolved.is_inferred is True
+
+
+def test_input_pattern_uses_catalog_identity_when_exchange_is_not_market() -> None:
+    class TradingViewMetadataExtractor:
+        def extract(self, request, image_bytes=None, image_filename=None):
+            return ExtractedChartMetadata(
+                symbol="BTCUSDT",
+                interval=CandleInterval.ONE_HOUR,
+                date_range=DateRange(
+                    start_time=datetime(2024, 1, 1, tzinfo=timezone.utc),
+                    end_time=datetime(2024, 1, 3, tzinfo=timezone.utc),
+                ),
+                warnings=[],
+                exchange="TRADINGVIEW",
+            )
+
+    service = AnalysisService(metadata_extractor=TradingViewMetadataExtractor())
+
+    response = service.extract_input_pattern(
+        AnalysisSearchRequest.model_validate(
+            {
+                "request_id": "req-tradingview-crypto-asset-class",
+                "search_options": {
+                    "search_profile": "fixed_window",
+                    "window_size": 48,
+                    "top_k": 3,
+                },
+            }
+        )
+    )
+
+    assert response.status == "ok"
+    assert response.input_pattern is not None
+    assert response.input_pattern.asset_class == "crypto"
+    assert response.input_pattern.symbol == "BTCUSDT"
+    assert response.input_pattern.exchange == "BINANCE"
+
+
+def test_input_pattern_normalizes_bare_crypto_base_symbol() -> None:
+    service = AnalysisService()
+
+    response = service.extract_input_pattern(
+        AnalysisSearchRequest.model_validate(
+            {
+                "request_id": "req-bare-btc-symbol",
+                "symbol": "BTC",
+                "interval": "1h",
+                "date_range": {
+                    "start_time": "2024-01-01T00:00:00+00:00",
+                    "end_time": "2024-01-03T00:00:00+00:00",
+                },
+                "search_options": {
+                    "search_profile": "fixed_window",
+                    "window_size": 48,
+                    "top_k": 3,
+                },
+            }
+        )
+    )
+
+    assert response.status == "ok"
+    assert response.input_pattern is not None
+    assert response.search_context is not None
+    assert response.input_pattern.symbol == "BTCUSDT"
+    assert response.search_context.symbol == "BTCUSDT"
 
 
 def test_search_results_endpoint_requires_search_context(monkeypatch) -> None:
