@@ -10,6 +10,30 @@ from app.features.chart_metadata import ChartMetadataExtractor, ExtractedChartMe
 from app.schemas.analysis import AnalysisSearchRequest, DateRange, WarningMessage
 
 
+_SYMBOL_SEARCH_MAX_Y_RATIO = 0.30
+_INTERVAL_SEARCH_MAX_Y_RATIO = 0.36
+_INTERVAL_TOKEN_PATTERN = re.compile(r"(?<![A-Za-z0-9])(1h|4h|1d|3d|1w|1day)(?![A-Za-z0-9])", re.IGNORECASE)
+_INTERVAL_SCORE_CROP_LEFT_PADDING = 2
+_INTERVAL_SCORE_CROP_RIGHT_PADDING = 3
+_INTERVAL_SCORE_CROP_VERTICAL_PADDING = 2
+_INTERVAL_CONFIDENCE_SCORE_WEIGHT = 0.35
+_INTERVAL_BRIGHTNESS_SCORE_WEIGHT = 0.65
+_TIME_AXIS_MIN_Y_RATIO = 0.55
+_TIME_AXIS_MAX_Y_RATIO = 0.99
+_CHART_LEFT_X_RATIO = 0.02
+_CHART_RIGHT_X_RATIO = 0.86
+_LEFT_EDGE_TICK_RATIO = 0.12
+_SYMBOL_CONFIDENCE_WEIGHT = 0.35
+_INTERVAL_CONFIDENCE_WEIGHT = 0.25
+_TICK_CONFIDENCE_WEIGHT = 0.25
+_RANGE_CONFIDENCE_WEIGHT = 0.15
+_DEBUG_TOP_BAR_BOTTOM_RATIO = 0.18
+_DEBUG_TIMEFRAME_BAR_TOP_RATIO = 0.25
+_DEBUG_TIMEFRAME_BAR_BOTTOM_RATIO = 0.31
+_DEBUG_X_AXIS_TOP_RATIO = 0.69
+_DEBUG_X_AXIS_BOTTOM_RATIO = 0.76
+
+
 @dataclass(frozen=True)
 class OcrTextCandidate:
     text: str
@@ -213,7 +237,7 @@ def _symbol_candidates(candidates: list[OcrTextCandidate], image_height: int) ->
     symbol_pattern = re.compile(r"(?<![A-Z0-9])([A-Z]{2,12}USDT)(?![A-Z0-9])")
     matches: list[OcrTextCandidate] = []
     for candidate in candidates:
-        if candidate.center_y > image_height * 0.30:
+        if candidate.center_y > image_height * _SYMBOL_SEARCH_MAX_Y_RATIO:
             continue
         normalized = candidate.text.upper().replace(" ", "")
         match = symbol_pattern.search(normalized)
@@ -231,19 +255,48 @@ def _symbol_candidates(candidates: list[OcrTextCandidate], image_height: int) ->
 def _interval_candidates(candidates: list[OcrTextCandidate], image_height: int, image=None) -> list[OcrTextCandidate]:
     matches: list[OcrTextCandidate] = []
     for candidate in candidates:
-        if candidate.center_y > image_height * 0.36:
+        if candidate.center_y > image_height * _INTERVAL_SEARCH_MAX_Y_RATIO:
             continue
-        interval = _parse_interval(candidate.text)
-        if interval is None:
-            continue
-        matches.append(
+        matches.extend(_interval_token_candidates(candidate))
+    return sorted(matches, key=lambda item: _interval_candidate_score(item, image), reverse=True)
+
+
+def _interval_token_candidates(candidate: OcrTextCandidate) -> list[OcrTextCandidate]:
+    exact_interval = _parse_interval(candidate.text)
+    if exact_interval is not None:
+        return [
             OcrTextCandidate(
-                text=interval.value,
+                text=exact_interval.value,
                 confidence=candidate.confidence,
                 box=candidate.box,
             )
+        ]
+
+    token_matches = list(_INTERVAL_TOKEN_PATTERN.finditer(candidate.text))
+    if not token_matches:
+        return []
+
+    text_length = max(1, len(candidate.text))
+    left = min(point[0] for point in candidate.box)
+    right = max(point[0] for point in candidate.box)
+    top = min(point[1] for point in candidate.box)
+    bottom = max(point[1] for point in candidate.box)
+    width = max(1.0, right - left)
+    interval_candidates: list[OcrTextCandidate] = []
+    for match in token_matches:
+        interval = _parse_interval(match.group(1))
+        if interval is None:
+            continue
+        token_left = left + width * (match.start(1) / text_length)
+        token_right = left + width * (match.end(1) / text_length)
+        interval_candidates.append(
+            OcrTextCandidate(
+                text=interval.value,
+                confidence=candidate.confidence,
+                box=((token_left, top), (token_right, top), (token_right, bottom), (token_left, bottom)),
+            )
         )
-    return sorted(matches, key=lambda item: _interval_candidate_score(item, image), reverse=True)
+    return interval_candidates
 
 
 def _interval_candidate_score(candidate: OcrTextCandidate, image) -> float:
@@ -255,16 +308,19 @@ def _interval_candidate_score(candidate: OcrTextCandidate, image) -> float:
     except Exception:
         return candidate.confidence
     height, width = image.shape[:2]
-    left = max(0, int(min(point[0] for point in candidate.box)) - 2)
-    right = min(width, int(max(point[0] for point in candidate.box)) + 3)
-    top = max(0, int(min(point[1] for point in candidate.box)) - 2)
-    bottom = min(height, int(max(point[1] for point in candidate.box)) + 3)
+    left = max(0, int(min(point[0] for point in candidate.box)) - _INTERVAL_SCORE_CROP_LEFT_PADDING)
+    right = min(width, int(max(point[0] for point in candidate.box)) + _INTERVAL_SCORE_CROP_RIGHT_PADDING)
+    top = max(0, int(min(point[1] for point in candidate.box)) - _INTERVAL_SCORE_CROP_VERTICAL_PADDING)
+    bottom = min(height, int(max(point[1] for point in candidate.box)) + _INTERVAL_SCORE_CROP_VERTICAL_PADDING + 1)
     crop = image[top:bottom, left:right]
     if crop.size == 0:
         return candidate.confidence
     gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
     brightness = float(np.percentile(gray, 90)) / 255.0
-    return (candidate.confidence * 0.35) + (brightness * 0.65)
+    return (
+        candidate.confidence * _INTERVAL_CONFIDENCE_SCORE_WEIGHT
+        + brightness * _INTERVAL_BRIGHTNESS_SCORE_WEIGHT
+    )
 
 
 def _parse_interval(text: str) -> CandleInterval | None:
@@ -289,7 +345,7 @@ def _visible_time_ticks(
     year_hint = _first_visible_year(candidates)
     ticks: list[ParsedTimeTick] = []
     for candidate in candidates:
-        if not (image_height * 0.55 <= candidate.center_y <= image_height * 0.99):
+        if not (image_height * _TIME_AXIS_MIN_Y_RATIO <= candidate.center_y <= image_height * _TIME_AXIS_MAX_Y_RATIO):
             continue
         timestamp = _parse_time_tick(candidate.text, timezone, year_hint)
         if timestamp is None:
@@ -395,14 +451,14 @@ def _infer_visible_date_range(
         return DateRange(start_time=start_time, end_time=end_time) if end_time > start_time else None
 
     seconds_per_pixel = (last.timestamp - first.timestamp).total_seconds() / x_delta
-    chart_left_x = image_width * 0.02
-    chart_right_x = image_width * 0.86
+    chart_left_x = image_width * _CHART_LEFT_X_RATIO
+    chart_right_x = image_width * _CHART_RIGHT_X_RATIO
     inferred_start = first.timestamp - timedelta(seconds=(first.center_x - chart_left_x) * seconds_per_pixel)
     inferred_end = last.timestamp + timedelta(seconds=(chart_right_x - last.center_x) * seconds_per_pixel)
     min_tick = min(tick.timestamp for tick in ticks)
     max_tick = max(tick.timestamp for tick in ticks)
     start_time = _round_to_interval_anchor(inferred_start, interval, min_tick)
-    if first.center_x <= image_width * 0.12 and start_time < min_tick:
+    if first.center_x <= image_width * _LEFT_EDGE_TICK_RATIO and start_time < min_tick:
         start_time = min_tick
     else:
         start_time = min(min_tick, start_time)
@@ -473,7 +529,13 @@ def _metadata_confidence(
     if time_ticks:
         tick_score *= mean(tick.confidence for tick in time_ticks)
     range_score = 1.0 if date_range is not None else 0.0
-    return round((symbol_score * 0.35) + (interval_score * 0.25) + (tick_score * 0.25) + (range_score * 0.15), 4)
+    return round(
+        (symbol_score * _SYMBOL_CONFIDENCE_WEIGHT)
+        + (interval_score * _INTERVAL_CONFIDENCE_WEIGHT)
+        + (tick_score * _TICK_CONFIDENCE_WEIGHT)
+        + (range_score * _RANGE_CONFIDENCE_WEIGHT),
+        4,
+    )
 
 
 def _write_debug_images(cv2, image, debug_dir: str | Path | None) -> list[str]:
@@ -483,9 +545,12 @@ def _write_debug_images(cv2, image, debug_dir: str | Path | None) -> list[str]:
     directory.mkdir(parents=True, exist_ok=True)
     height, width = image.shape[:2]
     crops = {
-        "top_bar.jpg": image[0 : int(height * 0.18), 0:width],
-        "timeframe_bar.jpg": image[int(height * 0.25) : int(height * 0.31), 0:width],
-        "x_axis.jpg": image[int(height * 0.69) : int(height * 0.76), 0:width],
+        "top_bar.jpg": image[0 : int(height * _DEBUG_TOP_BAR_BOTTOM_RATIO), 0:width],
+        "timeframe_bar.jpg": image[
+            int(height * _DEBUG_TIMEFRAME_BAR_TOP_RATIO) : int(height * _DEBUG_TIMEFRAME_BAR_BOTTOM_RATIO),
+            0:width,
+        ],
+        "x_axis.jpg": image[int(height * _DEBUG_X_AXIS_TOP_RATIO) : int(height * _DEBUG_X_AXIS_BOTTOM_RATIO), 0:width],
     }
     paths: list[str] = []
     for name, crop in crops.items():

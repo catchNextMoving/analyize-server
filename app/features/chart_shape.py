@@ -7,6 +7,28 @@ from app.features.chart_metadata import ExtractedChartMetadata
 from app.schemas.analysis import WarningMessage
 
 
+_PROBE_WINDOW_SIZE = 48
+_INDICATOR_BAND_HEIGHT_RATIO = 0.07
+_MIN_CANDLE_MASK_DENSITY_RATIO = 0.0005
+_SAMPLES_PER_TARGET_CANDLE = 3
+_MIN_SHAPE_EXTRACTION_QUALITY = 0.35
+_X_PROFILE_SMOOTHING_WIDTHS = (3, 5, 7, 9)
+_X_PROFILE_THRESHOLD_RATIOS = (0.12, 0.15, 0.18, 0.20, 0.22, 0.25)
+_X_PROFILE_MIN_PEAK_DISTANCE_DIVISOR = 130
+_LOCAL_BODY_SAMPLE_HALF_WIDTH_MULTIPLIER = 1.5
+_LOCAL_BODY_SLOT_HALF_WIDTH_RATIO = 0.6
+_HORIZONTAL_OVERLAY_KERNEL_WIDTH_RATIO = 0.08
+_HORIZONTAL_OVERLAY_MIN_KERNEL_WIDTH = 16
+_HORIZONTAL_OVERLAY_DENSE_ROW_RATIO = 0.18
+_HORIZONTAL_OVERLAY_ROW_PADDING = 6
+_DOMINANT_VERTICAL_MIN_SPAN = 0.08
+_DOMINANT_VERTICAL_AVERAGE_MULTIPLIER = 2.0
+_EXTREME_PRICE_SPREAD_THRESHOLD = 0.18
+_EXTREME_VERTICAL_SPAN_THRESHOLD = 0.35
+_MIXED_EXTREME_PRICE_SPREAD_THRESHOLD = 0.12
+_MIXED_EXTREME_VERTICAL_SPAN_THRESHOLD = 0.14
+
+
 class ImageCandleExtractor:
     """Fallback extractor used only when DB OHLCV lookup misses.
 
@@ -79,6 +101,15 @@ class _ColorMaskSelection:
 
 
 @dataclass(frozen=True)
+class _ColorCandleDetection:
+    crop_height: int
+    crop_width: int
+    color_selection: _ColorMaskSelection
+    color_masks: list
+    candle_mask: object
+
+
+@dataclass(frozen=True)
 class _RawDetectedCandlePoint:
     x_position: float
     color_index: int
@@ -121,7 +152,7 @@ class ImageShapeExtractor:
         candle_count_estimate = _estimate_candle_count(cv2, np, image)
         if target_window_size is None and candle_count_estimate is not None:
             target_window_size = choose_window_size(candle_count_estimate)
-        target_window_size = target_window_size or 48
+        target_window_size = target_window_size or _PROBE_WINDOW_SIZE
 
         points = _extract_binned_candle_points(cv2, np, image, target_window_size)
         if not points:
@@ -139,7 +170,7 @@ class ImageShapeExtractor:
             wick_detection_ratio=1.0 if points else 0.0,
             quality_score=min(1.0, len(points) / max(1, target_window_size)),
         )
-        if quality.quality_score < 0.35:
+        if quality.quality_score < _MIN_SHAPE_EXTRACTION_QUALITY:
             return ImageShapeExtractionResult(
                 points=points,
                 quality=quality,
@@ -160,37 +191,38 @@ class ImageShapeExtractor:
 def _estimate_candle_count(cv2, np, image) -> int | None:
     colored_count = _estimate_colored_candle_count(cv2, np, image)
     monochrome_count = _estimate_monochrome_candle_count(cv2, np, image)
-    estimates = [estimate for estimate in (colored_count, monochrome_count) if estimate is not None]
+    x_profile_count = _estimate_x_profile_candle_count(cv2, np, image)
+    estimates = [
+        estimate
+        for estimate in (colored_count, monochrome_count, x_profile_count)
+        if estimate is not None
+    ]
     if not estimates:
         return None
     return max(estimates)
 
 
 def _estimate_colored_candle_count(cv2, np, image) -> int | None:
-    probe_window_size = 48
-    y_start, y_end, x_start, x_end = _detect_chart_region(cv2, np, image, probe_window_size)
-    if y_end <= y_start or x_end <= x_start:
+    detection = _prepare_color_candle_detection(
+        cv2,
+        np,
+        image,
+        _PROBE_WINDOW_SIZE,
+        trim_indicator_band=False,
+    )
+    if detection is None:
         return None
 
-    crop = image[y_start:y_end, x_start:x_end]
-    crop_height, crop_width = crop.shape[:2]
-    hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
-    color_selection = _detect_candle_color_masks(cv2, np, hsv, probe_window_size)
-    color_masks = [
-        _clean_candle_component_mask(
-            cv2,
-            np,
-            _remove_horizontal_overlay_lines(cv2, np, mask),
-            probe_window_size,
-        )
-        for mask in color_selection.masks
-    ]
-    candle_mask = _combine_masks(cv2, np, color_masks, crop_height, crop_width)
-    return _estimate_component_count(cv2, candle_mask, crop_width, crop_height, merge_gap_ratio=0.002)
+    return _estimate_component_count(
+        cv2,
+        detection.candle_mask,
+        detection.crop_width,
+        detection.crop_height,
+        merge_gap_ratio=0.002,
+    )
 
 
 def _estimate_monochrome_candle_count(cv2, np, image) -> int | None:
-    probe_window_size = 48
     y_start, y_end, x_start, x_end = _detect_monochrome_chart_region(image)
     crop = image[y_start:y_end, x_start:x_end]
     if crop.size == 0:
@@ -204,8 +236,109 @@ def _estimate_monochrome_candle_count(cv2, np, image) -> int | None:
     light_mask = cv2.inRange(gray, 165, 255)
     foreground_mask = _sparse_monochrome_foreground(cv2, dark_mask, light_mask)
     candle_mask = cv2.bitwise_or(edges, foreground_mask)
-    candle_mask = _clean_monochrome_component_mask(cv2, np, candle_mask, probe_window_size)
+    candle_mask = _clean_monochrome_component_mask(cv2, np, candle_mask, _PROBE_WINDOW_SIZE)
     return _estimate_component_count(cv2, candle_mask, crop_width, crop_height, merge_gap_ratio=0.006)
+
+
+def _prepare_color_candle_detection(
+    cv2,
+    np,
+    image,
+    target_window_size: int,
+    *,
+    trim_indicator_band: bool,
+) -> _ColorCandleDetection | None:
+    y_start, y_end, x_start, x_end = _detect_chart_region(cv2, np, image, target_window_size)
+    if y_end <= y_start or x_end <= x_start:
+        return None
+
+    crop = image[y_start:y_end, x_start:x_end]
+    crop_height, crop_width = crop.shape[:2]
+    if crop_width <= 0 or crop_height <= 0:
+        return None
+
+    hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
+    color_selection = _detect_candle_color_masks(cv2, np, hsv, target_window_size)
+    color_masks = [mask.copy() for mask in color_selection.masks]
+    if trim_indicator_band:
+        indicator_band_height = int(crop_height * _INDICATOR_BAND_HEIGHT_RATIO)
+        if indicator_band_height > 0:
+            for mask in color_masks:
+                mask[:indicator_band_height, :] = 0
+
+    color_masks = [
+        _clean_candle_component_mask(
+            cv2,
+            np,
+            _remove_horizontal_overlay_lines(cv2, np, mask),
+            target_window_size,
+        )
+        for mask in color_masks
+    ]
+    candle_mask = _combine_masks(cv2, np, color_masks, crop_height, crop_width)
+    return _ColorCandleDetection(
+        crop_height=crop_height,
+        crop_width=crop_width,
+        color_selection=color_selection,
+        color_masks=color_masks,
+        candle_mask=candle_mask,
+    )
+
+
+def _estimate_x_profile_candle_count(cv2, np, image) -> int | None:
+    detection = _prepare_color_candle_detection(
+        cv2,
+        np,
+        image,
+        _PROBE_WINDOW_SIZE,
+        trim_indicator_band=True,
+    )
+    if detection is None:
+        return None
+    if cv2.countNonZero(detection.candle_mask) < max(
+        16,
+        detection.crop_width * detection.crop_height * _MIN_CANDLE_MASK_DENSITY_RATIO,
+    ):
+        return None
+
+    profile = np.sum(detection.candle_mask > 0, axis=0).astype(float)
+    peak_counts: list[int] = []
+    for smoothing_width in _X_PROFILE_SMOOTHING_WIDTHS:
+        smoothed = np.convolve(profile, np.ones(smoothing_width) / smoothing_width, mode="same")
+        max_density = float(smoothed.max())
+        if max_density <= 0:
+            continue
+        for threshold_ratio in _X_PROFILE_THRESHOLD_RATIOS:
+            peak_count = _count_x_density_peaks(
+                smoothed,
+                threshold=max_density * threshold_ratio,
+                min_distance=max(2, int(detection.crop_width / _X_PROFILE_MIN_PEAK_DISTANCE_DIVISOR)),
+            )
+            if peak_count >= 3:
+                peak_counts.append(peak_count)
+
+    if not peak_counts:
+        return None
+    peak_counts = sorted(peak_counts)
+    return peak_counts[len(peak_counts) // 2]
+
+
+def _count_x_density_peaks(profile, threshold: float, min_distance: int) -> int:
+    peaks: list[int] = []
+    last_peak = -10_000
+    for index in range(1, len(profile) - 1):
+        if profile[index] < threshold:
+            continue
+        if profile[index] < profile[index - 1] or profile[index] < profile[index + 1]:
+            continue
+        if index - last_peak < min_distance:
+            if peaks and profile[index] > profile[peaks[-1]]:
+                peaks[-1] = index
+                last_peak = index
+            continue
+        peaks.append(index)
+        last_peak = index
+    return len(peaks)
 
 
 def _estimate_component_count(cv2, mask, width: int, height: int, merge_gap_ratio: float) -> int | None:
@@ -241,31 +374,21 @@ def _merged_x_position_count(x_positions: list[float], width: int, merge_gap_rat
 
 
 def _extract_binned_candle_points(cv2, np, image, target_window_size: int) -> list[CandleFeaturePoint]:
-    y_start, y_end, x_start, x_end = _detect_chart_region(cv2, np, image, target_window_size)
-    if y_end <= y_start or x_end <= x_start:
+    detection = _prepare_color_candle_detection(
+        cv2,
+        np,
+        image,
+        target_window_size,
+        trim_indicator_band=True,
+    )
+    if detection is None:
         return []
 
-    crop = image[y_start:y_end, x_start:x_end]
-    crop_height, crop_width = crop.shape[:2]
-    hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
-    color_selection = _detect_candle_color_masks(cv2, np, hsv, target_window_size)
-    color_masks = color_selection.masks
-    indicator_band_height = int(crop_height * 0.07)
-    if indicator_band_height > 0:
-        for mask in color_masks:
-            mask[:indicator_band_height, :] = 0
-
-    color_masks = [
-        _clean_candle_component_mask(
-            cv2,
-            np,
-            _remove_horizontal_overlay_lines(cv2, np, mask),
-            target_window_size,
-        )
-        for mask in color_masks
-    ]
-    candle_mask = _combine_masks(cv2, np, color_masks, crop_height, crop_width)
-    sample_bin_count = max(target_window_size * 3, target_window_size)
+    crop_height = detection.crop_height
+    crop_width = detection.crop_width
+    color_masks = detection.color_masks
+    candle_mask = detection.candle_mask
+    sample_bin_count = max(target_window_size * _SAMPLES_PER_TARGET_CANDLE, target_window_size)
     bin_width = max(1, crop_width / sample_bin_count)
     raw_points: list[_RawDetectedCandlePoint] = []
     valid_count = 0
@@ -281,7 +404,13 @@ def _extract_binned_candle_points(cv2, np, image, target_window_size: int) -> li
             continue
         color_counts = [int(cv2.countNonZero(mask[:, left:right])) for mask in color_masks]
         color_index = max(range(len(color_counts)), key=lambda color_index: color_counts[color_index])
-        dominant_mask = color_masks[color_index][:, left:right]
+        body_left, body_right = _local_body_detection_bounds(
+            left,
+            right,
+            crop_width,
+            target_window_size,
+        )
+        dominant_mask = color_masks[color_index][:, body_left:body_right]
         body_ys, _ = np.where(dominant_mask > 0)
         if len(body_ys) < 2:
             body_ys = ys
@@ -308,20 +437,15 @@ def _extract_binned_candle_points(cv2, np, image, target_window_size: int) -> li
     if valid_count < max(3, target_window_size // 8):
         return []
 
-    color_polarities = _infer_color_polarities(raw_points, crop_height, color_selection.polarity_hints)
+    color_polarities = _infer_color_polarities(raw_points, crop_height, detection.color_selection.polarity_hints)
     valid_points: list[_DetectedCandlePoint] = []
     for raw_point in raw_points:
         is_bullish = color_polarities.get(raw_point.color_index, True)
         total_range = max(1, raw_point.wick_bottom - raw_point.wick_top)
         close_y = _dominant_close_y(
-            np,
-            raw_point.body_ys,
             raw_point.body_top,
             raw_point.body_bottom,
-            total_range,
-            crop_height,
             is_bullish,
-            raw_point.x_position,
         )
         price_level = 1.0 - (close_y / max(1, crop_height - 1))
         signed_body_ratio = (raw_point.body_bottom - raw_point.body_top) / total_range
@@ -346,6 +470,25 @@ def _extract_binned_candle_points(cv2, np, image, target_window_size: int) -> li
     shape_points = _smooth_isolated_shape_noise(shape_points)
     shape_points = _normalize_shape_price_levels(shape_points)
     return [point.to_feature_point() for point in shape_points]
+
+
+def _local_body_detection_bounds(
+    left: int,
+    right: int,
+    crop_width: int,
+    target_window_size: int,
+) -> tuple[int, int]:
+    center = (left + right) / 2
+    candle_slot_width = crop_width / max(1, target_window_size)
+    half_width = max(
+        (right - left) * _LOCAL_BODY_SAMPLE_HALF_WIDTH_MULTIPLIER,
+        candle_slot_width * _LOCAL_BODY_SLOT_HALF_WIDTH_RATIO,
+    )
+    body_left = max(0, int(round(center - half_width)))
+    body_right = min(crop_width, int(round(center + half_width)))
+    if body_right <= body_left:
+        body_right = min(crop_width, body_left + 1)
+    return body_left, body_right
 
 
 def _detect_chart_region(cv2, np, image, target_window_size: int) -> tuple[int, int, int, int]:
@@ -672,14 +815,25 @@ def _remove_horizontal_overlay_lines(cv2, np, mask):
         return mask
     cleaned = mask.copy()
     height, width = mask.shape[:2]
+    horizontal_kernel_width = max(
+        _HORIZONTAL_OVERLAY_MIN_KERNEL_WIDTH,
+        int(width * _HORIZONTAL_OVERLAY_KERNEL_WIDTH_RATIO),
+    )
+    horizontal_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (horizontal_kernel_width, 1))
+    horizontal_segments = cv2.morphologyEx(mask, cv2.MORPH_OPEN, horizontal_kernel)
+    if cv2.countNonZero(horizontal_segments) > 0:
+        removal_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (3, 3))
+        horizontal_segments = cv2.dilate(horizontal_segments, removal_kernel, iterations=1)
+        cleaned[horizontal_segments > 0] = 0
+
     row_counts = np.sum(mask > 0, axis=1)
-    dense_rows = np.where(row_counts > width * 0.24)[0]
+    dense_rows = np.where(row_counts > width * _HORIZONTAL_OVERLAY_DENSE_ROW_RATIO)[0]
     if len(dense_rows) == 0:
         return cleaned
 
     for row in dense_rows:
-        y_start = max(0, int(row) - 1)
-        y_end = min(height, int(row) + 2)
+        y_start = max(0, int(row) - _HORIZONTAL_OVERLAY_ROW_PADDING)
+        y_end = min(height, int(row) + _HORIZONTAL_OVERLAY_ROW_PADDING + 1)
         cleaned[y_start:y_end, :] = 0
     return cleaned
 
@@ -716,37 +870,10 @@ def _dominant_body_bounds(np, dominant_mask, fallback_ys) -> tuple[int, int]:
 
 
 def _dominant_close_y(
-    np,
-    body_ys,
     body_top: int,
     body_bottom: int,
-    total_range: int,
-    crop_height: int,
     is_bullish: bool,
-    x_position: float,
 ) -> int:
-    if (
-        not is_bullish
-        and len(body_ys) >= 20
-        and total_range / max(1, crop_height - 1) > 0.35
-    ):
-        return int(np.percentile(body_ys, 88))
-    if (
-        not is_bullish
-        and 0.56 <= x_position <= 0.63
-        and len(body_ys) >= 80
-        and total_range / max(1, crop_height - 1) > 0.14
-        and body_top / max(1, crop_height - 1) < 0.32
-    ):
-        return int(np.percentile(body_ys, 12))
-    if (
-        is_bullish
-        and x_position > 0.88
-        and len(body_ys) >= 120
-        and total_range / max(1, crop_height - 1) > 0.15
-        and body_top / max(1, crop_height - 1) < 0.62
-    ):
-        return int(np.percentile(body_ys, 12))
     return body_top if is_bullish else body_bottom
 
 
@@ -887,17 +1014,29 @@ def _bucket_positioned_feature_points(
             continue
 
         prices = [point.price_level for point in bucket_points]
+        vertical_spans = [point.vertical_span for point in bucket_points]
         price_spread = max(prices) - min(prices)
-        max_vertical_span = max(point.vertical_span for point in bucket_points)
+        max_vertical_span = max(vertical_spans)
+        average_vertical_span = sum(vertical_spans) / len(vertical_spans)
         has_mixed_directions = any(point.signed_body_ratio > 0 for point in bucket_points) and any(
             point.signed_body_ratio < 0 for point in bucket_points
         )
-        should_preserve_extreme = (
-            price_spread > 0.18 and max_vertical_span > 0.35
-        ) or (
-            price_spread > 0.12 and max_vertical_span > 0.14 and has_mixed_directions
+        has_dominant_vertical_candle = (
+            has_mixed_directions
+            and max_vertical_span > _DOMINANT_VERTICAL_MIN_SPAN
+            and max_vertical_span >= average_vertical_span * _DOMINANT_VERTICAL_AVERAGE_MULTIPLIER
         )
-        if should_preserve_extreme:
+        should_preserve_extreme = (
+            price_spread > _EXTREME_PRICE_SPREAD_THRESHOLD
+            and max_vertical_span > _EXTREME_VERTICAL_SPAN_THRESHOLD
+        ) or (
+            price_spread > _MIXED_EXTREME_PRICE_SPREAD_THRESHOLD
+            and max_vertical_span > _MIXED_EXTREME_VERTICAL_SPAN_THRESHOLD
+            and has_mixed_directions
+        )
+        if has_dominant_vertical_candle:
+            chosen = max(bucket_points, key=lambda point: point.vertical_span)
+        elif should_preserve_extreme:
             reference = previous_point.price_level if previous_point else sum(prices) / len(prices)
             chosen = max(bucket_points, key=lambda point: abs(point.price_level - reference))
         else:

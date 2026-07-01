@@ -81,6 +81,23 @@ def test_interval_candidates_prefer_visually_selected_text() -> None:
     assert intervals[0].text == "1d"
 
 
+def test_interval_candidates_split_combined_timeframe_ocr_text() -> None:
+    np = pytest.importorskip("numpy")
+    image = np.zeros((200, 500, 3), dtype=np.uint8)
+    image[:] = (32, 32, 32)
+    candidates = [
+        _candidate("1h 4h", 0.60, 100, 50, 220, 72),
+        _candidate("1D", 0.61, 260, 50, 300, 72),
+    ]
+    image[48:75, 98:150] = (245, 245, 245)
+    image[48:75, 168:223] = (110, 110, 110)
+    image[48:75, 258:303] = (125, 125, 125)
+
+    intervals = _interval_candidates(candidates, image_height=200, image=image)
+
+    assert [candidate.text for candidate in intervals] == ["1h", "1d", "4h"]
+
+
 def test_interval_can_be_inferred_from_date_range_and_candle_count() -> None:
     date_range = DateRange(
         start_time=datetime(2017, 8, 1, tzinfo=ZoneInfo("Asia/Seoul")),
