@@ -8,6 +8,7 @@ from app.domain.enums import (
     AssetScope,
     CandleInterval,
     DistanceMetric,
+    ExtractionMethod,
     InstrumentTypeScope,
     QuerySourceType,
     ResultSetStatus,
@@ -17,7 +18,14 @@ from app.domain.enums import (
     TimeframeMode,
     WarningCode,
 )
-from app.domain.models import PER_CANDLE_FEATURE_COUNT, SUPPORTED_WINDOW_SIZES, Candle, SearchOptions, WindowFeature
+from app.domain.models import (
+    CANDIDATE_POOL_MULTIPLIER,
+    PER_CANDLE_FEATURE_COUNT,
+    SUPPORTED_WINDOW_SIZES,
+    Candle,
+    SearchOptions,
+    WindowFeature,
+)
 from app.features.chart_metadata import ChartMetadataExtractor, ExtractedChartMetadata
 from app.features.chart_shape import ImageCandleExtractor, ImageShapeExtractionResult, ImageShapeExtractor
 from app.features.chart_metadata_ocr import LocalChartMetadataExtractor
@@ -85,8 +93,7 @@ class AnalysisService:
         search_intent_resolver: SearchIntentResolver | None = None,
         image_candle_extractor: ImageCandleExtractor | None = None,
         image_shape_extractor: ImageShapeExtractor | None = None,
-        db_min_coverage_ratio: float = 0.8,
-        db_allowed_recent_missing_intervals: int = 2,
+        db_min_coverage_ratio: float = 0.7,
         db_start_tolerance_intervals: int = 2,
     ) -> None:
         self.market_data = market_data or InMemoryMarketDataRepository()
@@ -98,7 +105,6 @@ class AnalysisService:
         self.image_candle_extractor = image_candle_extractor or ImageCandleExtractor()
         self.image_shape_extractor = image_shape_extractor or ImageShapeExtractor()
         self.db_min_coverage_ratio = db_min_coverage_ratio
-        self.db_allowed_recent_missing_intervals = db_allowed_recent_missing_intervals
         self.db_start_tolerance_intervals = db_start_tolerance_intervals
 
     def search(
@@ -195,6 +201,7 @@ class AnalysisService:
             query_source=prepared.source,
             query_feature=prepared.feature,
         )
+        ranked_results = ranked_results[: options.top_k]
 
         return AnalysisSearchResponse(
             status=SearchStatus.OK,
@@ -353,6 +360,7 @@ class AnalysisService:
             query_source=request.search_context.query_source,
             query_feature=query_feature,
         )
+        ranked_results = ranked_results[: options.top_k]
         return SearchResultsResponse(
             status=SearchStatus.OK,
             request_id=request.request_id,
@@ -417,7 +425,6 @@ class AnalysisService:
                 requested_end=metadata.date_range.end_time,
                 interval=metadata.interval,
                 min_coverage_ratio=self.db_min_coverage_ratio,
-                allowed_recent_missing_intervals=self.db_allowed_recent_missing_intervals,
                 start_tolerance_intervals=self.db_start_tolerance_intervals,
             )
             if coverage.warning is not None:
@@ -605,7 +612,6 @@ def _db_coverage(
     requested_end: datetime,
     interval,
     min_coverage_ratio: float,
-    allowed_recent_missing_intervals: int,
     start_tolerance_intervals: int,
 ) -> DbCoverage:
     if not candles:
@@ -618,9 +624,9 @@ def _db_coverage(
     first_open = candles[0].open_time
     last_close = candles[-1].close_time
     start_gap = max(timedelta(0), first_open - requested_start)
-    end_gap = max(timedelta(0), requested_end - last_close)
+    last_covered_until = max(last_close, candles[-1].open_time + interval_duration)
+    end_gap = max(timedelta(0), requested_end - last_covered_until)
     start_tolerance = interval_duration * start_tolerance_intervals
-    recent_lag_tolerance = interval_duration * allowed_recent_missing_intervals
     missing_tail_intervals = ceil(end_gap / interval_duration) if end_gap > timedelta(0) else 0
 
     if start_gap > start_tolerance or coverage_ratio < min_coverage_ratio:
@@ -637,26 +643,13 @@ def _db_coverage(
             ),
         )
 
-    if end_gap > recent_lag_tolerance:
-        return DbCoverage(
-            usable=False,
-            missing_tail_intervals=missing_tail_intervals,
-            warning=_warning(
-                WarningCode.DB_OHLCV_PARTIAL_COVERAGE,
-                (
-                    "db_ohlcv tail gap is larger than allowed recent lag: "
-                    f"actual={actual_count}, expected~={expected_count}, end_gap={end_gap}"
-                ),
-            ),
-        )
-
     if end_gap > timedelta(0):
         return DbCoverage(
             usable=True,
             missing_tail_intervals=max(1, missing_tail_intervals),
             warning=_warning(
                 WarningCode.DB_OHLCV_RECENT_LAG,
-                f"db_ohlcv is missing recent tail data within tolerance: end_gap={end_gap}",
+                f"db_ohlcv coverage is sufficient but tail data is missing: end_gap={end_gap}",
             ),
         )
 
@@ -936,6 +929,7 @@ def _input_pattern_from_prepared(
         data_provider=market_identity["data_provider"],
         point_count=len(points),
         extraction_confidence=_input_pattern_confidence(metadata, prepared.source),
+        extraction_method=_extraction_method(prepared.source),
         points=points,
     )
 
@@ -985,6 +979,14 @@ def _input_pattern_confidence(
     if source == QuerySourceType.DB_OHLCV_WITH_IMAGE_TAIL:
         return 0.85
     return 0.7
+
+
+def _extraction_method(source: QuerySourceType) -> ExtractionMethod:
+    if source == QuerySourceType.DB_OHLCV:
+        return ExtractionMethod.DATABASE
+    if source == QuerySourceType.DB_OHLCV_WITH_IMAGE_TAIL:
+        return ExtractionMethod.DATABASE_WITH_IMAGE_TAIL
+    return ExtractionMethod.IMAGE_FALLBACK
 
 
 def _progressive_interval(request: SearchResultsRequest) -> CandleInterval | None:
@@ -1040,6 +1042,7 @@ def _progressive_search_options(
     return SearchOptions(
         search_profile=request.search_options.search_profile,
         top_k=request.search_options.top_k,
+        candidate_pool_size=_candidate_pool_size(request.search_options.top_k),
         distance_metric=request.search_options.distance_metric,
         candidate_intervals=_candidate_intervals(filters.timeframe_mode, input_interval),
         market_types=market_types,
@@ -1253,6 +1256,7 @@ def _search_options(request: AnalysisSearchRequest, metadata: ExtractedChartMeta
     return SearchOptions(
         search_profile=request.search_options.search_profile,
         top_k=request.search_options.top_k,
+        candidate_pool_size=_candidate_pool_size(request.search_options.top_k),
         distance_metric=request.search_options.distance_metric,
         candidate_intervals=_candidate_intervals(filters.timeframe_mode, metadata.interval),
         market_types=market_types,
@@ -1265,6 +1269,10 @@ def _search_options(request: AnalysisSearchRequest, metadata: ExtractedChartMeta
         min_total_quote_volume=filters.min_total_quote_volume,
         min_volume_spike_ratio=filters.min_volume_spike_ratio,
     )
+
+
+def _candidate_pool_size(result_limit: int) -> int:
+    return result_limit * CANDIDATE_POOL_MULTIPLIER
 
 
 def _candidate_intervals(
@@ -1356,7 +1364,6 @@ def create_analysis_service(settings: Settings | None = None) -> AnalysisService
             metadata_extractor=_metadata_extractor(resolved_settings),
             search_intent_resolver=_search_intent_resolver(resolved_settings),
             db_min_coverage_ratio=resolved_settings.db_min_coverage_ratio,
-            db_allowed_recent_missing_intervals=resolved_settings.db_allowed_recent_missing_intervals,
             db_start_tolerance_intervals=resolved_settings.db_start_tolerance_intervals,
         )
 
@@ -1364,7 +1371,6 @@ def create_analysis_service(settings: Settings | None = None) -> AnalysisService
         metadata_extractor=_metadata_extractor(resolved_settings),
         search_intent_resolver=_search_intent_resolver(resolved_settings),
         db_min_coverage_ratio=resolved_settings.db_min_coverage_ratio,
-        db_allowed_recent_missing_intervals=resolved_settings.db_allowed_recent_missing_intervals,
         db_start_tolerance_intervals=resolved_settings.db_start_tolerance_intervals,
     )
 

@@ -21,7 +21,7 @@ from app.repositories.market_symbol import InMemoryMarketSymbolRepository, Marke
 from app.schemas.analysis import AnalysisSearchRequest, DateRange, SearchResultsRequest
 from app.search.candidates import CandidateSearchRepository, FeatureTableNotFoundError, _feature_table_name
 from app.services.ranking_service import RankingService
-from app.services.analysis_service import AnalysisService, _spring_listing_id
+from app.services.analysis_service import AnalysisService, _candidate_pool_size, _spring_listing_id
 from app.services.market_symbol_resolver import MarketSymbolResolver
 
 
@@ -124,6 +124,37 @@ def test_analysis_search_returns_ranked_candidates_with_fixture_adapters(monkeyp
         "window_size": 48,
     }
     assert 0 <= body["results"][0]["score"] <= 1
+
+
+def test_analysis_search_uses_ten_times_result_limit_for_candidate_pool(monkeypatch) -> None:
+    assert _candidate_pool_size(10) == 100
+    assert _candidate_pool_size(20) == 200
+    assert _candidate_pool_size(30) == 300
+
+    monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
+    get_settings.cache_clear()
+    client = TestClient(create_app())
+
+    response = client.post(
+        "/api/v1/analysis/search",
+        json={
+            "request_id": "req-result-limit",
+            "symbol": "BTCUSDT",
+            "interval": "1h",
+            "date_range": {
+                "start_time": "2024-01-01T00:00:00+00:00",
+                "end_time": "2024-01-03T00:00:00+00:00",
+            },
+            "search_options": {
+                "search_profile": "fixed_window",
+                "window_size": 48,
+                "top_k": 1,
+            },
+        },
+    )
+
+    assert response.status_code == 200
+    assert len(response.json()["results"]) == 1
 
 
 def test_analysis_search_requires_search_profile_for_search(monkeypatch) -> None:
@@ -666,6 +697,7 @@ def test_multipart_input_pattern_endpoint_returns_progressive_contract(monkeypat
     assert body["input_pattern"]["instrumentType"] == "perpetual"
     assert body["input_pattern"]["dataProvider"] == "binance"
     assert body["input_pattern"]["pointCount"] == 48
+    assert body["input_pattern"]["extractionMethod"] == "database"
     assert body["input_pattern"]["points"][0] == {"x": 0, "y": 0.0}
     assert body["search_context"]["querySource"] == "db_ohlcv"
     assert body["search_context"]["rangeStart"] == "2024-01-01T00:00:00Z"
@@ -1219,6 +1251,8 @@ def test_db_miss_can_fallback_to_image_extracted_candles() -> None:
 
     assert response.status == "ok"
     assert response.query_source == "image_extracted"
+    assert response.input_pattern is not None
+    assert response.input_pattern.extraction_method == "image_fallback"
     assert [warning.code for warning in response.warnings][:2] == [
         "db_ohlcv_not_found",
         "image_extracted_fallback",
@@ -1424,7 +1458,7 @@ def test_partial_db_coverage_falls_back_to_image_shape_points() -> None:
     ]
 
 
-def test_recent_db_lag_within_tolerance_patches_tail_from_image() -> None:
+def test_db_coverage_at_threshold_patches_large_tail_from_image() -> None:
     class RecentLagMarketDataRepository(MarketDataRepository):
         def get_candles(self, symbol, interval, start_time, end_time):
             return build_fixture_candles(
@@ -1432,7 +1466,7 @@ def test_recent_db_lag_within_tolerance_patches_tail_from_image() -> None:
                 interval=CandleInterval.ONE_HOUR,
                 start_time=start_time,
                 step=timedelta(hours=1),
-                count=46,
+                count=34,
             )
 
     class FixtureImageShapeExtractor(ImageShapeExtractor):
@@ -1485,6 +1519,8 @@ def test_recent_db_lag_within_tolerance_patches_tail_from_image() -> None:
 
     assert response.status == "ok"
     assert response.query_source == "db_ohlcv_with_image_tail"
+    assert response.input_pattern is not None
+    assert response.input_pattern.extraction_method == "database_with_image_tail"
     assert [warning.code for warning in response.warnings[:2]] == [
         "db_ohlcv_recent_lag",
         "image_tail_patched",

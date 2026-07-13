@@ -104,6 +104,7 @@ class _ColorMaskSelection:
 class _ColorCandleDetection:
     crop_height: int
     crop_width: int
+    crop_x_start: int
     color_selection: _ColorMaskSelection
     color_masks: list
     candle_mask: object
@@ -279,6 +280,7 @@ def _prepare_color_candle_detection(
     return _ColorCandleDetection(
         crop_height=crop_height,
         crop_width=crop_width,
+        crop_x_start=x_start,
         color_selection=color_selection,
         color_masks=color_masks,
         candle_mask=candle_mask,
@@ -321,6 +323,71 @@ def _estimate_x_profile_candle_count(cv2, np, image) -> int | None:
         return None
     peak_counts = sorted(peak_counts)
     return peak_counts[len(peak_counts) // 2]
+
+
+def _estimate_visible_candle_x_range(cv2, np, image) -> tuple[float, float] | None:
+    """Returns absolute center positions of the first and last detected candles."""
+    detection = _prepare_color_candle_detection(
+        cv2,
+        np,
+        image,
+        _PROBE_WINDOW_SIZE,
+        trim_indicator_band=True,
+    )
+    if detection is None:
+        return None
+    if cv2.countNonZero(detection.candle_mask) < max(
+        16,
+        detection.crop_width * detection.crop_height * _MIN_CANDLE_MASK_DENSITY_RATIO,
+    ):
+        return None
+
+    column_profile = np.sum(detection.candle_mask > 0, axis=0)
+    occupied_columns = np.where(column_profile >= 2)[0]
+    if len(occupied_columns) < 3:
+        return None
+
+    runs: list[tuple[int, int]] = []
+    run_start = int(occupied_columns[0])
+    previous = run_start
+    for column in occupied_columns[1:]:
+        current = int(column)
+        if current > previous + 1:
+            runs.append((run_start, previous))
+            run_start = current
+        previous = current
+    runs.append((run_start, previous))
+
+    min_run_width = max(1, int(round(detection.crop_width / (_PROBE_WINDOW_SIZE * 6))))
+    candle_runs = [(left, right) for left, right in runs if right - left + 1 >= min_run_width]
+    if len(candle_runs) < 3:
+        return None
+
+    run_widths = sorted(right - left + 1 for left, right in candle_runs)
+    narrow_run_limit = max(4, int(round(detection.crop_width / (_PROBE_WINDOW_SIZE * 1.5))))
+    narrow_widths = [width for width in run_widths if width <= narrow_run_limit]
+    typical_run_width = narrow_widths[len(narrow_widths) // 2] if narrow_widths else narrow_run_limit
+    first_left, first_right = candle_runs[0]
+    last_left, last_right = candle_runs[-1]
+    return (
+        detection.crop_x_start
+        + _edge_candle_run_center(first_left, first_right, typical_run_width, use_right_edge=False),
+        detection.crop_x_start
+        + _edge_candle_run_center(last_left, last_right, typical_run_width, use_right_edge=True),
+    )
+
+
+def _edge_candle_run_center(
+    left: int,
+    right: int,
+    typical_run_width: int,
+    *,
+    use_right_edge: bool,
+) -> float:
+    run_width = right - left + 1
+    if run_width <= typical_run_width * 2:
+        return (left + right) / 2
+    return float(right if use_right_edge else left)
 
 
 def _count_x_density_peaks(profile, threshold: float, min_distance: int) -> int:

@@ -13,6 +13,8 @@ WINDOW_STRIDES = {
 }
 PER_CANDLE_FEATURE_COUNT = 4
 FEATURE_VERSION = "chart-window-v1"
+DEFAULT_RESULT_LIMIT = 20
+CANDIDATE_POOL_MULTIPLIER = 10
 
 
 @dataclass(frozen=True)
@@ -39,7 +41,8 @@ class CandleFeaturePoint:
 @dataclass(frozen=True)
 class SearchOptions:
     search_profile: SearchProfile = SearchProfile.FIXED_WINDOW
-    top_k: int = 1500
+    top_k: int = DEFAULT_RESULT_LIMIT
+    candidate_pool_size: int = DEFAULT_RESULT_LIMIT * CANDIDATE_POOL_MULTIPLIER
     distance_metric: DistanceMetric = DistanceMetric.L2
     candidate_intervals: tuple[CandleInterval, ...] = ()
     market_types: tuple[str, ...] = ()

@@ -52,7 +52,7 @@ class InMemoryCandidateSearchRepository(CandidateSearchRepository):
             for candidate in scored_candidates
             if _passes_filters(candidate, options)
         ]
-        return sorted(filtered, key=lambda candidate: candidate.vector_distance)[: options.top_k]
+        return sorted(filtered, key=lambda candidate: candidate.vector_distance)[: options.candidate_pool_size]
 
     def _candidate(
         self,
@@ -220,7 +220,7 @@ class PostgresCandidateSearchRepository(CandidateSearchRepository):
             FEATURE_VERSION,
             *filter_params,
             vector_literal,
-            options.top_k,
+            options.candidate_pool_size,
         ]
 
         with self.connection_factory.connect() as connection:

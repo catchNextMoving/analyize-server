@@ -69,7 +69,7 @@ body:
     "search_profile": "fixed_window",
     "window_size": 48,
     "distance_metric": "l2",
-    "top_k": 1500,
+    "top_k": 20,
     "filters": {
       "market_types": [],
       "timeframe_mode": "ANY_TIMEFRAME",
@@ -122,7 +122,7 @@ request_id       필수
 search_profile   검색 시 필수; MVP는 fixed_window만 지원
 distance_metric  MVP는 l2만 지원; cosine은 invalid_request 반환
 window_size      선택값; 지원 값은 12, 24, 48, 96
-top_k            1..3000
+top_k            최종 반환 결과 수, 1..3000; 내부 1차 후보 풀은 top_k * 10
 symbol           이미지 metadata extraction으로 찾을 수 있으면 생략 가능
 interval         이미지 metadata extraction으로 찾을 수 있으면 생략 가능
 date_range       이미지 tick에서 추정할 수 있으면 생략 가능
@@ -226,6 +226,7 @@ Spring과 프론트엔드는 MVP 연동에서 위 필드명과 의미를 고정 
     "dataProvider": "binance",
     "pointCount": 48,
     "extractionConfidence": 1.0,
+    "extractionMethod": "database",
     "points": [
       { "x": 0, "y": 0.0 },
       { "x": 1, "y": 0.04 }
@@ -251,6 +252,8 @@ Spring과 프론트엔드는 MVP 연동에서 위 필드명과 의미를 고정 
 ```
 
 `input_pattern.points`는 프론트 표시용이다. `/searches/results`에서 `search_context`는 필수이며, 검색엔진 서버는 `search_context.featureVector`를 사용한다. `input_pattern.points`만으로 검색 feature를 재구성하지 않는다. `request_id`, `searchProfile`, `distanceMetric`, `windowSize`는 `search_context`와 요청 `search_options`가 서로 일치해야 한다.
+
+`input_pattern.extractionMethod`는 프론트 표시용 데이터 출처다. 새 클라이언트는 이 값을 사용해 사용자에게 DB 원본 데이터 기반인지 이미지 fallback 기반인지 표시한다. 기존 내부 검색 계약인 `search_context.querySource`는 그대로 유지한다.
 
 `assetClass`, `market`, `exchange`, `instrumentType`, `listingId`는 가능한 경우 `market_symbol` catalog 기준으로 결정한다. 예를 들어 이미지 source가 TradingView여도 `BTCUSDT`가 catalog에서 Binance crypto market으로 확인되면 `assetClass=crypto`, `exchange=BINANCE`로 반환한다. `BTC`처럼 quote asset이 없는 base symbol은 catalog 후보를 조회해 보정하며, 명시 힌트가 없으면 기본 quote 우선순위는 `USDT > USDC > USD > FDUSD > BUSD > BTC > ETH`다.
 
@@ -344,10 +347,23 @@ db_ohlcv
   DB OHLCV candle로 query feature를 만들었다.
 
 db_ohlcv_with_image_tail
-  DB coverage는 대체로 충분하지만 최근 1~2 interval이 없어 제출 이미지에서 tail을 보강했다.
+  DB coverage는 최소 기준을 충족하지만 tail interval이 없어 제출 이미지에서 누락 구간을 보강했다.
 
 image_extracted
   DB coverage가 없거나 부족해서 이미지에서 추출한 차트 구조로 query feature를 만들었다.
+```
+
+프론트 표시용 `input_pattern.extractionMethod` 매핑:
+
+```text
+database
+  실제 DB OHLCV만 사용했다. querySource = db_ohlcv
+
+database_with_image_tail
+  DB OHLCV를 기본으로 사용하고 누락 tail 구간을 이미지로 보강했다. querySource = db_ohlcv_with_image_tail
+
+image_fallback
+  DB 데이터가 없거나 coverage가 부족해 이미지 인식 기반 fallback을 사용했다. querySource = image_extracted
 ```
 
 ## 7. Spring이 처리해야 하는 Warning Code

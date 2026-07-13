@@ -9,6 +9,7 @@ from app.schemas.analysis import DateRange
 from app.features.chart_metadata_ocr import (
     LocalChartMetadataExtractor,
     OcrTextCandidate,
+    ParsedTimeTick,
     _infer_visible_date_range,
     _infer_interval_from_date_range_and_candle_count,
     _interval_candidates,
@@ -63,6 +64,42 @@ def test_local_ocr_parser_extracts_bottom_year_axis_ticks() -> None:
     assert date_range is not None
     assert date_range.start_time.year == 2017
     assert date_range.end_time.year == 2027
+
+
+def test_visible_date_range_ends_after_last_detected_candle_instead_of_chart_boundary() -> None:
+    timezone = ZoneInfo("Asia/Seoul")
+    ticks = [
+        _parsed_tick("2026-06-30 12:00", datetime(2026, 6, 30, 12, tzinfo=timezone), 377.0),
+        _parsed_tick("2026-07-01 21:00", datetime(2026, 7, 1, 21, tzinfo=timezone), 735.5),
+    ]
+
+    date_range = _infer_visible_date_range(
+        ticks,
+        image_width=1080,
+        interval=CandleInterval.ONE_HOUR,
+        last_candle_x=735.5,
+    )
+
+    assert date_range is not None
+    assert date_range.end_time == datetime(2026, 7, 1, 22, tzinfo=timezone)
+
+
+def test_visible_date_range_rejects_last_candle_left_of_rightmost_time_tick() -> None:
+    timezone = ZoneInfo("Asia/Seoul")
+    ticks = [
+        _parsed_tick("2026-06-13 05:00", datetime(2026, 6, 13, 5, tzinfo=timezone), 293.0),
+        _parsed_tick("2026-06-24 17:00", datetime(2026, 6, 24, 17, tzinfo=timezone), 655.0),
+    ]
+
+    date_range = _infer_visible_date_range(
+        ticks,
+        image_width=1080,
+        interval=CandleInterval.FOUR_HOURS,
+        last_candle_x=570.0,
+    )
+
+    assert date_range is not None
+    assert date_range.end_time > datetime(2026, 6, 24, 17, tzinfo=timezone)
 
 
 def test_interval_candidates_prefer_visually_selected_text() -> None:
@@ -129,4 +166,13 @@ def _candidate(
         text=text,
         confidence=confidence,
         box=((left, top), (right, top), (right, bottom), (left, bottom)),
+    )
+
+
+def _parsed_tick(text: str, timestamp: datetime, center_x: float) -> ParsedTimeTick:
+    return ParsedTimeTick(
+        raw_text=text,
+        timestamp=timestamp,
+        confidence=0.9,
+        center_x=center_x,
     )

@@ -304,28 +304,27 @@ DB 조회 결과가 일부라도 있다고 무조건 `db_ohlcv` source로 사용
 환경값:
 
 ```text
-DB_MIN_COVERAGE_RATIO=0.8
-DB_ALLOWED_RECENT_MISSING_INTERVALS=2
+DB_MIN_COVERAGE_RATIO=0.7
 DB_START_TOLERANCE_INTERVALS=2
 ```
 
 정책:
 
 ```text
-DB coverage가 충분하고, 마지막 구간만 최근 1~2봉 정도 비어 있음
+DB coverage가 설정된 최소값 이상이고 마지막 tail 구간이 비어 있음
 -> db_ohlcv_recent_lag warning 추가
 -> OpenCV image shape extractor로 누락 꼬리 candle 구조 추출
 -> DB candle feature point 뒤에 image tail point를 붙여 query embedding 생성
 -> query_source = db_ohlcv_with_image_tail
 -> image_tail_patched warning 추가
 
-최근 꼬리 보강이 실패함
+tail 보강이 실패함
 -> image_tail_patch_failed warning
 -> query_source = db_ohlcv_with_image_tail
 -> not_found 반환
 -> 전체 image_extracted fallback으로 우회하지 않음
 
-DB coverage가 낮거나, 과거/중간/긴 tail 구간이 크게 비어 있음
+DB coverage가 설정된 최소값 미만이거나 시작 구간 허용 범위를 벗어남
 -> db_ohlcv_partial_coverage warning
 -> image_extracted fallback 시도
 
@@ -334,7 +333,7 @@ DB candle이 아예 없음
 -> image_extracted fallback 시도
 ```
 
-운영에서는 수집 지연으로 당일 또는 최근 1~2봉이 없을 수 있다. 이 경우에도 누락 봉을 버리지 않고, 사용자가 보낸 이미지에서 최근 꼬리 구조를 추출해 DB 기반 query feature 뒤에 붙인다.
+운영에서는 수집 지연으로 DB가 제출된 차트보다 뒤처질 수 있다. DB coverage가 설정된 최소값 이상이면 별도의 tail 길이 제한을 적용하지 않고, 사용자가 보낸 이미지에서 누락 tail 구조를 추출해 DB 기반 query feature 뒤에 붙인다.
 
 이 보강은 거래소 API 즉시 호출로 처리하지 않는다. 요청량이 커지면 외부 API rate limit과 비용 문제가 커지기 때문이다. 거래소 API 기반 backfill은 별도 배치/수집 계층에서 다루고, 검색엔진 요청 경로에서는 이미지 기반 꼬리 보강을 우선한다.
 

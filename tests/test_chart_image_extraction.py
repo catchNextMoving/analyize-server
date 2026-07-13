@@ -10,6 +10,17 @@ cv2 = pytest.importorskip("cv2")
 np = pytest.importorskip("numpy")
 
 
+def test_wide_connected_candle_run_uses_right_edge_for_last_candle() -> None:
+    center = chart_shape._edge_candle_run_center(
+        311,
+        829,
+        typical_run_width=8,
+        use_right_edge=True,
+    )
+
+    assert center == 829.0
+
+
 def test_image_shape_extractor_detects_colored_chart_region() -> None:
     image = np.zeros((420, 760, 3), dtype=np.uint8)
     image[:] = (18, 18, 18)

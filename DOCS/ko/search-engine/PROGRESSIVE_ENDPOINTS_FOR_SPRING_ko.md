@@ -65,6 +65,7 @@ image: image/jpeg 또는 image/png
     "dataProvider": "binance",
     "pointCount": 48,
     "extractionConfidence": 1.0,
+    "extractionMethod": "database",
     "points": [
       { "x": 0, "y": 0.0 },
       { "x": 1, "y": 0.04 }
@@ -99,7 +100,7 @@ assistant.contentJson.inputPattern = input_pattern
 SSE chart-search 발행
 ```
 
-`input_pattern`은 프론트 표시용이다. `search_context`는 프론트 표시용이 아니라 다음 `/results` 호출을 위한 내부 payload다. `assetClass`, `market`, `exchange`, `instrumentType`은 가능한 경우 `market_symbol` catalog 기준으로 결정한다. `BTC`처럼 quote가 없는 base symbol은 catalog 후보를 조회해 보정하며, 명시 힌트가 없으면 quote 우선순위는 `USDT > USDC > USD > FDUSD > BUSD > BTC > ETH`다.
+`input_pattern`은 프론트 표시용이다. `extractionMethod`는 `database`, `database_with_image_tail`, `image_fallback` 중 하나이며 각각 DB 원본 사용, DB 원본과 이미지 tail 보강 혼합, 이미지 인식 fallback 사용을 뜻한다. 프론트는 이 필드로 데이터 출처 배지를 표시한다. `search_context`는 프론트 표시용이 아니라 다음 `/results` 호출을 위한 내부 payload다. `assetClass`, `market`, `exchange`, `instrumentType`은 가능한 경우 `market_symbol` catalog 기준으로 결정한다. `BTC`처럼 quote가 없는 base symbol은 catalog 후보를 조회해 보정하며, 명시 힌트가 없으면 quote 우선순위는 `USDT > USDC > USD > FDUSD > BUSD > BTC > ETH`다.
 
 ## 2. 유사 구간 검색 결과 생성
 

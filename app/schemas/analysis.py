@@ -6,6 +6,7 @@ from app.domain.enums import (
     AssetScope,
     CandleInterval,
     DistanceMetric,
+    ExtractionMethod,
     InstrumentTypeScope,
     QuerySourceType,
     ResultSetStatus,
@@ -15,7 +16,7 @@ from app.domain.enums import (
     TimeframeMode,
     WarningCode,
 )
-from app.domain.models import FEATURE_VERSION
+from app.domain.models import DEFAULT_RESULT_LIMIT, FEATURE_VERSION
 
 
 class DateRange(BaseModel):
@@ -52,7 +53,7 @@ class SearchOptionRequest(BaseModel):
     search_profile: SearchProfile | None = None
     window_size: int | None = Field(default=None)
     distance_metric: DistanceMetric = DistanceMetric.L2
-    top_k: int = Field(default=1500, ge=1, le=3000)
+    top_k: int = Field(default=DEFAULT_RESULT_LIMIT, ge=1, le=3000)
     filters: SearchFilters = Field(default_factory=SearchFilters)
     rerank_weights: RerankWeights = Field(default_factory=RerankWeights)
 
@@ -157,6 +158,11 @@ class InputPattern(BaseModel):
         validation_alias="extractionConfidence",
         ge=0,
         le=1,
+    )
+    extraction_method: ExtractionMethod | None = Field(
+        default=None,
+        serialization_alias="extractionMethod",
+        validation_alias="extractionMethod",
     )
     points: list[PatternPoint] = Field(default_factory=list)
 

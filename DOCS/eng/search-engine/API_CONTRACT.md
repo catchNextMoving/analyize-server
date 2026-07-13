@@ -69,7 +69,7 @@ Minimum image request:
     "search_profile": "fixed_window",
     "window_size": 48,
     "distance_metric": "l2",
-    "top_k": 1500,
+    "top_k": 20,
     "filters": {
       "market_types": [],
       "timeframe_mode": "ANY_TIMEFRAME",
@@ -122,7 +122,7 @@ request_id       required
 search_profile   required for search; MVP supports fixed_window only
 distance_metric  MVP supports l2 only; cosine returns invalid_request
 window_size      optional; supported values are 12, 24, 48, 96
-top_k            1..3000
+top_k            final result count, 1..3000; the internal stage-1 candidate pool is top_k * 10
 symbol           optional if metadata extraction can find it from image
 interval         optional if metadata extraction can find it from image
 date_range       optional if metadata extraction can infer it from image ticks
@@ -226,6 +226,7 @@ Input pattern response:
     "dataProvider": "binance",
     "pointCount": 48,
     "extractionConfidence": 1.0,
+    "extractionMethod": "database",
     "points": [
       { "x": 0, "y": 0.0 },
       { "x": 1, "y": 0.04 }
@@ -251,6 +252,8 @@ Input pattern response:
 ```
 
 `input_pattern.points` are for frontend display. `search_context` is required for `/searches/results`; the Search Engine Server uses `search_context.featureVector` and does not reconstruct search features from `input_pattern.points`. `request_id`, `searchProfile`, `distanceMetric`, and `windowSize` must match between `search_context` and the request `search_options`.
+
+`input_pattern.extractionMethod` is the frontend-facing data provenance field. New clients should use it to show whether the pattern came from stored DB candles or image fallback. The existing internal search contract, `search_context.querySource`, remains unchanged.
 
 `assetClass`, `market`, `exchange`, `instrumentType`, and `listingId` are resolved from the `market_symbol` catalog when possible. For example, even when the image source is TradingView, `BTCUSDT` resolves to the Binance crypto catalog market and returns `assetClass=crypto`, `exchange=BINANCE`. Base-only symbols such as `BTC` are normalized from catalog candidates. Without an explicit hint, quote priority is `USDT > USDC > USD > FDUSD > BUSD > BTC > ETH`.
 
@@ -344,10 +347,23 @@ db_ohlcv
   Query feature was built from DB OHLCV candles.
 
 db_ohlcv_with_image_tail
-  DB coverage was mostly sufficient, but the latest 1-2 intervals were missing and patched from the submitted image.
+  DB coverage met the minimum threshold, but tail intervals were missing and patched from the submitted image.
 
 image_extracted
   DB coverage was missing or insufficient, so the query feature was built from image-extracted chart shape.
+```
+
+Frontend-facing `input_pattern.extractionMethod` mapping:
+
+```text
+database
+  Used stored DB OHLCV only. querySource = db_ohlcv
+
+database_with_image_tail
+  Used DB OHLCV as the primary source and patched the missing tail from the image. querySource = db_ohlcv_with_image_tail
+
+image_fallback
+  Used image recognition fallback because DB data was missing or coverage was insufficient. querySource = image_extracted
 ```
 
 ## 7. Warning Codes Spring Should Handle

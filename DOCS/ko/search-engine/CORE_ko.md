@@ -392,11 +392,11 @@ chart_window_feature_multiscale_er48_1h   -> HNSW index
 ...
 ```
 
-1차 검색은 최종 결과가 아니라 후보 추출 단계이므로 `top_k`를 넉넉히 가져온다.
+외부 `top_k`는 최종 반환 결과 수다. 1차 검색은 후보 추출 단계이므로 서버가 내부적으로 그 10배를 가져온다.
 
 ```text
-top_k 후보:
-500 ~ 3000 사이에서 실험
+내부 후보 풀:
+top_k * 10
 ```
 
 ## 9. Metadata Filter
@@ -507,7 +507,7 @@ MVP 현재 구현에서는 거래량/거래대금 hard filter를 `min_avg_quote_
   "interval": "1h",
   "window_size": 48,
   "distance_metric": "l2",
-  "top_k": 1500,
+  "top_k": 20,
   "filters": {
     "market_types": ["USD_M_FUTURES"],
     "timeframe_mode": "ANY_TIMEFRAME",
@@ -540,7 +540,7 @@ MVP 현재 구현에서는 거래량/거래대금 hard filter를 `min_avg_quote_
   "embedding_resolution": 48,
   "candidate_raw_window_sizes": [48, 96, 192, 384],
   "distance_metric": "l2",
-  "top_k": 1500,
+  "top_k": 20,
   "filters": {
     "market_types": ["USD_M_FUTURES"],
     "timeframe_mode": "ANY_TIMEFRAME",
@@ -631,6 +631,8 @@ query_source:
   db_ohlcv_with_image_tail
   image_extracted
 ```
+
+progressive 응답의 `input_pattern.extractionMethod`는 프론트 표시용 출처 필드다. `query_source` 순서에 대응해 `database`, `database_with_image_tail`, `image_fallback`을 반환한다.
 
 `missing_fields`는 `needs_clarification`일 때만 사용한다.
 
@@ -837,7 +839,7 @@ metadata.feature_version
 -> 이미지에서 symbol/interval/기간 메타정보 추출
 -> 필수 메타정보가 없으면 needs_clarification 반환
 -> DB에서 query 구간 원본 OHLCV 조회
--> 최근 1~2봉만 누락된 경우 이미지 기반 tail 구조를 DB feature 뒤에 붙여 보강
+-> DB coverage가 최소 기준 이상이면 누락 개수 제한 없이 이미지 기반 tail 구조를 DB feature 뒤에 붙여 보강
 -> DB 데이터가 없으면 이미지 기반 캔들 수/몸통/꼬리/방향 추출로 fallback
 -> SearchOption의 search_profile 결정
 -> FIXED_WINDOW: 인식/조회된 캔들 수를 12/24/48/96 중 하나로 매핑

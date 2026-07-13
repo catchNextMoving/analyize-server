@@ -58,6 +58,12 @@ class QuerySourceType(StrEnum):
     IMAGE_EXTRACTED = "image_extracted"
 
 
+class ExtractionMethod(StrEnum):
+    DATABASE = "database"
+    DATABASE_WITH_IMAGE_TAIL = "database_with_image_tail"
+    IMAGE_FALLBACK = "image_fallback"
+
+
 class WarningCode(StrEnum):
     LOW_IMAGE_QUALITY = "low_image_quality"
     MISSING_CHART_METADATA = "missing_chart_metadata"

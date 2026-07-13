@@ -391,11 +391,11 @@ chart_window_feature_multiscale_er48_1h   -> HNSW index
 ...
 ```
 
-Stage 1 search is candidate retrieval rather than final ranking, so fetch a generous `top_k`.
+External `top_k` is the final result count. Because stage 1 retrieves candidates, the server fetches ten times that number internally.
 
 ```text
-top_k candidates:
-experiment between 500 and 3000
+internal candidate pool:
+top_k * 10
 ```
 
 ## 9. Metadata Filter
@@ -506,7 +506,7 @@ In the current MVP implementation, volume/quote-volume hard filters are supporte
   "interval": "1h",
   "window_size": 48,
   "distance_metric": "l2",
-  "top_k": 1500,
+  "top_k": 20,
   "filters": {
     "market_types": ["USD_M_FUTURES"],
     "timeframe_mode": "ANY_TIMEFRAME",
@@ -539,7 +539,7 @@ In the current MVP implementation, volume/quote-volume hard filters are supporte
   "embedding_resolution": 48,
   "candidate_raw_window_sizes": [48, 96, 192, 384],
   "distance_metric": "l2",
-  "top_k": 1500,
+  "top_k": 20,
   "filters": {
     "market_types": ["USD_M_FUTURES"],
     "timeframe_mode": "ANY_TIMEFRAME",
@@ -630,6 +630,8 @@ query_source:
   db_ohlcv_with_image_tail
   image_extracted
 ```
+
+The progressive response exposes frontend-facing provenance as `input_pattern.extractionMethod`. It maps the `query_source` values above to `database`, `database_with_image_tail`, and `image_fallback` respectively.
 
 `missing_fields` is used only when `status` is `needs_clarification`.
 
@@ -836,7 +838,7 @@ user image + natural-language/settings input
 -> extract symbol/interval/range metadata from the image
 -> return needs_clarification if required metadata is missing
 -> load original OHLCV for the query range from DB
--> if only the latest 1-2 candles are missing, patch the DB feature with image-extracted tail structure
+-> when DB coverage meets the minimum threshold, patch the DB feature with image-extracted tail structure without a missing-count limit
 -> if DB data is missing, fall back to image-based candle count/body/wick/direction extraction
 -> determine SearchOption search_profile
 -> FIXED_WINDOW: map detected/loaded candle count to one of 12/24/48/96

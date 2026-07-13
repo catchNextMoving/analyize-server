@@ -37,7 +37,9 @@ Response shape:
 {
   "status": "ok",
   "request_id": "123",
-  "input_pattern": {},
+  "input_pattern": {
+    "extractionMethod": "database"
+  },
   "search_context": {},
   "warnings": [],
   "missing_fields": []
@@ -54,7 +56,7 @@ assistant.contentJson.inputPattern = input_pattern
 emit SSE chart-search
 ```
 
-`input_pattern` is display data. `search_context` is internal data for the later `/results` call. `assetClass`, `market`, `exchange`, and `instrumentType` are resolved from the `market_symbol` catalog when possible. Base-only symbols such as `BTC` are normalized from catalog candidates. Without an explicit hint, quote priority is `USDT > USDC > USD > FDUSD > BUSD > BTC > ETH`.
+`input_pattern` is display data. `extractionMethod` is one of `database`, `database_with_image_tail`, or `image_fallback`, meaning stored DB candles, DB candles with an image-patched recent tail, or image-recognition fallback respectively. The frontend should use this field for its data provenance badge. `search_context` is internal data for the later `/results` call. `assetClass`, `market`, `exchange`, and `instrumentType` are resolved from the `market_symbol` catalog when possible. Base-only symbols such as `BTC` are normalized from catalog candidates. Without an explicit hint, quote priority is `USDT > USDC > USD > FDUSD > BUSD > BTC > ETH`.
 
 ## 2. Similar Result Search
 

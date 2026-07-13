@@ -24,8 +24,7 @@ class Settings:
     openai_intent_model: str = "gpt-5.5"
     openai_request_timeout_seconds: int = 20
     openai_metadata_timezone: str = "Asia/Seoul"
-    db_min_coverage_ratio: float = 0.8
-    db_allowed_recent_missing_intervals: int = 2
+    db_min_coverage_ratio: float = 0.7
     db_start_tolerance_intervals: int = 2
 
 
@@ -85,8 +84,7 @@ def get_settings() -> Settings:
         openai_intent_model=_env("OPENAI_INTENT_MODEL", _env("OPENAI_METADATA_MODEL", "gpt-5.5") or "gpt-5.5"),
         openai_request_timeout_seconds=_int_env("OPENAI_REQUEST_TIMEOUT_SECONDS", "20", min_value=1),
         openai_metadata_timezone=_env("OPENAI_METADATA_TIMEZONE", "Asia/Seoul"),
-        db_min_coverage_ratio=_float_env("DB_MIN_COVERAGE_RATIO", "0.8", min_value=0.0, max_value=1.0),
-        db_allowed_recent_missing_intervals=_int_env("DB_ALLOWED_RECENT_MISSING_INTERVALS", "2", min_value=0),
+        db_min_coverage_ratio=_float_env("DB_MIN_COVERAGE_RATIO", "0.7", min_value=0.0, max_value=1.0),
         db_start_tolerance_intervals=_int_env("DB_START_TOLERANCE_INTERVALS", "2", min_value=0),
     )
 

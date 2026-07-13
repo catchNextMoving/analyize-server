@@ -197,12 +197,24 @@ def extract_local_chart_metadata(
     symbol = symbol_candidates[0].text.upper() if symbol_candidates else None
     interval = _parse_interval(interval_candidates[0].text) if interval_candidates else None
     time_ticks = _visible_time_ticks(ocr_candidates, image.shape[0], default_timezone)
-    date_range = _infer_visible_date_range(time_ticks, image.shape[1], interval)
+    candle_x_range = _estimate_visible_candle_x_range(cv2, np, image)
+    last_candle_x = candle_x_range[1] if candle_x_range is not None else None
+    date_range = _infer_visible_date_range(
+        time_ticks,
+        image.shape[1],
+        interval,
+        last_candle_x=last_candle_x,
+    )
     if interval is None and date_range is not None:
         candle_count_estimate = _estimate_visible_candle_count(cv2, np, image)
         interval = _infer_interval_from_date_range_and_candle_count(date_range, candle_count_estimate)
         if interval is not None:
-            date_range = _infer_visible_date_range(time_ticks, image.shape[1], interval)
+            date_range = _infer_visible_date_range(
+                time_ticks,
+                image.shape[1],
+                interval,
+                last_candle_x=last_candle_x,
+            )
     confidence = _metadata_confidence(symbol_candidates, interval_candidates, time_ticks, date_range)
 
     return LocalMetadataExtraction(
@@ -431,6 +443,7 @@ def _infer_visible_date_range(
     ticks: list[ParsedTimeTick],
     image_width: int,
     interval: CandleInterval | None = None,
+    last_candle_x: float | None = None,
 ) -> DateRange | None:
     if len(ticks) < 2:
         return None
@@ -454,7 +467,16 @@ def _infer_visible_date_range(
     chart_left_x = image_width * _CHART_LEFT_X_RATIO
     chart_right_x = image_width * _CHART_RIGHT_X_RATIO
     inferred_start = first.timestamp - timedelta(seconds=(first.center_x - chart_left_x) * seconds_per_pixel)
-    inferred_end = last.timestamp + timedelta(seconds=(chart_right_x - last.center_x) * seconds_per_pixel)
+    rightmost_tick_x = max(tick.center_x for tick in fit_ticks)
+    uses_detected_candle_end = (
+        last_candle_x is not None
+        and max(chart_left_x, rightmost_tick_x) <= last_candle_x <= chart_right_x
+    )
+    end_x = chart_right_x
+    if uses_detected_candle_end:
+        assert last_candle_x is not None
+        end_x = last_candle_x
+    inferred_end = last.timestamp + timedelta(seconds=(end_x - last.center_x) * seconds_per_pixel)
     min_tick = min(tick.timestamp for tick in ticks)
     max_tick = max(tick.timestamp for tick in ticks)
     start_time = _round_to_interval_anchor(inferred_start, interval, min_tick)
@@ -462,7 +484,11 @@ def _infer_visible_date_range(
         start_time = min_tick
     else:
         start_time = min(min_tick, start_time)
-    end_time = max(max_tick, _round_to_interval_anchor(inferred_end, interval, max_tick))
+    end_time = _round_to_interval_anchor(inferred_end, interval, max_tick)
+    if not uses_detected_candle_end:
+        end_time = max(max_tick, end_time)
+    elif interval is not None:
+        end_time += _interval_duration(interval)
     if end_time <= start_time:
         return None
     return DateRange(start_time=start_time, end_time=end_time)
@@ -474,6 +500,14 @@ def _estimate_visible_candle_count(cv2, np, image) -> int | None:
     except Exception:
         return None
     return _estimate_candle_count(cv2, np, image)
+
+
+def _estimate_visible_candle_x_range(cv2, np, image) -> tuple[float, float] | None:
+    try:
+        from app.features.chart_shape import _estimate_visible_candle_x_range as estimate_x_range
+    except Exception:
+        return None
+    return estimate_x_range(cv2, np, image)
 
 
 def _infer_interval_from_date_range_and_candle_count(
@@ -501,12 +535,21 @@ def _round_to_interval_anchor(
     interval: CandleInterval | None,
     anchor: datetime,
 ) -> datetime:
-    if interval == CandleInterval.ONE_DAY:
-        same_day = value.replace(hour=anchor.hour, minute=anchor.minute, second=0, microsecond=0)
-        previous_day = same_day - timedelta(days=1)
-        next_day = same_day + timedelta(days=1)
-        return min((previous_day, same_day, next_day), key=lambda item: abs(item - value))
+    if interval is not None:
+        duration = _interval_duration(interval)
+        step_count = round((value - anchor) / duration)
+        return anchor + (duration * step_count)
     return _round_to_nearest_hour(value)
+
+
+def _interval_duration(interval: CandleInterval) -> timedelta:
+    return {
+        CandleInterval.ONE_HOUR: timedelta(hours=1),
+        CandleInterval.FOUR_HOURS: timedelta(hours=4),
+        CandleInterval.ONE_DAY: timedelta(days=1),
+        CandleInterval.THREE_DAYS: timedelta(days=3),
+        CandleInterval.ONE_WEEK: timedelta(weeks=1),
+    }[interval]
 
 
 def _round_to_nearest_hour(value: datetime) -> datetime:

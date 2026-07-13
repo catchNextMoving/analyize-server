@@ -305,28 +305,27 @@ The server does not use `db_ohlcv` source merely because at least one candle was
 Settings:
 
 ```text
-DB_MIN_COVERAGE_RATIO=0.8
-DB_ALLOWED_RECENT_MISSING_INTERVALS=2
+DB_MIN_COVERAGE_RATIO=0.7
 DB_START_TOLERANCE_INTERVALS=2
 ```
 
 Policy:
 
 ```text
-DB coverage is sufficient and only the latest 1-2 intervals are missing
+DB coverage is at least the configured minimum and tail intervals are missing
 -> add db_ohlcv_recent_lag warning
 -> extract the missing tail candle structure with the OpenCV image shape extractor
 -> append image tail points after DB candle feature points to create the query embedding
 -> query_source = db_ohlcv_with_image_tail
 -> add image_tail_patched warning
 
-Recent tail patch fails
+Tail patch fails
 -> add image_tail_patch_failed warning
 -> query_source = db_ohlcv_with_image_tail
 -> return not_found
 -> do not reroute to full image_extracted fallback
 
-DB coverage is low, or a large historical/middle/tail range is missing
+DB coverage is below the configured minimum, or the starting range exceeds its tolerance
 -> add db_ohlcv_partial_coverage warning
 -> try image_extracted fallback
 
@@ -335,7 +334,7 @@ No DB candles exist
 -> try image_extracted fallback
 ```
 
-In production, market collection may lag by the current day or the latest 1-2 intervals. The search server does not drop those missing candles. Instead, it extracts the recent tail structure from the submitted image and appends it to the DB-based query feature.
+In production, market collection may lag behind the submitted chart. When DB coverage remains at or above the configured minimum, the search server extracts the missing tail structure from the submitted image and appends it to the DB-based query feature without applying a separate tail-length limit.
 
 This patch is not handled by immediate exchange API calls on the request path. High request volume would quickly create rate-limit and cost pressure. Exchange API backfill belongs in a separate batch/collection layer; the search-engine request path first uses image-based tail patching.
 
