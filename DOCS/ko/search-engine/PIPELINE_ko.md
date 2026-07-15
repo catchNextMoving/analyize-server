@@ -216,7 +216,7 @@ ImageExtractionQuality
 
 현재 1차 구현은 모바일 다크 차트 기준으로 chart 영역을 crop하고, 초록/빨강 candle 색상 mask를 target window bin으로 나눠 normalized 구조 point를 만든다. 빈 bin은 주변 feature point로 보간한다. contour 기반 candle 분리는 보조 fallback으로 유지한다.
 
-요청이 `search_options.window_size`를 명시하면 image fallback도 해당 window size를 그대로 사용한다. 요청이 window size를 생략하면 extractor가 먼저 이미지 내 candle 후보 수를 추정한 뒤, 지원 window size인 `12, 24, 48, 96` 중 가장 가까운 값으로 최종 feature point를 리샘플한다. 따라서 image fallback은 더 이상 기본적으로 48개 point에 고정되지 않는다.
+요청이 `search_options.window_size`를 명시하면 image fallback도 해당 window size를 그대로 사용한다. 요청이 window size를 생략하면 extractor가 먼저 이미지 내 candle 후보 수를 추정한 뒤, 지원 window size인 `12, 24, 48, 72, 96, 120, 144` 중 가장 가까운 값으로 최종 feature point를 리샘플한다. 따라서 image fallback은 더 이상 기본적으로 48개 point에 고정되지 않는다.
 
 실제 운영 품질을 위해서는 테마별 색상 threshold, chart 영역 자동 탐지, 지표선/오버레이 제거, 흑백 candle 대응을 추가로 보강해야 한다.
 
@@ -371,7 +371,10 @@ lower_wick_ratio
 12
 24
 48
+72
 96
+120
+144
 ```
 
 ## 10. 1차 후보 검색
@@ -382,7 +385,10 @@ lower_wick_ratio
 window_size 12 -> chart_window_feature_fixed_12
 window_size 24 -> chart_window_feature_fixed_24
 window_size 48 -> chart_window_feature_fixed_48
+window_size 72 -> chart_window_feature_fixed_72
 window_size 96 -> chart_window_feature_fixed_96
+window_size 120 -> chart_window_feature_fixed_120
+window_size 144 -> chart_window_feature_fixed_144
 ```
 
 검색은 pgvector L2 distance를 기본으로 한다.

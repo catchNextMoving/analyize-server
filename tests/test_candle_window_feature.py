@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta, timezone
 
-from app.domain.models import FEATURE_VERSION, Candle, CandleFeaturePoint
+from app.domain.models import FEATURE_VERSION, WINDOW_STRIDES, Candle, CandleFeaturePoint
 from app.features.candle_window import (
     build_candle_window_feature,
     build_feature_point_window_feature,
@@ -11,7 +11,31 @@ from app.features.candle_window import (
 
 def test_choose_window_size_uses_nearest_supported_size() -> None:
     assert choose_window_size(37) == 48
-    assert choose_window_size(82) == 96
+    assert choose_window_size(82) == 72
+    assert choose_window_size(84) == 72
+    assert choose_window_size(85) == 96
+    assert choose_window_size(108) == 96
+    assert choose_window_size(109) == 120
+    assert choose_window_size(132) == 120
+    assert choose_window_size(133) == 144
+
+
+def test_new_fixed_window_sizes_have_expected_embedding_dimensions() -> None:
+    assert embedding_dimension(72) == 288
+    assert embedding_dimension(120) == 480
+    assert embedding_dimension(144) == 576
+
+
+def test_fixed_window_strides_use_twelve_from_48_onward() -> None:
+    assert WINDOW_STRIDES == {
+        12: 4,
+        24: 8,
+        48: 12,
+        72: 12,
+        96: 12,
+        120: 12,
+        144: 12,
+    }
 
 
 def test_build_candle_window_feature_returns_expected_dimension() -> None:

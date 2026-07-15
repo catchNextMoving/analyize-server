@@ -42,7 +42,7 @@ Qualitative defaults:
 Supported MVP values:
 - search_profile: fixed_window
 - interval: 1h, 4h, 1d, 3d, 1w
-- window_size: 12, 24, 48, 96
+- window_size: 12, 24, 48, 72, 96, 120, 144
 - top_k: 1..3000
 - market_types: USD_M_FUTURES, SPOT, COIN_M_FUTURES
 - distance_metric is not interpreted here; the server currently supports l2.
@@ -193,7 +193,10 @@ def _search_intent_schema() -> dict[str, Any]:
                 "additionalProperties": False,
                 "properties": {
                     "search_profile": {"type": ["string", "null"], "enum": ["fixed_window", None]},
-                    "window_size": {"type": ["integer", "null"], "enum": [12, 24, 48, 96, None]},
+                    "window_size": {
+                        "type": ["integer", "null"],
+                        "enum": [12, 24, 48, 72, 96, 120, 144, None],
+                    },
                     "top_k": {"type": ["integer", "null"], "minimum": 1, "maximum": 3000},
                 },
                 "required": ["search_profile", "window_size", "top_k"],

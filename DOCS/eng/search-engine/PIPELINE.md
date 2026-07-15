@@ -217,7 +217,7 @@ If no points are detected, the server stops with `image_candle_extraction_failed
 
 The current first-pass implementation crops the chart region for mobile dark charts, splits green/red candle color masks into target window bins, and creates normalized structure points. Empty bins are interpolated from nearby feature points. Contour-based candle separation remains as a secondary fallback.
 
-When `search_options.window_size` is explicitly provided, image fallback uses that window size. When the request omits window size, the extractor first estimates the visible candle candidate count, then resamples to the nearest supported window size among `12, 24, 48, 96`. Image fallback is therefore no longer fixed to 48 points by default.
+When `search_options.window_size` is explicitly provided, image fallback uses that window size. When the request omits window size, the extractor first estimates the visible candle candidate count, then resamples to the nearest supported window size among `12, 24, 48, 72, 96, 120, 144`. Image fallback is therefore no longer fixed to 48 points by default.
 
 Production quality still requires theme-specific color threshold calibration, automatic chart-region detection, indicator/overlay removal, and monochrome candle support.
 
@@ -372,7 +372,10 @@ Supported window sizes:
 12
 24
 48
+72
 96
+120
+144
 ```
 
 ## 10. Primary Candidate Search
@@ -383,7 +386,10 @@ Supported window sizes:
 window_size 12 -> chart_window_feature_fixed_12
 window_size 24 -> chart_window_feature_fixed_24
 window_size 48 -> chart_window_feature_fixed_48
+window_size 72 -> chart_window_feature_fixed_72
 window_size 96 -> chart_window_feature_fixed_96
+window_size 120 -> chart_window_feature_fixed_120
+window_size 144 -> chart_window_feature_fixed_144
 ```
 
 Search defaults to pgvector L2 distance.

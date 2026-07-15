@@ -62,7 +62,10 @@ The `FIXED_WINDOW` profile supports the following `window_size` values.
 12
 24
 48
+72
 96
+120
+144
 ```
 
 Use the following fixed stride per `window_size` in the `FIXED_WINDOW` profile.
@@ -70,8 +73,11 @@ Use the following fixed stride per `window_size` in the `FIXED_WINDOW` profile.
 ```text
 window_size 12 -> stride 4
 window_size 24 -> stride 8
-window_size 48 -> stride 16
-window_size 96 -> stride 32
+window_size 48 -> stride 12
+window_size 72 -> stride 12
+window_size 96 -> stride 12
+window_size 120 -> stride 12
+window_size 144 -> stride 12
 ```
 
 `FIXED_WINDOW` resampling rule: choose the closest `window_size` based on the number of candles detected in the user image or the candle count the user wants to search for.
@@ -174,7 +180,7 @@ Map the detected candle count to the closest MVP `window_size`.
 
 ```text
 Supported window_size:
-12, 24, 48, 96
+12, 24, 48, 72, 96, 120, 144
 ```
 
 Examples:
@@ -184,7 +190,7 @@ Examples:
 -> resample to length 48
 
 82 candles detected in the image
--> resample to length 96
+-> resample to length 72
 ```
 
 DB features are also precomputed using the same `window_size` values.
@@ -200,7 +206,10 @@ per_candle_feature_count = 4
 window_size 12 -> 48 dimensions
 window_size 24 -> 96 dimensions
 window_size 48 -> 192 dimensions
+window_size 72 -> 288 dimensions
 window_size 96 -> 384 dimensions
+window_size 120 -> 480 dimensions
+window_size 144 -> 576 dimensions
 ```
 
 pgvector vector columns and indexes assume a fixed dimension, so embeddings with different `window_size` values should not be mixed into one vector column/index.
@@ -223,10 +232,25 @@ chart_window_feature_fixed_48   # parent table, vector(192)
   -> chart_window_feature_fixed_48_4h
   -> chart_window_feature_fixed_48_1d
 
+chart_window_feature_fixed_72   # parent table, vector(288)
+  -> chart_window_feature_fixed_72_1h
+  -> chart_window_feature_fixed_72_4h
+  -> chart_window_feature_fixed_72_1d
+
 chart_window_feature_fixed_96   # parent table, vector(384)
   -> chart_window_feature_fixed_96_1h
   -> chart_window_feature_fixed_96_4h
   -> chart_window_feature_fixed_96_1d
+
+chart_window_feature_fixed_120  # parent table, vector(480)
+  -> chart_window_feature_fixed_120_1h
+  -> chart_window_feature_fixed_120_4h
+  -> chart_window_feature_fixed_120_1d
+
+chart_window_feature_fixed_144  # parent table, vector(576)
+  -> chart_window_feature_fixed_144_1h
+  -> chart_window_feature_fixed_144_4h
+  -> chart_window_feature_fixed_144_1d
 ```
 
 After the query `window_size` and `interval` are determined, search only the matching interval partition under the matching parent table. This avoids dimension mismatches and allows search quality and index performance to be tuned separately by window length and interval.
@@ -841,7 +865,7 @@ user image + natural-language/settings input
 -> when DB coverage meets the minimum threshold, patch the DB feature with image-extracted tail structure without a missing-count limit
 -> if DB data is missing, fall back to image-based candle count/body/wick/direction extraction
 -> determine SearchOption search_profile
--> FIXED_WINDOW: map detected/loaded candle count to one of 12/24/48/96
+-> FIXED_WINDOW: map detected/loaded candle count to one of 12/24/48/72/96/120/144
 -> MULTI_SCALE: separate raw_window_size and embedding_resolution to generate query embedding
 -> transform to log price
 -> apply min-max normalization

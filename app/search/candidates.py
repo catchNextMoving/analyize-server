@@ -270,7 +270,10 @@ def _feature_table_name(window_size: int) -> str:
         12: "chart_window_feature_fixed_12",
         24: "chart_window_feature_fixed_24",
         48: "chart_window_feature_fixed_48",
+        72: "chart_window_feature_fixed_72",
         96: "chart_window_feature_fixed_96",
+        120: "chart_window_feature_fixed_120",
+        144: "chart_window_feature_fixed_144",
     }[window_size]
 
 

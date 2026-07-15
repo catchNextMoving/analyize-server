@@ -62,7 +62,10 @@ MVP에서 우선 지원하는 `interval`
 12
 24
 48
+72
 96
+120
+144
 ```
 
 `FIXED_WINDOW` profile의 `window_size`별 stride는 아래 값으로 고정한다.
@@ -70,8 +73,11 @@ MVP에서 우선 지원하는 `interval`
 ```text
 window_size 12 -> stride 4
 window_size 24 -> stride 8
-window_size 48 -> stride 16
-window_size 96 -> stride 32
+window_size 48 -> stride 12
+window_size 72 -> stride 12
+window_size 96 -> stride 12
+window_size 120 -> stride 12
+window_size 144 -> stride 12
 ```
 
 `FIXED_WINDOW` 리샘플링 규칙 : 사용자 이미지에서 인식된, 또는 찾고자 하는 캔들 수를 기준으로 가장 가까운 `window_size`를 선택한다.
@@ -175,7 +181,7 @@ normalized = (x - min) / (max - min)
 
 ```text
 지원 window_size:
-12, 24, 48, 96
+12, 24, 48, 72, 96, 120, 144
 ```
 
 예시:
@@ -185,7 +191,7 @@ normalized = (x - min) / (max - min)
 -> 48개 길이로 리샘플링
 
 이미지에서 82개 캔들 인식
--> 96개 길이로 리샘플링
+-> 72개 길이로 리샘플링
 ```
 
 DB feature도 동일한 `window_size` 기준으로 사전 생성한다.
@@ -201,7 +207,10 @@ per_candle_feature_count = 4
 window_size 12 -> 48 dimensions
 window_size 24 -> 96 dimensions
 window_size 48 -> 192 dimensions
+window_size 72 -> 288 dimensions
 window_size 96 -> 384 dimensions
+window_size 120 -> 480 dimensions
+window_size 144 -> 576 dimensions
 ```
 
 pgvector의 vector column과 index는 고정 차원을 전제로 하므로, 서로 다른 `window_size`의 embedding을 하나의 vector column/index에 섞지 않는다.
@@ -224,10 +233,25 @@ chart_window_feature_fixed_48   # parent table, vector(192)
   -> chart_window_feature_fixed_48_4h
   -> chart_window_feature_fixed_48_1d
 
+chart_window_feature_fixed_72   # parent table, vector(288)
+  -> chart_window_feature_fixed_72_1h
+  -> chart_window_feature_fixed_72_4h
+  -> chart_window_feature_fixed_72_1d
+
 chart_window_feature_fixed_96   # parent table, vector(384)
   -> chart_window_feature_fixed_96_1h
   -> chart_window_feature_fixed_96_4h
   -> chart_window_feature_fixed_96_1d
+
+chart_window_feature_fixed_120  # parent table, vector(480)
+  -> chart_window_feature_fixed_120_1h
+  -> chart_window_feature_fixed_120_4h
+  -> chart_window_feature_fixed_120_1d
+
+chart_window_feature_fixed_144  # parent table, vector(576)
+  -> chart_window_feature_fixed_144_1h
+  -> chart_window_feature_fixed_144_4h
+  -> chart_window_feature_fixed_144_1d
 ```
 
 검색 시에는 query의 `window_size`와 `interval`이 결정된 뒤 해당 부모 테이블의 interval partition만 조회한다. 이렇게 하면 dimension mismatch를 피하고, window 길이와 interval별 검색 품질 및 index 성능을 따로 튜닝할 수 있다.
@@ -842,7 +866,7 @@ metadata.feature_version
 -> DB coverage가 최소 기준 이상이면 누락 개수 제한 없이 이미지 기반 tail 구조를 DB feature 뒤에 붙여 보강
 -> DB 데이터가 없으면 이미지 기반 캔들 수/몸통/꼬리/방향 추출로 fallback
 -> SearchOption의 search_profile 결정
--> FIXED_WINDOW: 인식/조회된 캔들 수를 12/24/48/96 중 하나로 매핑
+-> FIXED_WINDOW: 인식/조회된 캔들 수를 12/24/48/72/96/120/144 중 하나로 매핑
 -> MULTI_SCALE: raw_window_size와 embedding_resolution을 분리해 query embedding 생성
 -> log price 변환
 -> min-max 정규화

@@ -4,12 +4,15 @@ from datetime import datetime
 from app.domain.enums import CandleInterval, DistanceMetric, SearchProfile
 
 
-SUPPORTED_WINDOW_SIZES = (12, 24, 48, 96)
+SUPPORTED_WINDOW_SIZES = (12, 24, 48, 72, 96, 120, 144)
 WINDOW_STRIDES = {
     12: 4,
     24: 8,
-    48: 16,
-    96: 32,
+    48: 12,
+    72: 12,
+    96: 12,
+    120: 12,
+    144: 12,
 }
 PER_CANDLE_FEATURE_COUNT = 4
 FEATURE_VERSION = "chart-window-v1"

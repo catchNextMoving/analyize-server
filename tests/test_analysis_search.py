@@ -559,7 +559,10 @@ def test_fixed_window_feature_table_names_use_fixed_prefix() -> None:
     assert _feature_table_name(12) == "chart_window_feature_fixed_12"
     assert _feature_table_name(24) == "chart_window_feature_fixed_24"
     assert _feature_table_name(48) == "chart_window_feature_fixed_48"
+    assert _feature_table_name(72) == "chart_window_feature_fixed_72"
     assert _feature_table_name(96) == "chart_window_feature_fixed_96"
+    assert _feature_table_name(120) == "chart_window_feature_fixed_120"
+    assert _feature_table_name(144) == "chart_window_feature_fixed_144"
 
 
 def test_feature_table_missing_returns_structured_not_found() -> None:

@@ -121,7 +121,7 @@ Request field 규칙:
 request_id       필수
 search_profile   검색 시 필수; MVP는 fixed_window만 지원
 distance_metric  MVP는 l2만 지원; cosine은 invalid_request 반환
-window_size      선택값; 지원 값은 12, 24, 48, 96
+window_size      선택값; 지원 값은 12, 24, 48, 72, 96, 120, 144
 top_k            최종 반환 결과 수, 1..3000; 내부 1차 후보 풀은 top_k * 10
 symbol           이미지 metadata extraction으로 찾을 수 있으면 생략 가능
 interval         이미지 metadata extraction으로 찾을 수 있으면 생략 가능
