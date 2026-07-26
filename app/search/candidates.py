@@ -230,17 +230,18 @@ class PostgresCandidateSearchRepository(CandidateSearchRepository):
                 if getattr(exc, "sqlstate", None) == "42P01":
                     raise FeatureTableNotFoundError(table_name) from exc
                 raise
-            candidates = [self._row_to_candidate(connection, row) for row in rows]
+            candidate_candles = _fetch_candidate_candles_batch(connection, rows)
+            candidates = [
+                self._row_to_candidate(row, candidate_candles[index])
+                for index, row in enumerate(rows)
+            ]
             return [candidate for candidate in candidates if candidate.candles]
 
-    def _row_to_candidate(self, connection: Any, row: dict[str, Any]) -> CandidateSegment:
-        candles = _fetch_candidate_candles(
-            connection=connection,
-            market_symbol_id=row["market_symbol_id"],
-            interval_code=row["interval_code"],
-            start_time=row["window_start_time"],
-            end_time=row["window_end_time"],
-        )
+    def _row_to_candidate(
+        self,
+        row: dict[str, Any],
+        candles: list[Candle],
+    ) -> CandidateSegment:
         return CandidateSegment(
             candidate_id=(
                 f"{row['market_symbol_id']}:{row['interval_code']}:"
@@ -281,46 +282,77 @@ def _vector_literal(values: list[float]) -> str:
     return "[" + ",".join(str(float(value)) for value in values) + "]"
 
 
-def _fetch_candidate_candles(
+def _fetch_candidate_candles_batch(
     connection: Any,
-    market_symbol_id: int,
-    interval_code: str,
-    start_time: datetime,
-    end_time: datetime,
-) -> list[Candle]:
+    candidate_rows: list[dict[str, Any]],
+) -> list[list[Candle]]:
+    candles_by_candidate = [[] for _ in candidate_rows]
+    if not candidate_rows:
+        return candles_by_candidate
+
     rows = connection.execute(
         """
-        select
-            open_time,
-            close_time,
-            open_price,
-            high_price,
-            low_price,
-            close_price,
-            volume,
-            quote_asset_volume
-        from kline_candle
-        where market_symbol_id = %s
-          and interval_code = %s
-          and open_time >= %s
-          and open_time < %s
-        order by open_time
-        """,
-        (market_symbol_id, interval_code, start_time, end_time),
-    ).fetchall()
-    return [
-        Candle(
-            open_time=row["open_time"],
-            close_time=row["close_time"],
-            open=float(row["open_price"]),
-            high=float(row["high_price"]),
-            low=float(row["low_price"]),
-            close=float(row["close_price"]),
-            volume=float(row["volume"] or 0.0),
-            quote_volume=float(row["quote_asset_volume"] or 0.0),
+        with candidate_windows as (
+            select
+                market_symbol_id,
+                interval_code,
+                window_start_time,
+                window_end_time,
+                candidate_index
+            from unnest(
+                %s::bigint[],
+                %s::text[],
+                %s::timestamptz[],
+                %s::timestamptz[]
+            ) with ordinality as candidate_window(
+                market_symbol_id,
+                interval_code,
+                window_start_time,
+                window_end_time,
+                candidate_index
+            )
         )
-        for row in rows
-    ]
+        select
+            candidate_windows.candidate_index,
+            candle.open_time,
+            candle.close_time,
+            candle.open_price,
+            candle.high_price,
+            candle.low_price,
+            candle.close_price,
+            candle.volume,
+            candle.quote_asset_volume
+        from candidate_windows
+        join kline_candle candle
+          on candle.market_symbol_id = candidate_windows.market_symbol_id
+         and candle.interval_code = candidate_windows.interval_code
+         and candle.open_time >= candidate_windows.window_start_time
+         and candle.open_time < candidate_windows.window_end_time
+        order by candidate_windows.candidate_index, candle.open_time
+        """,
+        (
+            [row["market_symbol_id"] for row in candidate_rows],
+            [row["interval_code"] for row in candidate_rows],
+            [row["window_start_time"] for row in candidate_rows],
+            [row["window_end_time"] for row in candidate_rows],
+        ),
+    ).fetchall()
+
+    for row in rows:
+        candidate_index = int(row["candidate_index"]) - 1
+        candles_by_candidate[candidate_index].append(
+            Candle(
+                open_time=row["open_time"],
+                close_time=row["close_time"],
+                open=float(row["open_price"]),
+                high=float(row["high_price"]),
+                low=float(row["low_price"]),
+                close=float(row["close_price"]),
+                volume=float(row["volume"] or 0.0),
+                quote_volume=float(row["quote_asset_volume"] or 0.0),
+            )
+        )
+    return candles_by_candidate
 
 
 def _optional_float(value: Any) -> float | None:
