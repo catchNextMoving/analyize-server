@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import ValidationError
 from starlette.datastructures import FormData, UploadFile
 
+from app.core.concurrency import SearchTaskRunner
 from app.schemas.analysis import (
     AnalysisSearchRequest,
     AnalysisSearchResponse,
@@ -20,9 +21,12 @@ searches_router = APIRouter(tags=["analysis"])
 
 
 @router.post("/search", response_model=AnalysisSearchResponse)
-async def search_analysis(request: AnalysisSearchRequest) -> AnalysisSearchResponse:
+async def search_analysis(
+    request: AnalysisSearchRequest,
+    http_request: Request,
+) -> AnalysisSearchResponse:
     service = create_analysis_service()
-    return service.search(request)
+    return await _search_task_runner(http_request).run(service.search, request)
 
 
 @searches_router.post("/searches", response_model=AnalysisSearchResponse)
@@ -31,7 +35,8 @@ async def create_search(
 ) -> AnalysisSearchResponse:
     parsed_request, image_bytes, image_filename = await _read_multipart_search_request(http_request)
     service = create_analysis_service()
-    return service.search(
+    return await _search_task_runner(http_request).run(
+        service.search,
         parsed_request,
         image_bytes=image_bytes,
         image_filename=image_filename,
@@ -44,7 +49,8 @@ async def create_input_pattern(
 ) -> InputPatternResponse:
     parsed_request, image_bytes, image_filename = await _read_multipart_search_request(http_request)
     service = create_analysis_service()
-    return service.extract_input_pattern(
+    return await _search_task_runner(http_request).run(
+        service.extract_input_pattern,
         parsed_request,
         image_bytes=image_bytes,
         image_filename=image_filename,
@@ -54,9 +60,14 @@ async def create_input_pattern(
 @searches_router.post("/searches/results", response_model=SearchResultsResponse)
 async def create_search_results(
     request: SearchResultsRequest,
+    http_request: Request,
 ) -> SearchResultsResponse:
     service = create_analysis_service()
-    return service.search_results(request)
+    return await _search_task_runner(http_request).run(service.search_results, request)
+
+
+def _search_task_runner(request: Request) -> SearchTaskRunner:
+    return request.app.state.search_task_runner
 
 
 async def _read_multipart_search_request(

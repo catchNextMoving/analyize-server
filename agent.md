@@ -161,6 +161,18 @@ failed
 - When documentation grows large or covers a separable domain, split it into a dedicated package or subdirectory, such as `DOCS/eng/search-engine/` and `DOCS/ko/search-engine/`, instead of crowding unrelated topics into one document.
 - Keep paired documents aligned in structure, headings, and intent, even when the wording is not a literal translation.
 
+### Branch And Pull Request Workflow
+
+- Do not make implementation or documentation changes directly on `main` unless the user explicitly requests an exception.
+- Before starting a change, update `main`, confirm the worktree is safe, and create a purpose-specific branch.
+- Use a conventional branch prefix that matches the change: `feature/`, `fix/`, `perf/`, `refactor/`, `docs/`, `test/`, `chore/`, `build/`, or `hotfix/`.
+- Write the branch suffix in lowercase kebab-case. Example: `feature/parallel-search-requests`.
+- Do not use the `codex/` branch prefix unless the user explicitly requests it.
+- Keep one branch focused on one reviewable purpose. Split unrelated work into separate branches or commits.
+- After implementation, run proportionate tests, commit according to the commit rules below, push the branch, and open a pull request targeting `main`.
+- Merge changes into `main` through the pull request after required checks and review. Do not push implementation commits directly to `main`.
+- After the pull request is merged, switch back to `main`, update it from the remote, and delete the merged local and remote task branches.
+
 ### Commit Rules
 
 - Commit subjects must start with an English conventional-style prefix such as `feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `chore:`, or `build:`.
