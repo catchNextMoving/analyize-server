@@ -17,6 +17,7 @@ class Settings:
     database_password: str | None = None
     database_connect_timeout_seconds: int = 5
     search_repository_backend: str = "auto"
+    search_max_concurrency: int = 4
     metadata_extractor_backend: str = "heuristic"
     search_intent_resolver_backend: str = "heuristic"
     openai_api_key: str | None = None
@@ -77,6 +78,7 @@ def get_settings() -> Settings:
         database_password=_database_password(app_env),
         database_connect_timeout_seconds=_int_env("DATABASE_CONNECT_TIMEOUT_SECONDS", "5", min_value=1),
         search_repository_backend=_env("SEARCH_REPOSITORY_BACKEND", "auto"),
+        search_max_concurrency=_int_env("SEARCH_MAX_CONCURRENCY", "4", min_value=1),
         metadata_extractor_backend=_env("METADATA_EXTRACTOR_BACKEND", "heuristic"),
         search_intent_resolver_backend=_env("SEARCH_INTENT_RESOLVER_BACKEND", "heuristic"),
         openai_api_key=_env("OPENAI_API_KEY"),
