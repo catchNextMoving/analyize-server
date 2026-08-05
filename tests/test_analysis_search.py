@@ -126,10 +126,10 @@ def test_analysis_search_returns_ranked_candidates_with_fixture_adapters(monkeyp
     assert 0 <= body["results"][0]["score"] <= 1
 
 
-def test_analysis_search_uses_ten_times_result_limit_for_candidate_pool(monkeypatch) -> None:
-    assert _candidate_pool_size(10) == 100
-    assert _candidate_pool_size(20) == 200
-    assert _candidate_pool_size(30) == 300
+def test_analysis_search_uses_five_times_result_limit_for_candidate_pool(monkeypatch) -> None:
+    assert _candidate_pool_size(10) == 50
+    assert _candidate_pool_size(20) == 100
+    assert _candidate_pool_size(30) == 150
 
     monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
     get_settings.cache_clear()

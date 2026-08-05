@@ -122,7 +122,7 @@ request_id       required
 search_profile   required for search; MVP supports fixed_window only
 distance_metric  MVP supports l2 only; cosine returns invalid_request
 window_size      optional; supported values are 12, 24, 48, 72, 96, 120, 144
-top_k            final result count, 1..3000; the internal stage-1 candidate pool is top_k * 10
+top_k            final result count, 1..3000; the internal stage-1 candidate pool is top_k * 5
 symbol           optional if metadata extraction can find it from image
 interval         optional if metadata extraction can find it from image
 date_range       optional if metadata extraction can infer it from image ticks
