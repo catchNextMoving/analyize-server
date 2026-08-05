@@ -160,6 +160,18 @@ failed
 - 문서가 커지거나 독립적인 도메인을 다룰 때는 하나의 문서에 섞어 넣지 말고, 필요에 따라 `DOCS/eng/search-engine/`, `DOCS/ko/search-engine/` 같은 전용 패키지 또는 하위 디렉터리로 나눈다.
 - 쌍으로 존재하는 문서는 직역이 아니어도 구조, 제목, 의도가 서로 어긋나지 않게 유지한다.
 
+### 브랜치와 풀 리퀘스트 작업 흐름
+
+- 사용자가 예외를 명시적으로 요청하지 않는 한 `main`에서 구현이나 문서 변경을 직접 진행하지 않는다.
+- 변경 작업을 시작하기 전에 `main`을 최신화하고 작업 트리가 안전한지 확인한 뒤, 작업 목적에 맞는 브랜치를 생성한다.
+- 변경 성격에 맞는 conventional branch prefix를 사용한다: `feature/`, `fix/`, `perf/`, `refactor/`, `docs/`, `test/`, `chore/`, `build/`, `hotfix/`.
+- prefix 뒤의 브랜치 이름은 소문자 kebab-case로 작성한다. 예: `feature/parallel-search-requests`.
+- 사용자가 명시적으로 요청하지 않는 한 `codex/` prefix를 사용하지 않는다.
+- 하나의 브랜치는 리뷰 가능한 하나의 목적에 집중한다. 관련 없는 작업은 별도 브랜치나 커밋으로 나눈다.
+- 구현 후 적절한 범위의 테스트를 실행하고, 아래 커밋 규칙에 따라 커밋한 뒤 브랜치를 push하고 `main` 대상 pull request를 생성한다.
+- 필수 검사와 리뷰를 통과한 뒤 pull request를 통해 `main`에 merge한다. 구현 커밋을 `main`에 직접 push하지 않는다.
+- pull request가 merge되면 `main`으로 돌아가 원격 최신 상태로 갱신하고, merge된 로컬·원격 작업 브랜치를 삭제한다.
+
 ### 커밋 규칙
 
 - 커밋 제목은 `feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `chore:`, `build:` 같은 영어 conventional-style prefix로 시작한다.
