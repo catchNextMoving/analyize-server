@@ -12,7 +12,10 @@ from app.schemas.analysis import AnalysisSearchRequest, DateRange, WarningMessag
 
 _SYMBOL_SEARCH_MAX_Y_RATIO = 0.30
 _INTERVAL_SEARCH_MAX_Y_RATIO = 0.36
-_INTERVAL_TOKEN_PATTERN = re.compile(r"(?<![A-Za-z0-9])(1h|4h|1d|3d|1w|1day)(?![A-Za-z0-9])", re.IGNORECASE)
+_INTERVAL_TOKEN_PATTERN = re.compile(
+    r"(?<![A-Za-z0-9가-힣])(1h|4h|1d|3d|1w|1day|일봉?|주봉?)(?![A-Za-z0-9가-힣])",
+    re.IGNORECASE,
+)
 _INTERVAL_SCORE_CROP_LEFT_PADDING = 2
 _INTERVAL_SCORE_CROP_RIGHT_PADDING = 3
 _INTERVAL_SCORE_CROP_VERTICAL_PADDING = 2
@@ -20,6 +23,7 @@ _INTERVAL_CONFIDENCE_SCORE_WEIGHT = 0.35
 _INTERVAL_BRIGHTNESS_SCORE_WEIGHT = 0.65
 _TIME_AXIS_MIN_Y_RATIO = 0.55
 _TIME_AXIS_MAX_Y_RATIO = 0.99
+_TIME_AXIS_ROW_TOLERANCE_RATIO = 0.025
 _CHART_LEFT_X_RATIO = 0.02
 _CHART_RIGHT_X_RATIO = 0.86
 _LEFT_EDGE_TICK_RATIO = 0.12
@@ -194,6 +198,10 @@ def extract_local_chart_metadata(
     ocr_candidates = _run_ocr(RapidOCR(), image)
     symbol_candidates = _symbol_candidates(ocr_candidates, image.shape[0])
     interval_candidates = _interval_candidates(ocr_candidates, image.shape[0], image)
+    if not interval_candidates:
+        selected_mobile_interval = _selected_mobile_timeframe_candidate(cv2, np, image)
+        if selected_mobile_interval is not None:
+            interval_candidates = [selected_mobile_interval]
     symbol = symbol_candidates[0].text.upper() if symbol_candidates else None
     interval = _parse_interval(interval_candidates[0].text) if interval_candidates else None
     time_ticks = _visible_time_ticks(ocr_candidates, image.shape[0], default_timezone)
@@ -205,7 +213,7 @@ def extract_local_chart_metadata(
         interval,
         last_candle_x=last_candle_x,
     )
-    if interval is None and date_range is not None:
+    if interval is None and date_range is not None and symbol is not None:
         candle_count_estimate = _estimate_visible_candle_count(cv2, np, image)
         interval = _infer_interval_from_date_range_and_candle_count(date_range, candle_count_estimate)
         if interval is not None:
@@ -344,8 +352,59 @@ def _parse_interval(text: str) -> CandleInterval | None:
         "1day": CandleInterval.ONE_DAY,
         "1w": CandleInterval.ONE_WEEK,
         "3d": CandleInterval.THREE_DAYS,
+        "일": CandleInterval.ONE_DAY,
+        "일봉": CandleInterval.ONE_DAY,
+        "주": CandleInterval.ONE_WEEK,
+        "주봉": CandleInterval.ONE_WEEK,
     }
     return aliases.get(normalized)
+
+
+def _selected_mobile_timeframe_candidate(cv2, np, image) -> OcrTextCandidate | None:
+    """Recognizes the green selected daily/weekly tab used by Korean mobile stock charts."""
+    height, width = image.shape[:2]
+    if height / max(1, width) < 1.4:
+        return None
+    hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
+    green_mask = cv2.inRange(hsv, (30, 60, 70), (90, 255, 255))
+    green_mask[: int(height * 0.20), :] = 0
+    green_mask[int(height * 0.40) :, :] = 0
+    component_count, _labels, stats, centroids = cv2.connectedComponentsWithStats(green_mask, connectivity=8)
+    candidates: list[tuple[int, int, int, int, int, float, float]] = []
+    for label in range(1, component_count):
+        x, y, component_width, component_height, area = (int(value) for value in stats[label])
+        center_x, center_y = (float(value) for value in centroids[label])
+        if not (width * 0.05 <= component_width <= width * 0.18):
+            continue
+        if not (height * 0.02 <= component_height <= height * 0.08):
+            continue
+        if area < component_width * component_height * 0.55:
+            continue
+        candidates.append((x, y, component_width, component_height, area, center_x, center_y))
+    if not candidates:
+        return None
+
+    x, y, component_width, component_height, _area, center_x, _center_y = max(
+        candidates,
+        key=lambda item: item[4],
+    )
+    center_ratio = center_x / width
+    if 0.18 <= center_ratio < 0.30:
+        interval = CandleInterval.ONE_DAY
+    elif 0.30 <= center_ratio < 0.40:
+        interval = CandleInterval.ONE_WEEK
+    else:
+        return None
+    return OcrTextCandidate(
+        text=interval.value,
+        confidence=0.80,
+        box=(
+            (float(x), float(y)),
+            (float(x + component_width), float(y)),
+            (float(x + component_width), float(y + component_height)),
+            (float(x), float(y + component_height)),
+        ),
+    )
 
 
 def _visible_time_ticks(
@@ -354,31 +413,121 @@ def _visible_time_ticks(
     default_timezone: str,
 ) -> list[ParsedTimeTick]:
     timezone = ZoneInfo(default_timezone)
-    year_hint = _first_visible_year(candidates)
-    ticks: list[ParsedTimeTick] = []
-    for candidate in candidates:
-        if not (image_height * _TIME_AXIS_MIN_Y_RATIO <= candidate.center_y <= image_height * _TIME_AXIS_MAX_Y_RATIO):
-            continue
-        timestamp = _parse_time_tick(candidate.text, timezone, year_hint)
-        if timestamp is None:
-            continue
-        ticks.append(
-            ParsedTimeTick(
-                raw_text=candidate.text,
-                timestamp=timestamp,
-                confidence=candidate.confidence,
-                center_x=candidate.center_x,
-            )
-        )
+    date_candidates = [
+        candidate
+        for candidate in candidates
+        if image_height * _TIME_AXIS_MIN_Y_RATIO <= candidate.center_y <= image_height * _TIME_AXIS_MAX_Y_RATIO
+        and _looks_like_time_tick(candidate.text)
+    ]
+    axis_candidates = _select_time_axis_row(date_candidates, image_height)
+    ticks = _resolve_time_axis_candidates(axis_candidates, timezone)
     return _dedupe_time_ticks(ticks)
 
 
-def _first_visible_year(candidates: list[OcrTextCandidate]) -> int | None:
-    for candidate in candidates:
-        match = re.search(r"(?<!\d)(20\d{2})[-./]\d{1,2}[-./]\d{1,2}", candidate.text)
-        if match:
-            return int(match.group(1))
-    return None
+def _looks_like_time_tick(text: str) -> bool:
+    normalized = re.sub(r"(\d{4}[-./]\d{1,2}[-./]\d{2})(\d{2}:\d{2})", r"\1 \2", text.strip())
+    return bool(
+        re.search(r"(?<!\d)(?:20\d{2}|\d{2})[-./]\d{1,2}[-./]\d{1,2}(?!\d)", normalized)
+        or re.search(r"(?<!\d)\d{1,2}[-./]\d{1,2}(?:\s+\d{1,2}:\d{2})?(?!\d)", normalized)
+        or re.fullmatch(r"\s*20\d{2}\s*", normalized)
+    )
+
+
+def _select_time_axis_row(
+    candidates: list[OcrTextCandidate],
+    image_height: int,
+) -> list[OcrTextCandidate]:
+    if len(candidates) <= 1:
+        return candidates
+    tolerance = max(4.0, image_height * _TIME_AXIS_ROW_TOLERANCE_RATIO)
+    rows: list[list[OcrTextCandidate]] = []
+    for candidate in sorted(candidates, key=lambda item: item.center_y):
+        for row in rows:
+            if abs(candidate.center_y - mean(item.center_y for item in row)) <= tolerance:
+                row.append(candidate)
+                break
+        else:
+            rows.append([candidate])
+    selected = max(rows, key=lambda row: (len(row), mean(item.center_y for item in row)))
+    return sorted(selected, key=lambda item: item.center_x)
+
+
+def _resolve_time_axis_candidates(
+    candidates: list[OcrTextCandidate],
+    timezone: ZoneInfo,
+) -> list[ParsedTimeTick]:
+    if not candidates:
+        return []
+    explicit = [_parse_time_tick(candidate.text, timezone, None) for candidate in candidates]
+    anchor_index = next((index for index, timestamp in enumerate(explicit) if timestamp is not None), None)
+    if anchor_index is None:
+        return []
+
+    timestamps: list[datetime | None] = [None] * len(candidates)
+    timestamps[anchor_index] = explicit[anchor_index]
+    for index in range(anchor_index + 1, len(candidates)):
+        timestamps[index] = explicit[index] or _partial_timestamp_after(
+            candidates[index].text,
+            timestamps[index - 1],
+            timezone,
+        )
+    for index in range(anchor_index - 1, -1, -1):
+        timestamps[index] = explicit[index] or _partial_timestamp_before(
+            candidates[index].text,
+            timestamps[index + 1],
+            timezone,
+        )
+
+    return [
+        ParsedTimeTick(
+            raw_text=candidate.text,
+            timestamp=timestamp,
+            confidence=candidate.confidence,
+            center_x=candidate.center_x,
+        )
+        for candidate, timestamp in zip(candidates, timestamps, strict=True)
+        if timestamp is not None
+    ]
+
+
+def _partial_timestamp_after(text: str, previous: datetime | None, timezone: ZoneInfo) -> datetime | None:
+    if previous is None:
+        return None
+    parts = _partial_time_tick_parts(text)
+    if parts is None:
+        return None
+    month, day, hour, minute = parts
+    year = previous.year
+    timestamp = _safe_datetime(year, month, day, hour, minute, timezone)
+    if timestamp is not None and timestamp < previous:
+        timestamp = _safe_datetime(year + 1, month, day, hour, minute, timezone)
+    return timestamp
+
+
+def _partial_timestamp_before(text: str, following: datetime | None, timezone: ZoneInfo) -> datetime | None:
+    if following is None:
+        return None
+    parts = _partial_time_tick_parts(text)
+    if parts is None:
+        return None
+    month, day, hour, minute = parts
+    year = following.year
+    timestamp = _safe_datetime(year, month, day, hour, minute, timezone)
+    if timestamp is not None and timestamp > following:
+        timestamp = _safe_datetime(year - 1, month, day, hour, minute, timezone)
+    return timestamp
+
+
+def _partial_time_tick_parts(text: str) -> tuple[int, int, int, int] | None:
+    normalized = text.strip()
+    match = re.search(
+        r"(?<!\d)(\d{1,2})[-./](\d{1,2})(?:\s+(\d{1,2}):(\d{2}))?(?!\d)",
+        normalized,
+    )
+    if not match:
+        return None
+    month, day, hour, minute = match.groups()
+    return int(month), int(day), int(hour or 0), int(minute or 0)
 
 
 def _parse_time_tick(text: str, timezone: ZoneInfo, year_hint: int | None) -> datetime | None:
@@ -398,19 +547,34 @@ def _parse_time_tick(text: str, timezone: ZoneInfo, year_hint: int | None) -> da
             timezone,
         )
 
+    short_year = re.search(
+        r"(?<!\d)(\d{2})[-./](\d{1,2})[-./](\d{1,2})(?:\s*(\d{1,2}):(\d{2}))?(?!\d)",
+        normalized,
+    )
+    if short_year:
+        year, month, day, hour, minute = short_year.groups()
+        return _safe_datetime(
+            2000 + int(year),
+            int(month),
+            int(day),
+            int(hour or 0),
+            int(minute or 0),
+            timezone,
+        )
+
     year_only = re.fullmatch(r"\s*(20\d{2})\s*", normalized)
     if year_only:
         return _safe_datetime(int(year_only.group(1)), 1, 1, 0, 0, timezone)
 
-    partial = re.search(r"(?<!\d)(\d{1,2})[-./](\d{1,2})\s+(\d{1,2}):(\d{2})(?!\d)", normalized)
+    partial = _partial_time_tick_parts(normalized)
     if partial and year_hint is not None:
-        month, day, hour, minute = partial.groups()
+        month, day, hour, minute = partial
         return _safe_datetime(
             year_hint,
-            int(month),
-            int(day),
-            int(hour),
-            int(minute),
+            month,
+            day,
+            hour,
+            minute,
             timezone,
         )
     return None

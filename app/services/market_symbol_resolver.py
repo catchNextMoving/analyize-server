@@ -119,8 +119,12 @@ def _fallback_from_symbol(
     market_type_hint: str | None,
     exchange_hint: str | None,
 ) -> ResolvedMarketSymbol:
-    exchange = _normalize_exchange(exchange_hint) or "BINANCE"
-    market_type = (market_type_hint or _infer_market_type(symbol) or "USD_M_FUTURES").upper()
+    inferred_market_type = _infer_market_type(symbol)
+    exchange = _normalize_exchange(exchange_hint)
+    if exchange is None and inferred_market_type is not None:
+        exchange = "BINANCE"
+    market_type = (market_type_hint or inferred_market_type)
+    market_type = market_type.upper() if market_type else None
     asset_class = _asset_class(exchange, symbol)
     return ResolvedMarketSymbol(
         requested_symbol=symbol,
@@ -132,7 +136,11 @@ def _fallback_from_symbol(
         quote_asset=_infer_quote_asset(symbol),
         instrument_type=_instrument_type(market_type),
         data_provider=exchange.lower() if exchange else None,
-        listing_id=_listing_id(exchange, market_type, symbol) if asset_class == "crypto" else None,
+        listing_id=(
+            _listing_id(exchange, market_type, symbol)
+            if asset_class == "crypto" and exchange and market_type
+            else None
+        ),
     )
 
 

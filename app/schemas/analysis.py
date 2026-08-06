@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -67,6 +69,11 @@ class AnalysisSearchRequest(BaseModel):
     symbol: str | None = None
     interval: CandleInterval | None = None
     date_range: DateRange | None = None
+    source_chart: SourceChart | None = Field(
+        default=None,
+        serialization_alias="sourceChart",
+        validation_alias="sourceChart",
+    )
     search_options: SearchOptionRequest = Field(default_factory=SearchOptionRequest)
 
 
@@ -76,10 +83,10 @@ class WarningMessage(BaseModel):
 
 
 class QuerySummary(BaseModel):
-    symbol: str
-    interval: CandleInterval
-    range_start: datetime
-    range_end: datetime
+    symbol: str | None = None
+    interval: CandleInterval | None = None
+    range_start: datetime | None = None
+    range_end: datetime | None = None
     detected_candle_count: int
     search_profile: SearchProfile
     window_size: int
@@ -164,15 +171,61 @@ class InputPattern(BaseModel):
         serialization_alias="extractionMethod",
         validation_alias="extractionMethod",
     )
+    source_chart: SourceChart | None = Field(
+        default=None,
+        serialization_alias="sourceChart",
+        validation_alias="sourceChart",
+    )
     points: list[PatternPoint] = Field(default_factory=list)
+
+
+class SourceChart(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    source_type: str = Field(default="image", serialization_alias="sourceType", validation_alias="sourceType")
+    asset_class: str = Field(default="unknown", serialization_alias="assetClass", validation_alias="assetClass")
+    instrument_name: str | None = Field(
+        default=None,
+        serialization_alias="instrumentName",
+        validation_alias="instrumentName",
+    )
+    symbol: str | None = None
+    exchange: str | None = None
+    interval: CandleInterval | None = None
+    date_range: DateRange | None = Field(
+        default=None,
+        serialization_alias="dateRange",
+        validation_alias="dateRange",
+    )
+    instrument_type: str | None = Field(
+        default=None,
+        serialization_alias="instrumentType",
+        validation_alias="instrumentType",
+    )
+    chart_type: str | None = Field(
+        default=None,
+        serialization_alias="chartType",
+        validation_alias="chartType",
+    )
+    confidence: float | None = Field(default=None, ge=0, le=1)
+    visible_time_ticks: list[str] = Field(
+        default_factory=list,
+        serialization_alias="visibleTimeTicks",
+        validation_alias="visibleTimeTicks",
+    )
+    date_range_is_inferred: bool = Field(
+        default=False,
+        serialization_alias="dateRangeIsInferred",
+        validation_alias="dateRangeIsInferred",
+    )
 
 
 class SearchContext(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     request_id: str
-    symbol: str
-    timeframe: str
+    symbol: str | None = None
+    timeframe: str | None = None
     market_type: str | None = None
     range_start: datetime | None = Field(default=None, serialization_alias="rangeStart", validation_alias="rangeStart")
     range_end: datetime | None = Field(default=None, serialization_alias="rangeEnd", validation_alias="rangeEnd")
@@ -182,6 +235,11 @@ class SearchContext(BaseModel):
     distance_metric: DistanceMetric = Field(serialization_alias="distanceMetric", validation_alias="distanceMetric")
     feature_version: str = Field(serialization_alias="featureVersion", validation_alias="featureVersion")
     feature_vector: list[float] = Field(serialization_alias="featureVector", validation_alias="featureVector")
+    source_chart: SourceChart | None = Field(
+        default=None,
+        serialization_alias="sourceChart",
+        validation_alias="sourceChart",
+    )
 
 
 class ResultMarket(BaseModel):

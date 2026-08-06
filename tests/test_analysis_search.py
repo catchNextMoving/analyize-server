@@ -44,6 +44,86 @@ def test_analysis_search_needs_clarification_when_metadata_is_missing(monkeypatc
     assert body["missing_fields"] == ["symbol", "interval", "date_range"]
 
 
+def test_external_chart_image_search_does_not_require_crypto_metadata() -> None:
+    class ForbiddenMarketDataRepository(MarketDataRepository):
+        def get_candles(self, symbol, interval, start_time, end_time):
+            raise AssertionError("external image-only queries must not look up source OHLCV")
+
+    class FixtureImageShapeExtractor(ImageShapeExtractor):
+        def extract_shape_points(self, metadata, image_bytes, target_window_size):
+            assert image_bytes == b"external-stock-image"
+            return ImageShapeExtractionResult(
+                points=[
+                    CandleFeaturePoint(
+                        price_level=index / 23,
+                        signed_body_ratio=0.2 if index % 2 == 0 else -0.2,
+                        upper_wick_ratio=0.1,
+                        lower_wick_ratio=0.1,
+                    )
+                    for index in range(24)
+                ],
+                quality=ImageExtractionQuality(
+                    chart_region_detected=True,
+                    candle_count_estimate=24,
+                    body_detection_ratio=1.0,
+                    wick_detection_ratio=1.0,
+                    quality_score=1.0,
+                ),
+                warnings=[],
+            )
+
+    service = AnalysisService(
+        market_data=ForbiddenMarketDataRepository(),
+        image_shape_extractor=FixtureImageShapeExtractor(),
+    )
+    request = AnalysisSearchRequest.model_validate(
+        {
+            "request_id": "req-external-image",
+            "sourceChart": {
+                "sourceType": "image",
+                "assetClass": "stock",
+                "instrumentName": "온코닉테라퓨틱스",
+                "instrumentType": "common_stock",
+            },
+            "search_options": {"search_profile": "fixed_window", "top_k": 3},
+        }
+    )
+    response = service.search(
+        request,
+        image_bytes=b"external-stock-image",
+    )
+
+    assert response.status == "ok"
+    assert response.query_source == "image_extracted"
+    assert response.query is not None
+    assert response.query.symbol is None
+    assert response.query.interval is None
+    assert response.input_pattern is not None
+    assert response.input_pattern.source_chart is not None
+    assert response.input_pattern.source_chart.asset_class == "stock"
+    assert response.input_pattern.source_chart.instrument_name == "온코닉테라퓨틱스"
+    assert response.search_context is not None
+    assert response.search_context.symbol is None
+    assert response.search_context.timeframe is None
+    assert len(response.results) == 3
+    assert "db_ohlcv_not_found" not in {warning.code for warning in response.warnings}
+
+    input_response = service.extract_input_pattern(request, image_bytes=b"external-stock-image")
+    assert input_response.input_pattern is not None
+    assert input_response.search_context is not None
+    progressive_response = service.search_results(
+        SearchResultsRequest(
+            request_id=request.request_id,
+            input_pattern=input_response.input_pattern,
+            search_context=input_response.search_context,
+            search_options=request.search_options,
+        )
+    )
+    assert progressive_response.status == "ok"
+    assert progressive_response.result_set is not None
+    assert progressive_response.result_set.result_count == 3
+
+
 def test_analysis_search_uses_prompt_intent_before_missing_metadata_check(monkeypatch) -> None:
     monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
     get_settings.cache_clear()

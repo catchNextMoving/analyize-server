@@ -108,7 +108,7 @@ OPENAI_INTENT_MODEL=gpt-5.5
 OPENAI_REQUEST_TIMEOUT_SECONDS=20
 ```
 
-Metadata extraction currently ignores runtime backend selection and always uses the OpenCV/RapidOCR `local_ocr` extractor. `METADATA_EXTRACTOR_BACKEND` remains only for backward-compatible local env files and does not affect metadata extractor selection.
+Metadata extraction is selected with `METADATA_EXTRACTOR_BACKEND=local_ocr|hybrid|openai`. The safe default is `local_ocr`. `hybrid` runs OpenCV/RapidOCR first and calls OpenAI vision only for missing source metadata; enable it only after product policy and user consent allow external image transfer. It falls back to local OCR when no API key is configured.
 
 `SEARCH_INTENT_RESOLVER_BACKEND=heuristic` is the local/test default. `openai` uses OpenAI structured output to interpret `prompt_text` into metadata supplements, hard filters, and reranking weights.
 

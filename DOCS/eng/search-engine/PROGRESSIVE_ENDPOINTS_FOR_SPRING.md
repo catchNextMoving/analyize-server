@@ -58,6 +58,30 @@ emit SSE chart-search
 
 `input_pattern` is display data. `extractionMethod` is one of `database`, `database_with_image_tail`, or `image_fallback`, meaning stored DB candles, DB candles with an image-patched recent tail, or image-recognition fallback respectively. The frontend should use this field for its data provenance badge. `search_context` is internal data for the later `/results` call. `assetClass`, `market`, `exchange`, and `instrumentType` are resolved from the `market_symbol` catalog when possible. Base-only symbols such as `BTC` are normalized from catalog candidates. Without an explicit hint, quote priority is `USDT > USDC > USD > FDUSD > BUSD > BTC > ETH`.
 
+An external source chart, such as a stock that is absent from the cryptocurrency OHLCV database, still proceeds with `status=ok` and `querySource=image_extracted` when image-shape extraction succeeds. In that case `symbol`, `timeframe`, `rangeStart`, and `rangeEnd` are nullable. Missing values do not require clarification under `ANY_SYMBOL`/`ANY_TIMEFRAME`. The same structured source metadata is included in `input_pattern.sourceChart` and `search_context.sourceChart`.
+
+```json
+{
+  "sourceChart": {
+    "sourceType": "image",
+    "assetClass": "stock",
+    "instrumentName": "Onconic Therapeutics",
+    "symbol": null,
+    "exchange": "KRX",
+    "interval": "1d",
+    "dateRange": {
+      "start_time": "2025-08-07T00:00:00+09:00",
+      "end_time": "2026-08-06T00:00:00+09:00"
+    },
+    "instrumentType": "common_stock",
+    "chartType": "candlestick",
+    "confidence": 0.9,
+    "visibleTimeTicks": ["25/08/07", "10/01", "08/06"],
+    "dateRangeIsInferred": true
+  }
+}
+```
+
 ## 2. Similar Result Search
 
 ```http

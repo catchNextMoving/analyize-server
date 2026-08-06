@@ -5,7 +5,10 @@ from app.schemas.analysis import AnalysisSearchRequest
 def test_metadata_from_payload_parses_structured_output() -> None:
     metadata = _metadata_from_payload(
         {
+            "instrument_name": "Bitcoin",
             "symbol": "btcusdt",
+            "asset_class": "crypto",
+            "instrument_type": "perpetual",
             "exchange": "Binance",
             "interval": "1h",
             "visible_start_time": "2024-01-01T00:00:00Z",
@@ -20,6 +23,9 @@ def test_metadata_from_payload_parses_structured_output() -> None:
     )
 
     assert metadata.symbol == "BTCUSDT"
+    assert metadata.instrument_name == "Bitcoin"
+    assert metadata.asset_class == "crypto"
+    assert metadata.instrument_type == "perpetual"
     assert metadata.exchange == "Binance"
     assert metadata.interval == "1h"
     assert metadata.date_range is not None

@@ -10,12 +10,16 @@ from app.schemas.analysis import AnalysisSearchRequest, DateRange, WarningMessag
 
 
 CHART_METADATA_PROMPT = """\
-This image is a cryptocurrency chart screenshot.
-Extract chart metadata for a crypto chart search pipeline.
+This image is a financial chart screenshot. It may show a cryptocurrency,
+stock, ETF, index, commodity, or another instrument.
+Extract source-chart metadata for a chart-shape similarity search pipeline.
 
 Fields:
-- symbol: trading pair, e.g. BTCUSDT
-- exchange: exchange or app source, e.g. Binance
+- instrument_name: displayed instrument or company name, e.g. 온코닉테라퓨틱스
+- symbol: displayed ticker, market code, or trading pair when present; null when only a name is shown
+- asset_class: one of crypto, stock, etf, index, commodity, forex, or unknown
+- instrument_type: e.g. spot, perpetual, futures, common_stock, or null
+- exchange: exchange or app source, e.g. Binance, KRX, Kiwoom; null when unknown
 - interval: one of 1h, 4h, 1d, 3d, 1w
 - visible_start_time: ISO 8601 timestamp for the left edge of the visible chart range
 - visible_end_time: ISO 8601 timestamp for the right edge of the visible chart range
@@ -26,7 +30,8 @@ Fields:
 - confidence: 0.0 to 1.0
 - uncertain_fields
 
-Do not guess symbol or interval when unknown.
+Do not convert a stock name into a cryptocurrency pair. Do not guess symbol or interval when unknown.
+Recognize localized timeframe labels. In Korean chart UIs, 일 means 1d and 주 means 1w.
 For visible_start_time and visible_end_time, infer an approximate range when:
 - at least one full x-axis date/time tick is visible, and
 - the interval is visible, and
@@ -85,6 +90,9 @@ class OpenAIChartMetadataExtractor(ChartMetadataExtractor):
                         message="OpenAI chart metadata extraction failed",
                     ),
                 ],
+                instrument_name=fallback.instrument_name,
+                asset_class=fallback.asset_class,
+                instrument_type=fallback.instrument_type,
                 exchange=fallback.exchange,
                 chart_type=fallback.chart_type,
                 confidence=fallback.confidence,
@@ -126,6 +134,9 @@ class OpenAIChartMetadataExtractor(ChartMetadataExtractor):
             interval=request.interval or fallback.interval or parsed_interval,
             date_range=request.date_range or fallback.date_range or parsed_date_range,
             warnings=warnings,
+            instrument_name=parsed.instrument_name or fallback.instrument_name,
+            asset_class=parsed.asset_class or fallback.asset_class,
+            instrument_type=parsed.instrument_type or fallback.instrument_type,
             exchange=parsed.exchange or fallback.exchange,
             chart_type=parsed.chart_type or fallback.chart_type,
             confidence=parsed.confidence,
@@ -199,6 +210,9 @@ def _metadata_from_payload(
         interval=interval,
         date_range=date_range,
         warnings=[],
+        instrument_name=_normalize_optional_string(payload.get("instrument_name")),
+        asset_class=_normalize_optional_string(payload.get("asset_class")),
+        instrument_type=_normalize_optional_string(payload.get("instrument_type")),
         exchange=_normalize_optional_string(payload.get("exchange")),
         chart_type=_normalize_optional_string(payload.get("chart_type")),
         confidence=_normalize_confidence(payload.get("confidence")),
@@ -239,7 +253,13 @@ def _metadata_schema() -> dict[str, Any]:
         "type": "object",
         "additionalProperties": False,
         "properties": {
+            "instrument_name": {"type": ["string", "null"]},
             "symbol": {"type": ["string", "null"]},
+            "asset_class": {
+                "type": ["string", "null"],
+                "enum": ["crypto", "stock", "etf", "index", "commodity", "forex", "unknown", None],
+            },
+            "instrument_type": {"type": ["string", "null"]},
             "exchange": {"type": ["string", "null"]},
             "interval": {"type": ["string", "null"], "enum": ["1h", "4h", "1d", "3d", "1w", None]},
             "visible_start_time": {"type": ["string", "null"]},
@@ -258,7 +278,10 @@ def _metadata_schema() -> dict[str, Any]:
             },
         },
         "required": [
+            "instrument_name",
             "symbol",
+            "asset_class",
+            "instrument_type",
             "exchange",
             "interval",
             "visible_start_time",

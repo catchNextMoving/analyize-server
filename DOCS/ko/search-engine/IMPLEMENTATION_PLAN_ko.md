@@ -108,7 +108,7 @@ OPENAI_INTENT_MODEL=gpt-5.5
 OPENAI_REQUEST_TIMEOUT_SECONDS=20
 ```
 
-현재 metadata extractor는 환경변수 선택을 사용하지 않고 항상 OpenCV/RapidOCR 기반 `local_ocr`로 동작한다. `METADATA_EXTRACTOR_BACKEND`는 하위 호환용 설정으로만 남아 있으며 metadata extractor 선택에는 영향을 주지 않는다.
+metadata extractor는 `METADATA_EXTRACTOR_BACKEND=local_ocr|hybrid|openai`로 선택한다. 안전한 기본값은 `local_ocr`다. `hybrid`는 OpenCV/RapidOCR을 먼저 사용하고 누락 source metadata가 있을 때만 OpenAI vision을 호출하며, 이미지 외부 전송 정책과 사용자 동의가 마련된 경우에만 활성화한다. API key가 없으면 local OCR로 fallback한다.
 
 `SEARCH_INTENT_RESOLVER_BACKEND=heuristic`은 로컬/테스트 기본값이다. `openai`를 사용하면 `prompt_text`를 OpenAI structured output으로 해석해 metadata 보완값, hard filter, reranking weight로 정규화한다.
 

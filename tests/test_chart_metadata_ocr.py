@@ -3,6 +3,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from app.clients.openai_metadata import OpenAIChartMetadataExtractor
 from app.core.config import Settings
 from app.domain.enums import CandleInterval
 from app.schemas.analysis import DateRange
@@ -13,6 +14,7 @@ from app.features.chart_metadata_ocr import (
     _infer_visible_date_range,
     _infer_interval_from_date_range_and_candle_count,
     _interval_candidates,
+    _selected_mobile_timeframe_candidate,
     _symbol_candidates,
     _visible_time_ticks,
 )
@@ -144,13 +146,58 @@ def test_interval_can_be_inferred_from_date_range_and_candle_count() -> None:
     assert _infer_interval_from_date_range_and_candle_count(date_range, 93) == CandleInterval.ONE_WEEK
 
 
-def test_metadata_factory_always_uses_local_ocr_backend() -> None:
+def test_korean_stock_axis_dates_roll_over_year_and_ignore_annotation_dates() -> None:
+    image_height = 1404
+    candidates = [
+        _candidate("28,900(-44.67%, 02/25)", 0.84, 300, 460, 520, 490),
+        _candidate("5,663(182.36%, 08/22)", 0.88, 20, 980, 220, 1010),
+        _candidate("25/08/07", 0.83, 0, 1168, 76, 1190),
+        _candidate("10/01", 0.82, 80, 1168, 140, 1190),
+        _candidate("12/01", 0.73, 160, 1168, 230, 1190),
+        _candidate("02/02", 0.83, 250, 1168, 330, 1190),
+        _candidate("04/01", 0.82, 340, 1168, 410, 1190),
+        _candidate("06/01", 0.70, 430, 1168, 500, 1190),
+        _candidate("08/06", 0.76, 540, 1168, 618, 1190),
+    ]
+
+    ticks = _visible_time_ticks(candidates, image_height, "Asia/Seoul")
+
+    assert [tick.raw_text for tick in ticks] == [
+        "25/08/07",
+        "10/01",
+        "12/01",
+        "02/02",
+        "04/01",
+        "06/01",
+        "08/06",
+    ]
+    assert ticks[0].timestamp == datetime(2025, 8, 7, tzinfo=ZoneInfo("Asia/Seoul"))
+    assert ticks[-1].timestamp == datetime(2026, 8, 6, tzinfo=ZoneInfo("Asia/Seoul"))
+
+
+def test_selected_korean_mobile_daily_tab_is_recognized_from_highlight() -> None:
+    cv2 = pytest.importorskip("cv2")
+    np = pytest.importorskip("numpy")
+    image = np.full((1404, 648, 3), 255, dtype=np.uint8)
+    cv2.rectangle(image, (126, 359), (191, 420), (75, 180, 120), -1)
+
+    candidate = _selected_mobile_timeframe_candidate(cv2, np, image)
+
+    assert candidate is not None
+    assert candidate.text == "1d"
+
+
+def test_metadata_factory_selects_configured_backend() -> None:
     extractor = _metadata_extractor(Settings(metadata_extractor_backend="local_ocr"))
-    openai_configured_extractor = _metadata_extractor(Settings(metadata_extractor_backend="openai"))
+    hybrid_without_key = _metadata_extractor(Settings(metadata_extractor_backend="hybrid"))
+    openai_configured_extractor = _metadata_extractor(
+        Settings(metadata_extractor_backend="openai", openai_api_key="test-key")
+    )
     heuristic_configured_extractor = _metadata_extractor(Settings(metadata_extractor_backend="heuristic"))
 
     assert isinstance(extractor, LocalChartMetadataExtractor)
-    assert isinstance(openai_configured_extractor, LocalChartMetadataExtractor)
+    assert isinstance(hybrid_without_key, LocalChartMetadataExtractor)
+    assert isinstance(openai_configured_extractor, OpenAIChartMetadataExtractor)
     assert isinstance(heuristic_configured_extractor, LocalChartMetadataExtractor)
 
 

@@ -102,6 +102,30 @@ SSE chart-search 발행
 
 `input_pattern`은 프론트 표시용이다. `extractionMethod`는 `database`, `database_with_image_tail`, `image_fallback` 중 하나이며 각각 DB 원본 사용, DB 원본과 이미지 tail 보강 혼합, 이미지 인식 fallback 사용을 뜻한다. 프론트는 이 필드로 데이터 출처 배지를 표시한다. `search_context`는 프론트 표시용이 아니라 다음 `/results` 호출을 위한 내부 payload다. `assetClass`, `market`, `exchange`, `instrumentType`은 가능한 경우 `market_symbol` catalog 기준으로 결정한다. `BTC`처럼 quote가 없는 base symbol은 catalog 후보를 조회해 보정하며, 명시 힌트가 없으면 quote 우선순위는 `USDT > USDC > USD > FDUSD > BUSD > BTC > ETH`다.
 
+외부 주식 등 가상화폐 DB에 없는 원본 차트도 이미지 형상 추출에 성공하면 `status=ok`, `querySource=image_extracted`로 진행한다. 이때 `symbol`, `timeframe`, `rangeStart`, `rangeEnd`는 nullable이며 검색 범위가 `ANY_SYMBOL`/`ANY_TIMEFRAME`이면 누락 자체가 보완 요청 사유가 아니다. 원본 정보는 `input_pattern.sourceChart`와 `search_context.sourceChart`에 동일한 구조로 포함한다.
+
+```json
+{
+  "sourceChart": {
+    "sourceType": "image",
+    "assetClass": "stock",
+    "instrumentName": "온코닉테라퓨틱스",
+    "symbol": null,
+    "exchange": "KRX",
+    "interval": "1d",
+    "dateRange": {
+      "start_time": "2025-08-07T00:00:00+09:00",
+      "end_time": "2026-08-06T00:00:00+09:00"
+    },
+    "instrumentType": "common_stock",
+    "chartType": "candlestick",
+    "confidence": 0.9,
+    "visibleTimeTicks": ["25/08/07", "10/01", "08/06"],
+    "dateRangeIsInferred": true
+  }
+}
+```
+
 ## 2. 유사 구간 검색 결과 생성
 
 ```http
