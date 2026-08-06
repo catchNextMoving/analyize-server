@@ -64,7 +64,7 @@ An external source chart, such as a stock that is absent from the cryptocurrency
 {
   "sourceChart": {
     "sourceType": "image",
-    "assetClass": "stock",
+    "assetClass": "equity",
     "instrumentName": "Onconic Therapeutics",
     "symbol": null,
     "exchange": "KRX",
@@ -74,6 +74,7 @@ An external source chart, such as a stock that is absent from the cryptocurrency
       "end_time": "2026-08-06T00:00:00+09:00"
     },
     "instrumentType": "common_stock",
+    "productForm": "cash",
     "chartType": "candlestick",
     "confidence": 0.9,
     "visibleTimeTicks": ["25/08/07", "10/01", "08/06"],
@@ -117,7 +118,36 @@ Response shape:
     "status": "succeeded",
     "resultCount": 20,
     "chartPreviewLimit": 4,
-    "results": []
+    "results": [
+      {
+        "rank": 1,
+        "similarityScore": 0.81,
+        "candidateListing": {
+          "listingId": "binance-spot-btcusdt",
+          "symbol": "BTCUSDT",
+          "displayName": "BTCUSDT",
+          "assetClass": "crypto",
+          "exchange": "BINANCE",
+          "marketType": "SPOT",
+          "instrumentType": "spot_pair",
+          "productForm": "cash",
+          "dataProvider": "binance",
+          "currency": null
+        },
+        "chartTarget": {
+          "listingId": "binance-spot-btcusdt",
+          "timeframe": "1d",
+          "startTime": 1704067200,
+          "endTime": 1704240000,
+          "highlightStartTime": 1704067200,
+          "highlightEndTime": 1704240000
+        },
+        "window": {
+          "startTime": 1704067200,
+          "endTime": 1704240000
+        }
+      }
+    ]
   },
   "warnings": [],
   "missing_fields": []
@@ -177,7 +207,9 @@ Spring may map this to the frontend `NEEDS_INPUT` state.
 
 ## 5. Listing ID
 
-`listingId` uses the Spring market catalog format.
+Each result is identified by `candidateListing`. Search and ranking preserve this object from the matched candidate; they never copy identity fields from `sourceChart` and never invent a Binance default in response assembly. `chartTarget.listingId` must equal `candidateListing.listingId`.
+
+The current Binance catalog uses these listing IDs:
 
 ```text
 USD_M_FUTURES  -> binance-perp-btcusdt
@@ -185,7 +217,7 @@ SPOT           -> binance-spot-btcusdt
 COIN_M_FUTURES -> binance-coinm-perp-btcusd
 ```
 
-The current default Binance futures result is returned as `binance-perp-btcusdt`.
+Future equity, ETF, commodity, and other corpora must provide their own stable listing IDs through the candidate catalog.
 
 ## 6. Backward-Compatible Endpoint
 

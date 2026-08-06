@@ -2,7 +2,7 @@ import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
-from app.domain.enums import CandleInterval, WarningCode
+from app.domain.enums import CandleInterval, ProductForm, WarningCode
 from app.schemas.analysis import AnalysisSearchRequest, DateRange, WarningMessage
 
 
@@ -15,6 +15,7 @@ class ExtractedChartMetadata:
     instrument_name: str | None = None
     asset_class: str | None = None
     instrument_type: str | None = None
+    product_form: ProductForm | None = None
     exchange: str | None = None
     chart_type: str | None = None
     confidence: float | None = None
@@ -64,6 +65,7 @@ class ChartMetadataExtractor:
             instrument_name=source_chart.instrument_name if source_chart else None,
             asset_class=source_chart.asset_class if source_chart else None,
             instrument_type=source_chart.instrument_type if source_chart else None,
+            product_form=source_chart.product_form if source_chart else None,
             exchange=source_chart.exchange if source_chart else None,
             chart_type=source_chart.chart_type if source_chart else None,
             confidence=source_chart.confidence if source_chart else None,

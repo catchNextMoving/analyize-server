@@ -1,8 +1,10 @@
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from statistics import mean
 from typing import Any
 
 from app.domain.enums import CandleInterval, SearchProfile
+from app.domain.listings import candidate_listing_from_market
 from app.domain.models import CandidateSegment, Candle, FEATURE_VERSION, SearchOptions, WindowFeature
 from app.features.candle_window import build_candle_window_feature
 from app.repositories.postgres import PostgresConnectionFactory
@@ -73,7 +75,11 @@ class InMemoryCandidateSearchRepository(CandidateSearchRepository):
         )
         return CandidateSegment(
             candidate_id=candidate_id,
-            symbol=symbol,
+            listing=candidate_listing_from_market(
+                symbol=symbol,
+                exchange="BINANCE",
+                market_type="USD_M_FUTURES",
+            ),
             interval=interval,
             search_profile=SearchProfile.FIXED_WINDOW,
             window_size=window_size,
@@ -81,7 +87,6 @@ class InMemoryCandidateSearchRepository(CandidateSearchRepository):
             end_time=candles[-1].close_time,
             vector_distance=0.0,
             candles=candles,
-            market_type="USD_M_FUTURES",
             **_quote_volume_metadata(candles),
         )
 
@@ -91,24 +96,9 @@ class InMemoryCandidateSearchRepository(CandidateSearchRepository):
         query_feature: WindowFeature,
     ) -> CandidateSegment:
         feature = build_candle_window_feature(candidate.candles, window_size=query_feature.window_size)
-        return CandidateSegment(
-            candidate_id=candidate.candidate_id,
-            symbol=candidate.symbol,
-            interval=candidate.interval,
-            search_profile=candidate.search_profile,
-            window_size=candidate.window_size,
-            start_time=candidate.start_time,
-            end_time=candidate.end_time,
+        return replace(
+            candidate,
             vector_distance=l2_distance(query_feature.vector, feature.vector),
-            candles=candidate.candles,
-            market_type=candidate.market_type,
-            price_change_pct=candidate.price_change_pct,
-            volatility=candidate.volatility,
-            avg_quote_volume=candidate.avg_quote_volume,
-            max_quote_volume=candidate.max_quote_volume,
-            total_quote_volume=candidate.total_quote_volume,
-            volume_spike_ratio=candidate.volume_spike_ratio,
-            volume_trend_slope=candidate.volume_trend_slope,
         )
 
 
@@ -118,6 +108,12 @@ def _passes_filters(candidate: CandidateSegment, options: SearchOptions) -> bool
     if candidate.symbol in options.exclude_symbols:
         return False
     if options.market_types and (candidate.market_type or "").upper() not in options.market_types:
+        return False
+    if options.asset_classes and candidate.listing.asset_class.lower() not in options.asset_classes:
+        return False
+    if options.instrument_types and (candidate.listing.instrument_type or "").lower() not in options.instrument_types:
+        return False
+    if options.product_forms and candidate.listing.product_form not in options.product_forms:
         return False
     if options.start_time_from and candidate.start_time < options.start_time_from:
         return False
@@ -166,6 +162,36 @@ class PostgresCandidateSearchRepository(CandidateSearchRepository):
             market_placeholders = ", ".join(["%s"] * len(options.market_types))
             conditions.append(f"upper(market_type) in ({market_placeholders})")
             filter_params.extend(options.market_types)
+        if options.asset_classes:
+            asset_placeholders = ", ".join(["%s"] * len(options.asset_classes))
+            conditions.append(
+                "lower(coalesce(catalog_json ->> 'asset_class', "
+                "case when upper(exchange) in ('BINANCE', 'BYBIT', 'OKX', 'UPBIT', 'BITHUMB', 'COINBASE') "
+                f"then 'crypto' else 'unknown' end)) in ({asset_placeholders})"
+            )
+            filter_params.extend(options.asset_classes)
+        if options.instrument_types:
+            instrument_placeholders = ", ".join(["%s"] * len(options.instrument_types))
+            conditions.append(
+                "lower(coalesce(catalog_json ->> 'instrument_type', "
+                "case upper(market_type) "
+                "when 'SPOT' then 'spot_pair' "
+                "when 'USD_M_FUTURES' then 'perpetual_future' "
+                "when 'COIN_M_FUTURES' then 'futures_contract' "
+                f"else 'unknown' end)) in ({instrument_placeholders})"
+            )
+            filter_params.extend(options.instrument_types)
+        if options.product_forms:
+            product_form_placeholders = ", ".join(["%s"] * len(options.product_forms))
+            conditions.append(
+                "lower(coalesce(catalog_json ->> 'product_form', "
+                "case upper(market_type) "
+                "when 'SPOT' then 'cash' "
+                "when 'USD_M_FUTURES' then 'derivative' "
+                "when 'COIN_M_FUTURES' then 'derivative' "
+                f"else 'unknown' end)) in ({product_form_placeholders})"
+            )
+            filter_params.extend(product_form.value for product_form in options.product_forms)
         if options.start_time_from is not None:
             conditions.append("window_start_time >= %s")
             filter_params.append(options.start_time_from)
@@ -196,8 +222,16 @@ class PostgresCandidateSearchRepository(CandidateSearchRepository):
         sql = f"""
             select
                 market_symbol_id,
+                exchange,
                 market_type,
                 symbol,
+                catalog_json ->> 'listing_id' as listing_id,
+                coalesce(catalog_json ->> 'display_name', symbol) as display_name,
+                catalog_json ->> 'asset_class' as asset_class,
+                catalog_json ->> 'instrument_type' as instrument_type,
+                catalog_json ->> 'product_form' as product_form,
+                catalog_json ->> 'data_provider' as data_provider,
+                catalog_json ->> 'currency' as currency,
                 interval_code,
                 window_size,
                 window_start_time,
@@ -210,7 +244,11 @@ class PostgresCandidateSearchRepository(CandidateSearchRepository):
                 volume_spike_ratio,
                 volume_trend_slope,
                 embedding <-> %s::vector as vector_distance
-            from {table_name}
+            from (
+                select feature.*, to_jsonb(catalog) as catalog_json
+                from {table_name} feature
+                join market_symbol catalog on catalog.id = feature.market_symbol_id
+            ) candidate_feature
             where {" and ".join(conditions)}
             order by embedding <-> %s::vector
             limit %s
@@ -235,7 +273,11 @@ class PostgresCandidateSearchRepository(CandidateSearchRepository):
                 self._row_to_candidate(row, candidate_candles[index])
                 for index, row in enumerate(rows)
             ]
-            return [candidate for candidate in candidates if candidate.candles]
+            return [
+                candidate
+                for candidate in candidates
+                if candidate.candles and _passes_filters(candidate, options)
+            ][: options.candidate_pool_size]
 
     def _row_to_candidate(
         self,
@@ -247,7 +289,19 @@ class PostgresCandidateSearchRepository(CandidateSearchRepository):
                 f"{row['market_symbol_id']}:{row['interval_code']}:"
                 f"{row['window_start_time'].isoformat()}:{FEATURE_VERSION}"
             ),
-            symbol=row["symbol"],
+            listing=candidate_listing_from_market(
+                symbol=row["symbol"],
+                exchange=row.get("exchange"),
+                market_type=row.get("market_type"),
+                market_symbol_id=row["market_symbol_id"],
+                listing_id=row.get("listing_id"),
+                display_name=row.get("display_name"),
+                asset_class=row.get("asset_class"),
+                instrument_type=row.get("instrument_type"),
+                product_form=row.get("product_form"),
+                data_provider=row.get("data_provider"),
+                currency=row.get("currency"),
+            ),
             interval=CandleInterval(row["interval_code"]),
             search_profile=SearchProfile.FIXED_WINDOW,
             window_size=row["window_size"],
@@ -255,7 +309,6 @@ class PostgresCandidateSearchRepository(CandidateSearchRepository):
             end_time=row["window_end_time"],
             vector_distance=float(row["vector_distance"]),
             candles=candles,
-            market_type=row.get("market_type"),
             price_change_pct=_optional_float(row.get("price_change_pct")),
             volatility=_optional_float(row.get("volatility")),
             avg_quote_volume=_optional_float(row.get("avg_quote_volume")),

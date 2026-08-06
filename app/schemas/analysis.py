@@ -10,6 +10,8 @@ from app.domain.enums import (
     DistanceMetric,
     ExtractionMethod,
     InstrumentTypeScope,
+    ProductForm,
+    ProductFormScope,
     QuerySourceType,
     ResultSetStatus,
     SearchProfile,
@@ -34,6 +36,7 @@ class SearchFilters(BaseModel):
     symbol_mode: SymbolMode = SymbolMode.ANY_SYMBOL
     asset_scope: AssetScope = AssetScope.ANY_ASSET_CLASS
     instrument_type_scope: InstrumentTypeScope = InstrumentTypeScope.ANY
+    product_form_scope: ProductFormScope = ProductFormScope.ANY
     start_time_from: datetime | None = None
     end_time_to: datetime | None = None
     exclude_symbols: list[str] = Field(default_factory=list)
@@ -121,6 +124,8 @@ class ResultMetadata(BaseModel):
 
 
 class SearchResult(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
     rank: int = Field(ge=1)
     symbol: str
     interval: CandleInterval
@@ -131,6 +136,10 @@ class SearchResult(BaseModel):
     score: float = Field(ge=0, le=1)
     scores: ResultScores
     metadata: ResultMetadata
+    candidate_listing: CandidateListing = Field(
+        serialization_alias="candidateListing",
+        validation_alias="candidateListing",
+    )
     chart_data_ref: str
     explanation: str | None = None
 
@@ -152,6 +161,11 @@ class InputPattern(BaseModel):
         default=None,
         serialization_alias="instrumentType",
         validation_alias="instrumentType",
+    )
+    product_form: ProductForm | None = Field(
+        default=None,
+        serialization_alias="productForm",
+        validation_alias="productForm",
     )
     data_provider: str | None = Field(
         default=None,
@@ -202,6 +216,11 @@ class SourceChart(BaseModel):
         serialization_alias="instrumentType",
         validation_alias="instrumentType",
     )
+    product_form: ProductForm | None = Field(
+        default=None,
+        serialization_alias="productForm",
+        validation_alias="productForm",
+    )
     chart_type: str | None = Field(
         default=None,
         serialization_alias="chartType",
@@ -227,6 +246,21 @@ class SearchContext(BaseModel):
     symbol: str | None = None
     timeframe: str | None = None
     market_type: str | None = None
+    asset_class: str | None = Field(
+        default=None,
+        serialization_alias="assetClass",
+        validation_alias="assetClass",
+    )
+    instrument_type: str | None = Field(
+        default=None,
+        serialization_alias="instrumentType",
+        validation_alias="instrumentType",
+    )
+    product_form: ProductForm | None = Field(
+        default=None,
+        serialization_alias="productForm",
+        validation_alias="productForm",
+    )
     range_start: datetime | None = Field(default=None, serialization_alias="rangeStart", validation_alias="rangeStart")
     range_end: datetime | None = Field(default=None, serialization_alias="rangeEnd", validation_alias="rangeEnd")
     query_source: QuerySourceType = Field(serialization_alias="querySource", validation_alias="querySource")
@@ -242,13 +276,34 @@ class SearchContext(BaseModel):
     )
 
 
-class ResultMarket(BaseModel):
+class CandidateListing(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     listing_id: str = Field(serialization_alias="listingId", validation_alias="listingId")
     symbol: str
     display_name: str = Field(serialization_alias="displayName", validation_alias="displayName")
-    timeframe: str
+    asset_class: str = Field(serialization_alias="assetClass", validation_alias="assetClass")
+    exchange: str | None = None
+    market_type: str | None = Field(
+        default=None,
+        serialization_alias="marketType",
+        validation_alias="marketType",
+    )
+    instrument_type: str | None = Field(
+        default=None,
+        serialization_alias="instrumentType",
+        validation_alias="instrumentType",
+    )
+    product_form: ProductForm = Field(
+        serialization_alias="productForm",
+        validation_alias="productForm",
+    )
+    data_provider: str | None = Field(
+        default=None,
+        serialization_alias="dataProvider",
+        validation_alias="dataProvider",
+    )
+    currency: str | None = None
 
 
 class ChartTarget(BaseModel):
@@ -280,7 +335,10 @@ class ProgressiveSearchResult(BaseModel):
 
     rank: int = Field(ge=1)
     similarity_score: float = Field(serialization_alias="similarityScore", validation_alias="similarityScore", ge=0, le=1)
-    market: ResultMarket
+    candidate_listing: CandidateListing = Field(
+        serialization_alias="candidateListing",
+        validation_alias="candidateListing",
+    )
     chart_target: ChartTarget = Field(serialization_alias="chartTarget", validation_alias="chartTarget")
     window: ResultTimeWindow
 

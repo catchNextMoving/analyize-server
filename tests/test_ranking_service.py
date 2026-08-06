@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
 from app.domain.enums import CandleInterval, SearchProfile
+from app.domain.listings import candidate_listing_from_market
 from app.domain.models import CandidateSegment, Candle
 from app.schemas.analysis import RerankWeights
 from app.services.ranking_service import RankingService
@@ -17,7 +18,7 @@ def test_reranking_prefers_matching_price_direction() -> None:
         weights=RerankWeights(price_shape=1.0, candle_shape=0.0, wick=0.0, volume_pattern=0.0, volatility=0.0),
     )
 
-    assert results[0].chart_data_ref.startswith("ohlcv:MATCHING")
+    assert results[0].chart_data_ref.startswith("ohlcv:binance-perp-matching")
     assert results[0].scores.price_shape > results[1].scores.price_shape
 
 
@@ -34,14 +35,18 @@ def test_reranking_uses_volume_pattern_for_db_ohlcv_source() -> None:
         weights=RerankWeights(price_shape=0.0, candle_shape=0.0, wick=0.0, volume_pattern=1.0, volatility=0.0),
     )
 
-    assert results[0].chart_data_ref.startswith("ohlcv:MATCHING-VOLUME")
+    assert results[0].chart_data_ref.startswith("ohlcv:binance-perp-matching-volume")
     assert results[0].scores.volume_pattern > results[1].scores.volume_pattern
 
 
 def _candidate(candidate_id: str, candles: list[Candle]) -> CandidateSegment:
     return CandidateSegment(
         candidate_id=candidate_id,
-        symbol=candidate_id.upper(),
+        listing=candidate_listing_from_market(
+            symbol=candidate_id.upper(),
+            exchange="BINANCE",
+            market_type="USD_M_FUTURES",
+        ),
         interval=CandleInterval.ONE_HOUR,
         search_profile=SearchProfile.FIXED_WINDOW,
         window_size=len(candles),
@@ -49,7 +54,6 @@ def _candidate(candidate_id: str, candles: list[Candle]) -> CandidateSegment:
         end_time=candles[-1].close_time,
         vector_distance=0.0,
         candles=candles,
-        market_type="USD_M_FUTURES",
     )
 
 

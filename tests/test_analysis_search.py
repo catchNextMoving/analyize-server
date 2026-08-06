@@ -100,7 +100,7 @@ def test_external_chart_image_search_does_not_require_crypto_metadata() -> None:
     assert response.query.interval is None
     assert response.input_pattern is not None
     assert response.input_pattern.source_chart is not None
-    assert response.input_pattern.source_chart.asset_class == "stock"
+    assert response.input_pattern.source_chart.asset_class == "equity"
     assert response.input_pattern.source_chart.instrument_name == "온코닉테라퓨틱스"
     assert response.search_context is not None
     assert response.search_context.symbol is None
@@ -542,23 +542,29 @@ def test_analysis_search_requires_instrument_type_for_same_instrument_scope(monk
     get_settings.cache_clear()
     client = TestClient(create_app())
 
+    prepared = client.post(
+        "/api/v1/searches/input-pattern",
+        data={
+            "request": (
+                '{"request_id":"req-same-instrument-missing",'
+                '"search_options":{"search_profile":"fixed_window","window_size":48,"top_k":3}}'
+            )
+        },
+        files={"image": ("BTCUSDT_1h_2024-01-01_2024-01-03.png", b"image", "image/png")},
+    ).json()
+    prepared["search_context"]["instrumentType"] = None
+
     response = client.post(
-        "/api/v1/analysis/search",
+        "/api/v1/searches/results",
         json={
             "request_id": "req-same-instrument-missing",
-            "symbol": "BTCUSDT",
-            "interval": "1h",
-            "date_range": {
-                "start_time": "2024-01-01T00:00:00+00:00",
-                "end_time": "2024-01-03T00:00:00+00:00",
-            },
+            "input_pattern": prepared["input_pattern"],
+            "search_context": prepared["search_context"],
             "search_options": {
                 "search_profile": "fixed_window",
                 "window_size": 48,
                 "top_k": 3,
-                "filters": {
-                    "instrument_type_scope": "SAME_INSTRUMENT_TYPE",
-                },
+                "filters": {"instrument_type_scope": "SAME_INSTRUMENT_TYPE"},
             },
         },
     )
@@ -777,12 +783,16 @@ def test_multipart_input_pattern_endpoint_returns_progressive_contract(monkeypat
     assert body["input_pattern"]["market"] == "BINANCE_USDT_FUTURES"
     assert body["input_pattern"]["symbol"] == "BTCUSDT"
     assert body["input_pattern"]["timeframe"] == "1h"
-    assert body["input_pattern"]["instrumentType"] == "perpetual"
+    assert body["input_pattern"]["instrumentType"] == "perpetual_future"
+    assert body["input_pattern"]["productForm"] == "derivative"
     assert body["input_pattern"]["dataProvider"] == "binance"
     assert body["input_pattern"]["pointCount"] == 48
     assert body["input_pattern"]["extractionMethod"] == "database"
     assert body["input_pattern"]["points"][0] == {"x": 0, "y": 0.0}
     assert body["search_context"]["querySource"] == "db_ohlcv"
+    assert body["search_context"]["assetClass"] == "crypto"
+    assert body["search_context"]["instrumentType"] == "perpetual_future"
+    assert body["search_context"]["productForm"] == "derivative"
     assert body["search_context"]["rangeStart"] == "2024-01-01T00:00:00Z"
     assert body["search_context"]["rangeEnd"] == "2024-01-03T00:00:00Z"
     assert body["search_context"]["windowSize"] == 48
@@ -837,9 +847,12 @@ def test_search_results_endpoint_returns_chart_targets(monkeypatch) -> None:
     first_result = body["result_set"]["results"][0]
     assert first_result["rank"] == 1
     assert 0 <= first_result["similarityScore"] <= 1
-    assert first_result["market"]["listingId"] == "binance-perp-btcusdt"
+    assert first_result["candidateListing"]["listingId"] == "binance-perp-btcusdt"
+    assert first_result["candidateListing"]["assetClass"] == "crypto"
+    assert first_result["candidateListing"]["instrumentType"] == "perpetual_future"
+    assert first_result["candidateListing"]["productForm"] == "derivative"
     assert first_result["chartTarget"]["listingId"] == "binance-perp-btcusdt"
-    assert first_result["chartTarget"]["timeframe"] == first_result["market"]["timeframe"]
+    assert first_result["chartTarget"]["timeframe"] == "1h"
     assert isinstance(first_result["chartTarget"]["startTime"], int)
 
 

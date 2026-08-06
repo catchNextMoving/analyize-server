@@ -123,6 +123,7 @@ filters
   symbol_mode
   asset_scope
   instrument_type_scope
+  product_form_scope
   exclude_symbols
   start_time_from
   end_time_to
@@ -421,6 +422,7 @@ timeframe_mode
 symbol_mode
 asset_scope
 instrument_type_scope
+product_form_scope
 start_time_from
 end_time_to
 min_avg_quote_volume
@@ -447,10 +449,13 @@ asset_scope = SAME_ASSET_CLASS
 -> query 자산군과 같은 자산군만 검색
 
 instrument_type_scope = SAME_INSTRUMENT_TYPE
--> query 상품 유형과 같은 market_type 계열만 검색
+-> common_stock, spot_pair 같은 정확한 상품 유형이 동일한 후보만 검색
+
+product_form_scope = SAME_PRODUCT_FORM
+-> 현물성(cash)/파생(derivative) 상위 분류가 동일한 후보만 검색
 ```
 
-선택한 scope가 요구하는 query metadata가 없으면 전체 검색으로 넓히지 않고 `needs_clarification`을 반환한다. 기본 `ANY_*` scope에서는 이 규칙을 적용하지 않는다. 현재 `SAME_INSTRUMENT_TYPE`은 query instrument type을 `market_types`에서 식별할 수 있을 때만 적용한다.
+선택한 scope가 요구하는 query metadata가 없으면 전체 검색으로 넓히지 않고 `needs_clarification`을 반환한다. 기본 `ANY_*` scope에서는 이 규칙을 적용하지 않는다. 자산군, 정확한 상품 유형, 현물·파생 product form은 서로 독립된 필터다.
 
 ## 11. 2차 Reranking
 

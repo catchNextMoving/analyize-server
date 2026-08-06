@@ -5,12 +5,13 @@ import pytest
 
 from app.clients.openai_metadata import OpenAIChartMetadataExtractor
 from app.core.config import Settings
-from app.domain.enums import CandleInterval
+from app.domain.enums import CandleInterval, ProductForm
 from app.schemas.analysis import DateRange
 from app.features.chart_metadata_ocr import (
     LocalChartMetadataExtractor,
     OcrTextCandidate,
     ParsedTimeTick,
+    _classify_instrument,
     _infer_visible_date_range,
     _infer_interval_from_date_range_and_candle_count,
     _interval_candidates,
@@ -185,6 +186,33 @@ def test_selected_korean_mobile_daily_tab_is_recognized_from_highlight() -> None
 
     assert candidate is not None
     assert candidate.text == "1d"
+
+
+def test_korean_stock_screen_is_classified_as_cash_common_stock() -> None:
+    candidates = [
+        _candidate("온코닉테라퓨틱스", 0.92, 100, 30, 300, 60),
+        _candidate("국내주식 주문", 0.88, 300, 1300, 450, 1330),
+        _candidate("주식 현재가", 0.86, 150, 1300, 260, 1330),
+    ]
+
+    asset_class, instrument_type, product_form = _classify_instrument(candidates)
+
+    assert asset_class == "equity"
+    assert instrument_type == "common_stock"
+    assert product_form == ProductForm.CASH
+
+
+def test_korean_stock_future_screen_is_classified_as_derivative() -> None:
+    candidates = [
+        _candidate("국내주식", 0.90, 100, 30, 200, 60),
+        _candidate("주식선물", 0.90, 210, 30, 320, 60),
+    ]
+
+    asset_class, instrument_type, product_form = _classify_instrument(candidates)
+
+    assert asset_class == "equity"
+    assert instrument_type == "stock_future"
+    assert product_form == ProductForm.DERIVATIVE
 
 
 def test_metadata_factory_selects_configured_backend() -> None:

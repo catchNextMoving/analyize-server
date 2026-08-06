@@ -1,0 +1,94 @@
+from datetime import datetime, timedelta, timezone
+
+from app.domain.enums import CandleInterval, ProductForm, SearchProfile
+from app.domain.listings import candidate_listing_from_market
+from app.domain.models import CandidateSegment, Candle, SearchOptions
+from app.search.candidates import _passes_filters
+
+
+def test_candidate_listing_keeps_identity_and_product_form_separate() -> None:
+    stock = _candidate(
+        listing=candidate_listing_from_market(
+            listing_id="krx-kosdaq-476060",
+            symbol="476060",
+            display_name="온코닉테라퓨틱스",
+            exchange="KRX",
+            market_type="KOSDAQ",
+            asset_class="equity",
+            instrument_type="common_stock",
+            product_form=ProductForm.CASH,
+        )
+    )
+    crypto_spot = _candidate(
+        listing=candidate_listing_from_market(
+            symbol="BTCUSDT",
+            exchange="BINANCE",
+            market_type="SPOT",
+        )
+    )
+    crypto_perpetual = _candidate(
+        listing=candidate_listing_from_market(
+            symbol="BTCUSDT",
+            exchange="BINANCE",
+            market_type="USD_M_FUTURES",
+        )
+    )
+
+    cash_scope = SearchOptions(product_forms=(ProductForm.CASH,))
+    assert _passes_filters(stock, cash_scope)
+    assert _passes_filters(crypto_spot, cash_scope)
+    assert not _passes_filters(crypto_perpetual, cash_scope)
+
+    equity_cash_scope = SearchOptions(
+        asset_classes=("equity",),
+        product_forms=(ProductForm.CASH,),
+    )
+    assert _passes_filters(stock, equity_cash_scope)
+    assert not _passes_filters(crypto_spot, equity_cash_scope)
+
+    exact_instrument_scope = SearchOptions(instrument_types=("common_stock",))
+    assert _passes_filters(stock, exact_instrument_scope)
+    assert not _passes_filters(crypto_spot, exact_instrument_scope)
+
+
+def test_legacy_crypto_market_is_normalized_at_repository_boundary() -> None:
+    spot = candidate_listing_from_market(
+        symbol="BTCUSDT",
+        exchange="BINANCE",
+        market_type="SPOT",
+    )
+    perpetual = candidate_listing_from_market(
+        symbol="BTCUSDT",
+        exchange="BINANCE",
+        market_type="USD_M_FUTURES",
+    )
+
+    assert spot.listing_id == "binance-spot-btcusdt"
+    assert spot.instrument_type == "spot_pair"
+    assert spot.product_form == ProductForm.CASH
+    assert perpetual.listing_id == "binance-perp-btcusdt"
+    assert perpetual.instrument_type == "perpetual_future"
+    assert perpetual.product_form == ProductForm.DERIVATIVE
+
+
+def _candidate(*, listing) -> CandidateSegment:
+    start = datetime(2024, 1, 1, tzinfo=timezone.utc)
+    candle = Candle(
+        open_time=start,
+        close_time=start + timedelta(hours=1),
+        open=100,
+        high=101,
+        low=99,
+        close=100,
+    )
+    return CandidateSegment(
+        candidate_id=listing.listing_id,
+        listing=listing,
+        interval=CandleInterval.ONE_HOUR,
+        search_profile=SearchProfile.FIXED_WINDOW,
+        window_size=1,
+        start_time=candle.open_time,
+        end_time=candle.close_time,
+        vector_distance=0.0,
+        candles=[candle],
+    )

@@ -52,6 +52,17 @@ class InstrumentTypeScope(StrEnum):
     SAME_INSTRUMENT_TYPE = "SAME_INSTRUMENT_TYPE"
 
 
+class ProductForm(StrEnum):
+    CASH = "cash"
+    DERIVATIVE = "derivative"
+    UNKNOWN = "unknown"
+
+
+class ProductFormScope(StrEnum):
+    ANY = "ANY"
+    SAME_PRODUCT_FORM = "SAME_PRODUCT_FORM"
+
+
 class QuerySourceType(StrEnum):
     DB_OHLCV = "db_ohlcv"
     DB_OHLCV_WITH_IMAGE_TAIL = "db_ohlcv_with_image_tail"

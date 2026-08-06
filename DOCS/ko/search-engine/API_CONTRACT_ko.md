@@ -76,6 +76,7 @@ body:
       "symbol_mode": "ANY_SYMBOL",
       "asset_scope": "ANY_ASSET_CLASS",
       "instrument_type_scope": "ANY",
+      "product_form_scope": "ANY",
       "start_time_from": null,
       "end_time_to": null,
       "exclude_symbols": [],
@@ -138,6 +139,7 @@ timeframe_mode          ANY_TIMEFRAME, EXACT_TIMEFRAME, SAME_TIME_UNIT
 symbol_mode             ANY_SYMBOL, SAME_SYMBOL_ONLY
 asset_scope             ANY_ASSET_CLASS, SAME_ASSET_CLASS
 instrument_type_scope   ANY, SAME_INSTRUMENT_TYPE
+product_form_scope      ANY, SAME_PRODUCT_FORM
 start_time_from         candidate window_start_time이 이 timestamp 이상이어야 함
 end_time_to             candidate window_end_time이 이 timestamp 이하여야 함
 exclude_symbols         candidate에서 제외할 대문자 symbol 목록
@@ -170,10 +172,15 @@ asset_scope = SAME_ASSET_CLASS
   query 차트와 같은 자산군 후보만 검색한다. 현재 검색엔진 corpus는 crypto 기준이므로 crypto query에서는 추가 축소 없이 같은 자산군으로 취급한다.
 
 instrument_type_scope = SAME_INSTRUMENT_TYPE
-  query 차트와 같은 상품 유형 후보만 검색한다. 현재는 market_types에서 SPOT 또는 futures 계열(USD_M_FUTURES, COIN_M_FUTURES)을 식별해 적용한다.
+  common_stock, spot_pair, perpetual_future 같은 정확한 상품 유형이 같은 후보만 검색한다.
+
+product_form_scope = SAME_PRODUCT_FORM
+  현물성(cash)/파생(derivative) 상위 분류가 같은 후보를 검색한다. asset_scope가 ANY_ASSET_CLASS이면 보통주와 가상화폐 현물쌍은 둘 다 cash이므로 함께 검색할 수 있고, 무기한선물은 derivative이므로 제외된다.
 ```
 
-위 제한 조건에 필요한 query metadata를 식별하지 못하면 조용히 전체 검색으로 넓히지 않는다. 서버는 `needs_clarification`과 `missing_fields`를 반환한다. 예를 들어 `SAME_SYMBOL_ONLY`인데 symbol을 모르면 `symbol`, `SAME_INSTRUMENT_TYPE`인데 상품 유형을 모르면 `instrument_type`을 요청한다.
+`assetClass`, `instrumentType`, `productForm`은 서로 독립된 분류축이다. 대표 조합은 `equity/common_stock/cash`, `crypto/spot_pair/cash`, `crypto/perpetual_future/derivative`다.
+
+위 제한 조건에 필요한 query metadata를 식별하지 못하면 조용히 전체 검색으로 넓히지 않는다. 서버는 `needs_clarification`과 `missing_fields`를 반환한다. 예를 들어 `SAME_SYMBOL_ONLY`인데 symbol을 모르면 `symbol`, `SAME_INSTRUMENT_TYPE`인데 정확한 상품 유형을 모르면 `instrument_type`, `SAME_PRODUCT_FORM`인데 현물·파생 구분을 모르면 `product_form`을 요청한다.
 
 Spring과 프론트엔드는 MVP 연동에서 위 필드명과 의미를 고정 계약으로 취급한다.
 
@@ -222,7 +229,8 @@ Spring과 프론트엔드는 MVP 연동에서 위 필드명과 의미를 고정 
     "symbol": "BTCUSDT",
     "exchange": "BINANCE",
     "timeframe": "1h",
-    "instrumentType": "perpetual",
+    "instrumentType": "perpetual_future",
+    "productForm": "derivative",
     "dataProvider": "binance",
     "pointCount": 48,
     "extractionConfidence": 1.0,

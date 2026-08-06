@@ -5,7 +5,7 @@ from pathlib import Path
 from statistics import mean
 from zoneinfo import ZoneInfo
 
-from app.domain.enums import CandleInterval, WarningCode
+from app.domain.enums import CandleInterval, ProductForm, WarningCode
 from app.features.chart_metadata import ChartMetadataExtractor, ExtractedChartMetadata
 from app.schemas.analysis import AnalysisSearchRequest, DateRange, WarningMessage
 
@@ -70,6 +70,9 @@ class LocalMetadataExtraction:
     symbol_candidates: tuple[OcrTextCandidate, ...]
     interval_candidates: tuple[OcrTextCandidate, ...]
     visible_time_ticks: tuple[ParsedTimeTick, ...]
+    asset_class: str | None = None
+    instrument_type: str | None = None
+    product_form: ProductForm | None = None
     debug_images: tuple[str, ...] = ()
     warnings: tuple[WarningMessage, ...] = ()
 
@@ -135,6 +138,10 @@ class LocalChartMetadataExtractor(ChartMetadataExtractor):
             interval=interval,
             date_range=date_range,
             warnings=warnings,
+            instrument_name=fallback.instrument_name,
+            asset_class=fallback.asset_class or local.asset_class,
+            instrument_type=fallback.instrument_type or local.instrument_type,
+            product_form=fallback.product_form or local.product_form,
             exchange=fallback.exchange,
             chart_type=fallback.chart_type,
             confidence=local.confidence,
@@ -196,6 +203,7 @@ def extract_local_chart_metadata(
 
     debug_images = _write_debug_images(cv2, image, debug_dir)
     ocr_candidates = _run_ocr(RapidOCR(), image)
+    asset_class, instrument_type, product_form = _classify_instrument(ocr_candidates)
     symbol_candidates = _symbol_candidates(ocr_candidates, image.shape[0])
     interval_candidates = _interval_candidates(ocr_candidates, image.shape[0], image)
     if not interval_candidates:
@@ -233,8 +241,25 @@ def extract_local_chart_metadata(
         symbol_candidates=tuple(symbol_candidates),
         interval_candidates=tuple(interval_candidates),
         visible_time_ticks=tuple(time_ticks),
+        asset_class=asset_class,
+        instrument_type=instrument_type,
+        product_form=product_form,
         debug_images=tuple(debug_images),
     )
+
+
+def _classify_instrument(
+    candidates: list[OcrTextCandidate],
+) -> tuple[str | None, str | None, ProductForm | None]:
+    text = " ".join(candidate.text for candidate in candidates).upper().replace(" ", "")
+    equity_markers = ("국내주식", "주식현재가", "코스피", "KOSPI", "코스닥", "KOSDAQ")
+    derivative_markers = ("주식선물", "선물", "FUTURES", "옵션", "OPTION")
+    if not any(marker in text for marker in equity_markers):
+        return None, None, None
+    if any(marker in text for marker in derivative_markers):
+        instrument_type = "stock_future" if "옵션" not in text and "OPTION" not in text else "stock_option"
+        return "equity", instrument_type, ProductForm.DERIVATIVE
+    return "equity", "common_stock", ProductForm.CASH
 
 
 def _run_ocr(ocr, image) -> list[OcrTextCandidate]:

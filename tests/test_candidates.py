@@ -1,7 +1,7 @@
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 
-from app.domain.enums import CandleInterval
+from app.domain.enums import CandleInterval, ProductForm
 from app.domain.models import SearchOptions, WindowFeature
 from app.search.candidates import PostgresCandidateSearchRepository
 
@@ -96,6 +96,26 @@ def test_postgres_candidate_search_skips_batch_query_when_there_are_no_candidate
     assert len(connection.calls) == 1
 
 
+def test_postgres_candidate_search_pushes_product_form_into_legacy_market_filter() -> None:
+    connection = _FakeConnection([[]])
+    repository = PostgresCandidateSearchRepository(_FakeConnectionFactory(connection))
+
+    repository.search(
+        query_feature=WindowFeature(
+            window_size=12,
+            dimension=4,
+            feature_version="chart-window-v1",
+            vector=[0.0, 0.0, 0.0, 0.0],
+        ),
+        interval=CandleInterval.ONE_HOUR,
+        options=SearchOptions(candidate_pool_size=2, product_forms=(ProductForm.CASH,)),
+    )
+
+    sql, params = connection.calls[0]
+    assert "catalog_json ->> 'product_form'" in sql
+    assert "cash" in params
+
+
 def _candidate_row(
     market_symbol_id: int,
     symbol: str,
@@ -104,6 +124,7 @@ def _candidate_row(
 ) -> dict:
     return {
         "market_symbol_id": market_symbol_id,
+        "exchange": "BINANCE",
         "market_type": "USD_M_FUTURES",
         "symbol": symbol,
         "interval_code": "1h",

@@ -123,6 +123,7 @@ filters
   symbol_mode
   asset_scope
   instrument_type_scope
+  product_form_scope
   exclude_symbols
   start_time_from
   end_time_to
@@ -422,6 +423,7 @@ timeframe_mode
 symbol_mode
 asset_scope
 instrument_type_scope
+product_form_scope
 start_time_from
 end_time_to
 min_avg_quote_volume
@@ -448,10 +450,13 @@ asset_scope = SAME_ASSET_CLASS
 -> search only candidates in the query asset class
 
 instrument_type_scope = SAME_INSTRUMENT_TYPE
--> search only candidates in the same market_type family as the query instrument type
+-> search only candidates with the same exact type, such as common_stock or spot_pair
+
+product_form_scope = SAME_PRODUCT_FORM
+-> search only candidates in the same cash/derivative family
 ```
 
-If metadata required by the selected scope is missing, the server does not widen to an unrestricted search and returns `needs_clarification`. This rule does not apply to the default `ANY_*` scopes. The current `SAME_INSTRUMENT_TYPE` implementation applies only when the query instrument type can be derived from `market_types`.
+If metadata required by the selected scope is missing, the server does not widen to an unrestricted search and returns `needs_clarification`. This rule does not apply to the default `ANY_*` scopes. Asset class, exact instrument type, and cash/derivative product form are independent filters.
 
 ## 11. Second-Stage Reranking
 

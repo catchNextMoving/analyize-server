@@ -76,6 +76,7 @@ Minimum image request:
       "symbol_mode": "ANY_SYMBOL",
       "asset_scope": "ANY_ASSET_CLASS",
       "instrument_type_scope": "ANY",
+      "product_form_scope": "ANY",
       "start_time_from": null,
       "end_time_to": null,
       "exclude_symbols": [],
@@ -138,6 +139,7 @@ timeframe_mode          ANY_TIMEFRAME, EXACT_TIMEFRAME, SAME_TIME_UNIT
 symbol_mode             ANY_SYMBOL, SAME_SYMBOL_ONLY
 asset_scope             ANY_ASSET_CLASS, SAME_ASSET_CLASS
 instrument_type_scope   ANY, SAME_INSTRUMENT_TYPE
+product_form_scope      ANY, SAME_PRODUCT_FORM
 start_time_from         candidate window_start_time must be >= this timestamp
 end_time_to             candidate window_end_time must be <= this timestamp
 exclude_symbols         uppercase symbols to exclude from candidates
@@ -170,10 +172,15 @@ asset_scope = SAME_ASSET_CLASS
   Search only candidates in the same asset class as the query chart. The current corpus is crypto, so crypto queries are treated as already constrained to the same asset class.
 
 instrument_type_scope = SAME_INSTRUMENT_TYPE
-  Search only candidates in the same instrument type as the query chart. The current implementation derives this from market_types as SPOT or futures markets (USD_M_FUTURES, COIN_M_FUTURES).
+  Search only candidates with the exact instrument type, such as common_stock, spot_pair, or perpetual_future.
+
+product_form_scope = SAME_PRODUCT_FORM
+  Search candidates in the same coarse cash/derivative family. A common stock and a cryptocurrency spot pair are both cash products and may match when asset_scope is ANY_ASSET_CLASS. A perpetual future is a derivative and is excluded from that search.
 ```
 
-If metadata required for a selected restriction cannot be identified, the server must not silently widen to an unrestricted search. It returns `needs_clarification` with `missing_fields`. For example, `SAME_SYMBOL_ONLY` without a symbol asks for `symbol`, and `SAME_INSTRUMENT_TYPE` without an instrument type asks for `instrument_type`.
+`assetClass`, `instrumentType`, and `productForm` are independent axes. `equity/common_stock/cash`, `crypto/spot_pair/cash`, and `crypto/perpetual_future/derivative` are representative combinations.
+
+If metadata required for a selected restriction cannot be identified, the server must not silently widen to an unrestricted search. It returns `needs_clarification` with `missing_fields`. For example, `SAME_SYMBOL_ONLY` without a symbol asks for `symbol`, `SAME_INSTRUMENT_TYPE` without an exact type asks for `instrument_type`, and `SAME_PRODUCT_FORM` without cash/derivative classification asks for `product_form`.
 
 Spring and frontend should treat these names and meanings as stable for MVP integration.
 
@@ -222,7 +229,8 @@ Input pattern response:
     "symbol": "BTCUSDT",
     "exchange": "BINANCE",
     "timeframe": "1h",
-    "instrumentType": "perpetual",
+    "instrumentType": "perpetual_future",
+    "productForm": "derivative",
     "dataProvider": "binance",
     "pointCount": 48,
     "extractionConfidence": 1.0,

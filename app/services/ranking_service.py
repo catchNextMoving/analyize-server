@@ -4,7 +4,14 @@ from statistics import mean, pstdev
 from app.domain.enums import QuerySourceType
 from app.domain.models import CandidateSegment, Candle, WindowFeature
 from app.features.candle_window import build_candle_window_feature
-from app.schemas.analysis import ResultMetadata, ResultScores, ResultWindow, RerankWeights, SearchResult
+from app.schemas.analysis import (
+    CandidateListing,
+    ResultMetadata,
+    ResultScores,
+    ResultWindow,
+    RerankWeights,
+    SearchResult,
+)
 from app.search.similarity import distance_to_similarity, l2_distance
 
 
@@ -102,6 +109,18 @@ class RankingService:
                 total_quote_volume=candidate.total_quote_volume,
                 volume_spike_ratio=candidate.volume_spike_ratio,
                 volume_trend_slope=candidate.volume_trend_slope,
+            ),
+            candidate_listing=CandidateListing(
+                listing_id=candidate.listing.listing_id,
+                symbol=candidate.listing.symbol,
+                display_name=candidate.listing.display_name,
+                asset_class=candidate.listing.asset_class,
+                exchange=candidate.listing.exchange,
+                market_type=candidate.listing.market_type,
+                instrument_type=candidate.listing.instrument_type,
+                product_form=candidate.listing.product_form,
+                data_provider=candidate.listing.data_provider,
+                currency=candidate.listing.currency,
             ),
             chart_data_ref=_chart_data_ref(candidate),
             explanation=_explanation(query_source),
@@ -305,6 +324,6 @@ def _explanation(query_source: QuerySourceType) -> str:
 
 def _chart_data_ref(candidate: CandidateSegment) -> str:
     return (
-        f"ohlcv:{candidate.symbol}:{candidate.interval.value}:"
+        f"ohlcv:{candidate.listing.listing_id}:{candidate.interval.value}:"
         f"{candidate.start_time.isoformat()}:{candidate.end_time.isoformat()}"
     )

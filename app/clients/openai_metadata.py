@@ -5,6 +5,7 @@ from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.domain.enums import CandleInterval, WarningCode
+from app.domain.listings import normalize_product_form
 from app.features.chart_metadata import ChartMetadataExtractor, ExtractedChartMetadata
 from app.schemas.analysis import AnalysisSearchRequest, DateRange, WarningMessage
 
@@ -19,6 +20,7 @@ Fields:
 - symbol: displayed ticker, market code, or trading pair when present; null when only a name is shown
 - asset_class: one of crypto, stock, etf, index, commodity, forex, or unknown
 - instrument_type: e.g. spot, perpetual, futures, common_stock, or null
+- product_form: cash, derivative, or null
 - exchange: exchange or app source, e.g. Binance, KRX, Kiwoom; null when unknown
 - interval: one of 1h, 4h, 1d, 3d, 1w
 - visible_start_time: ISO 8601 timestamp for the left edge of the visible chart range
@@ -93,6 +95,7 @@ class OpenAIChartMetadataExtractor(ChartMetadataExtractor):
                 instrument_name=fallback.instrument_name,
                 asset_class=fallback.asset_class,
                 instrument_type=fallback.instrument_type,
+                product_form=fallback.product_form,
                 exchange=fallback.exchange,
                 chart_type=fallback.chart_type,
                 confidence=fallback.confidence,
@@ -137,6 +140,7 @@ class OpenAIChartMetadataExtractor(ChartMetadataExtractor):
             instrument_name=parsed.instrument_name or fallback.instrument_name,
             asset_class=parsed.asset_class or fallback.asset_class,
             instrument_type=parsed.instrument_type or fallback.instrument_type,
+            product_form=parsed.product_form or fallback.product_form,
             exchange=parsed.exchange or fallback.exchange,
             chart_type=parsed.chart_type or fallback.chart_type,
             confidence=parsed.confidence,
@@ -213,6 +217,7 @@ def _metadata_from_payload(
         instrument_name=_normalize_optional_string(payload.get("instrument_name")),
         asset_class=_normalize_optional_string(payload.get("asset_class")),
         instrument_type=_normalize_optional_string(payload.get("instrument_type")),
+        product_form=normalize_product_form(_normalize_optional_string(payload.get("product_form"))),
         exchange=_normalize_optional_string(payload.get("exchange")),
         chart_type=_normalize_optional_string(payload.get("chart_type")),
         confidence=_normalize_confidence(payload.get("confidence")),
@@ -260,6 +265,10 @@ def _metadata_schema() -> dict[str, Any]:
                 "enum": ["crypto", "stock", "etf", "index", "commodity", "forex", "unknown", None],
             },
             "instrument_type": {"type": ["string", "null"]},
+            "product_form": {
+                "type": ["string", "null"],
+                "enum": ["cash", "derivative", None],
+            },
             "exchange": {"type": ["string", "null"]},
             "interval": {"type": ["string", "null"], "enum": ["1h", "4h", "1d", "3d", "1w", None]},
             "visible_start_time": {"type": ["string", "null"]},
@@ -282,6 +291,7 @@ def _metadata_schema() -> dict[str, Any]:
             "symbol",
             "asset_class",
             "instrument_type",
+            "product_form",
             "exchange",
             "interval",
             "visible_start_time",

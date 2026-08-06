@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from datetime import datetime
 
-from app.domain.enums import CandleInterval, DistanceMetric, SearchProfile
+from app.domain.enums import CandleInterval, DistanceMetric, ProductForm, SearchProfile
 
 
 SUPPORTED_WINDOW_SIZES = (12, 24, 48, 72, 96, 120, 144)
@@ -49,6 +49,9 @@ class SearchOptions:
     distance_metric: DistanceMetric = DistanceMetric.L2
     candidate_intervals: tuple[CandleInterval, ...] = ()
     market_types: tuple[str, ...] = ()
+    asset_classes: tuple[str, ...] = ()
+    instrument_types: tuple[str, ...] = ()
+    product_forms: tuple[ProductForm, ...] = ()
     include_symbols: tuple[str, ...] = ()
     start_time_from: datetime | None = None
     end_time_to: datetime | None = None
@@ -68,9 +71,23 @@ class WindowFeature:
 
 
 @dataclass(frozen=True)
+class CandidateListing:
+    listing_id: str
+    symbol: str
+    display_name: str
+    asset_class: str
+    exchange: str | None
+    market_type: str | None
+    instrument_type: str | None
+    product_form: ProductForm
+    data_provider: str | None = None
+    currency: str | None = None
+
+
+@dataclass(frozen=True)
 class CandidateSegment:
     candidate_id: str
-    symbol: str
+    listing: CandidateListing
     interval: CandleInterval
     search_profile: SearchProfile
     window_size: int
@@ -78,7 +95,6 @@ class CandidateSegment:
     end_time: datetime
     vector_distance: float
     candles: list[Candle]
-    market_type: str | None = None
     price_change_pct: float | None = None
     volatility: float | None = None
     avg_quote_volume: float | None = None
@@ -86,3 +102,11 @@ class CandidateSegment:
     total_quote_volume: float | None = None
     volume_spike_ratio: float | None = None
     volume_trend_slope: float | None = None
+
+    @property
+    def symbol(self) -> str:
+        return self.listing.symbol
+
+    @property
+    def market_type(self) -> str | None:
+        return self.listing.market_type

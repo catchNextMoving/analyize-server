@@ -61,7 +61,8 @@ image: image/jpeg 또는 image/png
     "symbol": "BTCUSDT",
     "exchange": "BINANCE",
     "timeframe": "1h",
-    "instrumentType": "perpetual",
+    "instrumentType": "perpetual_future",
+    "productForm": "derivative",
     "dataProvider": "binance",
     "pointCount": 48,
     "extractionConfidence": 1.0,
@@ -76,6 +77,9 @@ image: image/jpeg 또는 image/png
     "symbol": "BTCUSDT",
     "timeframe": "1h",
     "market_type": "USD_M_FUTURES",
+    "assetClass": "crypto",
+    "instrumentType": "perpetual_future",
+    "productForm": "derivative",
     "rangeStart": "2024-01-01T00:00:00Z",
     "rangeEnd": "2024-01-03T00:00:00Z",
     "querySource": "db_ohlcv",
@@ -108,7 +112,7 @@ SSE chart-search 발행
 {
   "sourceChart": {
     "sourceType": "image",
-    "assetClass": "stock",
+    "assetClass": "equity",
     "instrumentName": "온코닉테라퓨틱스",
     "symbol": null,
     "exchange": "KRX",
@@ -118,6 +122,7 @@ SSE chart-search 발행
       "end_time": "2026-08-06T00:00:00+09:00"
     },
     "instrumentType": "common_stock",
+    "productForm": "cash",
     "chartType": "candlestick",
     "confidence": 0.9,
     "visibleTimeTicks": ["25/08/07", "10/01", "08/06"],
@@ -165,11 +170,17 @@ Content-Type: application/json
       {
         "rank": 1,
         "similarityScore": 0.38,
-        "market": {
+        "candidateListing": {
           "listingId": "binance-perp-btcusdt",
           "symbol": "BTCUSDT",
           "displayName": "BTCUSDT",
-          "timeframe": "1h"
+          "assetClass": "crypto",
+          "exchange": "BINANCE",
+          "marketType": "USD_M_FUTURES",
+          "instrumentType": "perpetual_future",
+          "productForm": "derivative",
+          "dataProvider": "binance",
+          "currency": null
         },
         "chartTarget": {
           "listingId": "binance-perp-btcusdt",
@@ -246,7 +257,9 @@ Spring은 이를 프론트의 `NEEDS_INPUT` 상태로 매핑할 수 있다.
 
 ## 5. Listing ID
 
-`listingId`는 Spring market catalog 포맷을 사용한다.
+각 결과의 정식 식별자는 `candidateListing`이다. 검색과 랭킹은 매칭된 후보의 이 객체를 응답까지 그대로 보존하며, `sourceChart`의 식별 정보를 복사하거나 응답 조립 단계에서 Binance 기본값을 만들지 않는다. `chartTarget.listingId`는 반드시 `candidateListing.listingId`와 같아야 한다.
+
+현재 Binance catalog의 listing ID 예시는 다음과 같다.
 
 ```text
 USD_M_FUTURES  -> binance-perp-btcusdt
@@ -254,7 +267,7 @@ SPOT           -> binance-spot-btcusdt
 COIN_M_FUTURES -> binance-coinm-perp-btcusd
 ```
 
-현재 검색엔진 서버의 기본 Binance futures 결과는 `binance-perp-btcusdt` 형태로 반환된다.
+향후 주식, ETF, 원자재 등 다른 corpus는 후보 catalog에서 자체적인 안정적 listing ID를 제공해야 한다.
 
 ## 6. 기존 호환 Endpoint
 
