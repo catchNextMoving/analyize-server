@@ -222,13 +222,15 @@ ImageExtractionQuality
 - quality_score
 ```
 
-포인트가 전혀 없으면 `image_candle_extraction_failed`로 종료한다. 품질이 낮지만 일부 포인트가 있으면 warning을 포함해 반환하고, 검색 파이프라인은 요청 source 상황에 따라 tail patch 또는 fallback 사용 여부를 결정한다.
+포인트가 전혀 없으면 `image_candle_extraction_failed`로 종료한다. 보간 후 target point 수가 모두 채워졌더라도 직접 검출 coverage가 낮으면 낮은 품질로 판정한다. 품질이 낮지만 일부 포인트가 있으면 warning을 포함해 반환하고, 검색 파이프라인은 요청 source 상황에 따라 tail patch 또는 fallback 사용 여부를 결정한다.
 
-현재 1차 구현은 모바일 다크 차트 기준으로 chart 영역을 crop하고, 초록/빨강 candle 색상 mask를 target window bin으로 나눠 normalized 구조 point를 만든다. 빈 bin은 주변 feature point로 보간한다. contour 기반 candle 분리는 보조 fallback으로 유지한다.
+`ChartRegionDetector`는 candle 추출 전에 가격 panel 경계를 먼저 결정한다. 세로형 모바일 화면에서는 반복되는 긴 세로 grid line을 이용해 가격 panel의 상·하단과 우측 가격축 경계를 찾고, 구조적 검출이 실패할 때만 화면 비율 및 색상 전경 기반 fallback을 사용한다. 이 단계에서 거래량 panel을 가격 chart에서 분리하므로 저점 candle이 crop 하단에서 잘리는 것을 방지한다.
+
+`ImageShapeExtractor`는 검출된 가격 panel 안에서 candle 색상 mask를 target window bin으로 나눠 normalized 구조 point를 만든다. chart 상단 지표 범례 band, 가로 overlay, 우측 가격축을 제거하고, monochrome fallback에서는 같은 x 위치에 세로로 반복되는 고밀도 사각형 UI를 floating control로 판단해 제외한다. 빈 bin은 주변 feature point로 보간하되, 품질 점수는 최종 point 수가 아니라 직접 검출된 bin 비율, wick 증거 비율, chart region confidence, 출력 coverage를 함께 사용한다. contour 기반 candle 분리는 보조 fallback으로 유지한다.
 
 요청이 `search_options.window_size`를 명시하면 image fallback도 해당 window size를 그대로 사용한다. 요청이 window size를 생략하면 extractor가 먼저 이미지 내 candle 후보 수를 추정한 뒤, 지원 window size인 `12, 24, 48, 72, 96, 120, 144` 중 가장 가까운 값으로 최종 feature point를 리샘플한다. 따라서 image fallback은 더 이상 기본적으로 48개 point에 고정되지 않는다.
 
-실제 운영 품질을 위해서는 테마별 색상 threshold, chart 영역 자동 탐지, 지표선/오버레이 제거, 흑백 candle 대응을 추가로 보강해야 한다.
+추가 운영 보강 항목은 증권사별 panel layout 및 candle 색상 threshold 회귀 fixture 확장이다.
 
 ## 6. Local OCR Metadata Smoke Test
 

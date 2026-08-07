@@ -1,8 +1,11 @@
+from pathlib import Path
+
 import pytest
 
 from app.domain.enums import CandleInterval
 from app.features.chart_image import ExtractedChartMetadata, ImageShapeExtractor
 from app.features import chart_shape
+from app.features.chart_region import detect_chart_region
 from app.schemas.analysis import DateRange
 
 
@@ -140,6 +143,64 @@ def test_image_shape_extractor_falls_back_to_monochrome_candles() -> None:
     assert result.quality.quality_score >= 0.9
 
 
+def test_mobile_stock_chart_keeps_low_left_edge_and_excludes_floating_controls() -> None:
+    image = _draw_mobile_stock_chart()
+
+    region = detect_chart_region(cv2, np, image, target_window_size=72)
+    result = ImageShapeExtractor().extract_shape_points(
+        metadata=_metadata(),
+        image_bytes=_encode_jpeg(image),
+        target_window_size=72,
+    )
+
+    assert region.method == "grid_price_panel"
+    assert region.region.y_start <= 445
+    assert region.region.y_end >= 1_005
+    assert len(result.points) == 72
+    assert result.points[0].price_level < 0.5
+    assert np.mean([point.price_level for point in result.points[:8]]) < np.mean(
+        [point.price_level for point in result.points[24:52]]
+    )
+    assert result.quality.body_detection_ratio >= 0.7
+
+
+@pytest.mark.skipif(
+    not Path("testImg/stock_test1.jpg").exists(),
+    reason="local stock chart regression image is not available",
+)
+def test_local_stock_test1_starts_from_low_price_region() -> None:
+    image_path = Path("testImg/stock_test1.jpg")
+    image = cv2.imread(str(image_path))
+
+    region = detect_chart_region(cv2, np, image, target_window_size=72)
+    result = ImageShapeExtractor().extract_shape_points(
+        metadata=_metadata(),
+        image_bytes=image_path.read_bytes(),
+        target_window_size=72,
+    )
+
+    assert region.region.y_end >= image.shape[0] * 0.70
+    assert len(result.points) == 72
+    assert max(point.price_level for point in result.points[:8]) < 0.4
+    assert np.mean([point.price_level for point in result.points[:8]]) < np.mean(
+        [point.price_level for point in result.points[20:55]]
+    )
+
+
+def test_monochrome_floating_button_group_is_removed_without_erasing_candle() -> None:
+    dark_mask = np.zeros((300, 300), dtype=np.uint8)
+    candle_mask = np.zeros_like(dark_mask)
+    for y in (50, 100, 150):
+        cv2.rectangle(dark_mask, (20, y), (59, y + 39), 255, -1)
+        cv2.rectangle(candle_mask, (20, y), (59, y + 39), 255, -1)
+    cv2.line(candle_mask, (220, 80), (220, 230), 255, 2)
+
+    cleaned = chart_shape._remove_floating_ui_components(cv2, np, candle_mask, dark_mask)
+
+    assert cv2.countNonZero(cleaned[45:195, 15:65]) == 0
+    assert cv2.countNonZero(cleaned[80:231, 218:223]) > 0
+
+
 def _draw_colored_candles(image, count: int) -> None:
     height, width = image.shape[:2]
     x_start = int(width * 0.12)
@@ -168,6 +229,55 @@ def _draw_monochrome_candles(image, count: int) -> None:
         color = (30, 30, 30)
         cv2.line(image, (center_x, wick_top), (center_x, wick_bottom), color, 2)
         cv2.rectangle(image, (center_x - 4, body_top), (center_x + 4, body_bottom), color, -1)
+
+
+def _draw_mobile_stock_chart():
+    height, width = 1_404, 648
+    image = np.full((height, width, 3), 252, dtype=np.uint8)
+    plot_left, plot_right = 0, 560
+    plot_top, plot_bottom = 443, 1_012
+
+    cv2.rectangle(image, (0, 90), (220, 135), (30, 30, 220), -1)
+    cv2.rectangle(image, (0, 335), (width - 1, 338), (205, 205, 205), -1)
+    for x in (0, 88, 178, 268, 358, 448, 540):
+        cv2.line(image, (x, plot_top), (x, plot_bottom), (210, 210, 210), 1)
+    for y in (plot_top, 590, 765, 940, plot_bottom):
+        cv2.line(image, (plot_left, y), (plot_right, y), (205, 205, 205), 1)
+
+    legend_colors = ((70, 180, 70), (50, 50, 220), (210, 70, 180), (20, 170, 230))
+    for index, color in enumerate(legend_colors):
+        cv2.rectangle(image, (6 + index * 34, plot_top + 8), (15 + index * 34, plot_top + 18), color, -1)
+
+    for y in (602, 658, 714):
+        cv2.rectangle(image, (16, y), (63, y + 47), (125, 125, 125), -1)
+        cv2.circle(image, (39, y + 23), 10, (235, 235, 235), 2)
+
+    prices: list[float] = []
+    for index in range(72):
+        if index < 18:
+            price = 0.08 + (index / 18) * 0.58
+        elif index < 38:
+            price = 0.62 + ((index % 7) - 3) * 0.025
+        elif index < 48:
+            price = 0.72 + (index - 38) * 0.018
+        else:
+            price = 0.86 - ((index - 48) / 23) * 0.62
+        prices.append(price)
+
+    for index, price in enumerate(prices):
+        center_x = 4 + int(index * ((plot_right - 12) / 71))
+        center_y = plot_bottom - 18 - int(price * (plot_bottom - plot_top - 55))
+        bullish = index == 0 or price >= prices[index - 1]
+        color = (70, 190, 70) if bullish else (60, 60, 220)
+        cv2.line(image, (center_x, center_y - 10), (center_x, center_y + 11), color, 1)
+        cv2.rectangle(image, (center_x - 2, center_y - 4), (center_x + 2, center_y + 5), color, -1)
+
+    cv2.line(image, (0, 1_065), (560, 1_065), (185, 185, 185), 2)
+    for index in range(30):
+        x = index * 18
+        bar_height = 12 + (index % 8) * 5
+        cv2.line(image, (x, 1_150), (x, 1_150 - bar_height), (60, 60, 220), 2)
+    return image
 
 
 def _encode_jpeg(image) -> bytes:
