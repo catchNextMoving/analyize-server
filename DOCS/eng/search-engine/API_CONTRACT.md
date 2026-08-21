@@ -76,6 +76,7 @@ Minimum image request:
       "symbol_mode": "ANY_SYMBOL",
       "asset_scope": "ANY_ASSET_CLASS",
       "instrument_type_scope": "ANY",
+      "product_form_scope": "ANY",
       "start_time_from": null,
       "end_time_to": null,
       "exclude_symbols": [],
@@ -128,6 +129,8 @@ interval         optional if metadata extraction can find it from image
 date_range       optional if metadata extraction can infer it from image ticks
 ```
 
+Intervals `5m`, `15m`, and `30m` support only Binance `BTCUSDT` and `ETHUSDT` for `SPOT` and `USD_M_FUTURES`.
+
 ## 3. Search Filters
 
 Currently supported filters:
@@ -138,6 +141,7 @@ timeframe_mode          ANY_TIMEFRAME, EXACT_TIMEFRAME, SAME_TIME_UNIT
 symbol_mode             ANY_SYMBOL, SAME_SYMBOL_ONLY
 asset_scope             ANY_ASSET_CLASS, SAME_ASSET_CLASS
 instrument_type_scope   ANY, SAME_INSTRUMENT_TYPE
+product_form_scope      ANY, SAME_PRODUCT_FORM
 start_time_from         candidate window_start_time must be >= this timestamp
 end_time_to             candidate window_end_time must be <= this timestamp
 exclude_symbols         uppercase symbols to exclude from candidates
@@ -161,7 +165,7 @@ timeframe_mode = EXACT_TIMEFRAME
   Search only candidates with the same interval as the query chart.
 
 timeframe_mode = SAME_TIME_UNIT
-  Search only candidates with the same time unit as the query chart. 1h/4h are hour, 1d/3d are day, and 1w is week.
+  Search only candidates with the same time unit as the query chart. 5m/15m/30m are minute, 1h/4h are hour, 1d/3d are day, and 1w is week.
 
 symbol_mode = SAME_SYMBOL_ONLY
   Search only candidates whose symbol matches the symbol identified from the query chart.
@@ -170,10 +174,15 @@ asset_scope = SAME_ASSET_CLASS
   Search only candidates in the same asset class as the query chart. The current corpus is crypto, so crypto queries are treated as already constrained to the same asset class.
 
 instrument_type_scope = SAME_INSTRUMENT_TYPE
-  Search only candidates in the same instrument type as the query chart. The current implementation derives this from market_types as SPOT or futures markets (USD_M_FUTURES, COIN_M_FUTURES).
+  Search only candidates with the exact instrument type, such as common_stock, spot_pair, or perpetual_future.
+
+product_form_scope = SAME_PRODUCT_FORM
+  Search candidates in the same coarse cash/derivative family. A common stock and a cryptocurrency spot pair are both cash products and may match when asset_scope is ANY_ASSET_CLASS. A perpetual future is a derivative and is excluded from that search.
 ```
 
-If metadata required for a selected restriction cannot be identified, the server must not silently widen to an unrestricted search. It returns `needs_clarification` with `missing_fields`. For example, `SAME_SYMBOL_ONLY` without a symbol asks for `symbol`, and `SAME_INSTRUMENT_TYPE` without an instrument type asks for `instrument_type`.
+`assetClass`, `instrumentType`, and `productForm` are independent axes. `equity/common_stock/cash`, `crypto/spot_pair/cash`, and `crypto/perpetual_future/derivative` are representative combinations.
+
+If metadata required for a selected restriction cannot be identified, the server must not silently widen to an unrestricted search. It returns `needs_clarification` with `missing_fields`. For example, `SAME_SYMBOL_ONLY` without a symbol asks for `symbol`, `SAME_INSTRUMENT_TYPE` without an exact type asks for `instrument_type`, and `SAME_PRODUCT_FORM` without cash/derivative classification asks for `product_form`.
 
 Spring and frontend should treat these names and meanings as stable for MVP integration.
 
@@ -222,7 +231,8 @@ Input pattern response:
     "symbol": "BTCUSDT",
     "exchange": "BINANCE",
     "timeframe": "1h",
-    "instrumentType": "perpetual",
+    "instrumentType": "perpetual_future",
+    "productForm": "derivative",
     "dataProvider": "binance",
     "pointCount": 48,
     "extractionConfidence": 1.0,
@@ -251,11 +261,11 @@ Input pattern response:
 }
 ```
 
-`input_pattern.points` are for frontend display. `search_context` is required for `/searches/results`; the Search Engine Server uses `search_context.featureVector` and does not reconstruct search features from `input_pattern.points`. `request_id`, `searchProfile`, `distanceMetric`, and `windowSize` must match between `search_context` and the request `search_options`.
+`input_pattern.points` are for frontend display. `search_context` is required for `/searches/results`; the Search Engine Server uses `search_context.featureVector` and does not reconstruct search features from `input_pattern.points`. `request_id`, `searchProfile`, `distanceMetric`, and `windowSize` must match between `search_context` and the request `search_options`. `search_context.featureVersion` must also match the current Search Engine Server feature version.
 
 `input_pattern.extractionMethod` is the frontend-facing data provenance field. New clients should use it to show whether the pattern came from stored DB candles or image fallback. The existing internal search contract, `search_context.querySource`, remains unchanged.
 
-`assetClass`, `market`, `exchange`, `instrumentType`, and `listingId` are resolved from the `market_symbol` catalog when possible. For example, even when the image source is TradingView, `BTCUSDT` resolves to the Binance crypto catalog market and returns `assetClass=crypto`, `exchange=BINANCE`. Base-only symbols such as `BTC` are normalized from catalog candidates. Without an explicit hint, quote priority is `USDT > USDC > USD > FDUSD > BUSD > BTC > ETH`.
+`assetClass`, `market`, `exchange`, `instrumentType`, and `listingId` are resolved from the `market_symbol` catalog when possible. For example, even when the image source is TradingView, `BTCUSDT` resolves to the Binance crypto catalog market and returns `assetClass=crypto`, `exchange=BINANCE`. Base-only symbols such as `BTC` are normalized from catalog candidates. Without an explicit hint, quote priority is `USDT > USDC > USD > FDUSD > BUSD > BTC > ETH`. Catalog `exchange` and `market_type` values are nullable for external instruments. The resolver preserves unresolved values instead of inventing a Binance identity; the Binance fallback is applied only when the symbol itself provides a recognized cryptocurrency market identity.
 
 Search results response:
 
@@ -271,11 +281,17 @@ Search results response:
       {
         "rank": 1,
         "similarityScore": 0.38,
-        "market": {
+        "candidateListing": {
           "listingId": "binance-perp-btcusdt",
           "symbol": "BTCUSDT",
           "displayName": "BTCUSDT",
-          "timeframe": "1h"
+          "assetClass": "crypto",
+          "exchange": "BINANCE",
+          "marketType": "USD_M_FUTURES",
+          "instrumentType": "perpetual_future",
+          "productForm": "derivative",
+          "dataProvider": "binance",
+          "currency": null
         },
         "chartTarget": {
           "listingId": "binance-perp-btcusdt",
@@ -315,7 +331,7 @@ Zero-result progressive responses are not treated as failures:
 }
 ```
 
-`feature_version` must match the DB feature table version. The current version is:
+`feature_version` must match the DB feature table version. For progressive requests, `/searches/results` rejects a stale or incompatible `search_context.featureVersion` with `status=invalid_request` before candidate search. The current version is:
 
 ```text
 chart-window-v1

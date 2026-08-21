@@ -76,6 +76,7 @@ body:
       "symbol_mode": "ANY_SYMBOL",
       "asset_scope": "ANY_ASSET_CLASS",
       "instrument_type_scope": "ANY",
+      "product_form_scope": "ANY",
       "start_time_from": null,
       "end_time_to": null,
       "exclude_symbols": [],
@@ -128,6 +129,8 @@ interval         이미지 metadata extraction으로 찾을 수 있으면 생략
 date_range       이미지 tick에서 추정할 수 있으면 생략 가능
 ```
 
+`5m`, `15m`, `30m`은 Binance `BTCUSDT`, `ETHUSDT`의 `SPOT`, `USD_M_FUTURES`만 지원한다.
+
 ## 3. 검색 필터
 
 현재 지원하는 필터:
@@ -138,6 +141,7 @@ timeframe_mode          ANY_TIMEFRAME, EXACT_TIMEFRAME, SAME_TIME_UNIT
 symbol_mode             ANY_SYMBOL, SAME_SYMBOL_ONLY
 asset_scope             ANY_ASSET_CLASS, SAME_ASSET_CLASS
 instrument_type_scope   ANY, SAME_INSTRUMENT_TYPE
+product_form_scope      ANY, SAME_PRODUCT_FORM
 start_time_from         candidate window_start_time이 이 timestamp 이상이어야 함
 end_time_to             candidate window_end_time이 이 timestamp 이하여야 함
 exclude_symbols         candidate에서 제외할 대문자 symbol 목록
@@ -161,7 +165,7 @@ timeframe_mode = EXACT_TIMEFRAME
   query 차트와 동일한 interval 후보만 검색한다.
 
 timeframe_mode = SAME_TIME_UNIT
-  query 차트와 같은 시간 단위 후보만 검색한다. 1h/4h는 hour, 1d/3d는 day, 1w는 week 단위로 묶는다.
+  query 차트와 같은 시간 단위 후보만 검색한다. 5m/15m/30m는 minute, 1h/4h는 hour, 1d/3d는 day, 1w는 week 단위로 묶는다.
 
 symbol_mode = SAME_SYMBOL_ONLY
   query 차트에서 식별한 symbol과 같은 symbol 후보만 검색한다.
@@ -170,10 +174,15 @@ asset_scope = SAME_ASSET_CLASS
   query 차트와 같은 자산군 후보만 검색한다. 현재 검색엔진 corpus는 crypto 기준이므로 crypto query에서는 추가 축소 없이 같은 자산군으로 취급한다.
 
 instrument_type_scope = SAME_INSTRUMENT_TYPE
-  query 차트와 같은 상품 유형 후보만 검색한다. 현재는 market_types에서 SPOT 또는 futures 계열(USD_M_FUTURES, COIN_M_FUTURES)을 식별해 적용한다.
+  common_stock, spot_pair, perpetual_future 같은 정확한 상품 유형이 같은 후보만 검색한다.
+
+product_form_scope = SAME_PRODUCT_FORM
+  현물성(cash)/파생(derivative) 상위 분류가 같은 후보를 검색한다. asset_scope가 ANY_ASSET_CLASS이면 보통주와 가상화폐 현물쌍은 둘 다 cash이므로 함께 검색할 수 있고, 무기한선물은 derivative이므로 제외된다.
 ```
 
-위 제한 조건에 필요한 query metadata를 식별하지 못하면 조용히 전체 검색으로 넓히지 않는다. 서버는 `needs_clarification`과 `missing_fields`를 반환한다. 예를 들어 `SAME_SYMBOL_ONLY`인데 symbol을 모르면 `symbol`, `SAME_INSTRUMENT_TYPE`인데 상품 유형을 모르면 `instrument_type`을 요청한다.
+`assetClass`, `instrumentType`, `productForm`은 서로 독립된 분류축이다. 대표 조합은 `equity/common_stock/cash`, `crypto/spot_pair/cash`, `crypto/perpetual_future/derivative`다.
+
+위 제한 조건에 필요한 query metadata를 식별하지 못하면 조용히 전체 검색으로 넓히지 않는다. 서버는 `needs_clarification`과 `missing_fields`를 반환한다. 예를 들어 `SAME_SYMBOL_ONLY`인데 symbol을 모르면 `symbol`, `SAME_INSTRUMENT_TYPE`인데 정확한 상품 유형을 모르면 `instrument_type`, `SAME_PRODUCT_FORM`인데 현물·파생 구분을 모르면 `product_form`을 요청한다.
 
 Spring과 프론트엔드는 MVP 연동에서 위 필드명과 의미를 고정 계약으로 취급한다.
 
@@ -222,7 +231,8 @@ Spring과 프론트엔드는 MVP 연동에서 위 필드명과 의미를 고정 
     "symbol": "BTCUSDT",
     "exchange": "BINANCE",
     "timeframe": "1h",
-    "instrumentType": "perpetual",
+    "instrumentType": "perpetual_future",
+    "productForm": "derivative",
     "dataProvider": "binance",
     "pointCount": 48,
     "extractionConfidence": 1.0,
@@ -251,11 +261,11 @@ Spring과 프론트엔드는 MVP 연동에서 위 필드명과 의미를 고정 
 }
 ```
 
-`input_pattern.points`는 프론트 표시용이다. `/searches/results`에서 `search_context`는 필수이며, 검색엔진 서버는 `search_context.featureVector`를 사용한다. `input_pattern.points`만으로 검색 feature를 재구성하지 않는다. `request_id`, `searchProfile`, `distanceMetric`, `windowSize`는 `search_context`와 요청 `search_options`가 서로 일치해야 한다.
+`input_pattern.points`는 프론트 표시용이다. `/searches/results`에서 `search_context`는 필수이며, 검색엔진 서버는 `search_context.featureVector`를 사용한다. `input_pattern.points`만으로 검색 feature를 재구성하지 않는다. `request_id`, `searchProfile`, `distanceMetric`, `windowSize`는 `search_context`와 요청 `search_options`가 서로 일치해야 한다. `search_context.featureVersion`도 현재 검색엔진 서버의 feature version과 일치해야 한다.
 
 `input_pattern.extractionMethod`는 프론트 표시용 데이터 출처다. 새 클라이언트는 이 값을 사용해 사용자에게 DB 원본 데이터 기반인지 이미지 fallback 기반인지 표시한다. 기존 내부 검색 계약인 `search_context.querySource`는 그대로 유지한다.
 
-`assetClass`, `market`, `exchange`, `instrumentType`, `listingId`는 가능한 경우 `market_symbol` catalog 기준으로 결정한다. 예를 들어 이미지 source가 TradingView여도 `BTCUSDT`가 catalog에서 Binance crypto market으로 확인되면 `assetClass=crypto`, `exchange=BINANCE`로 반환한다. `BTC`처럼 quote asset이 없는 base symbol은 catalog 후보를 조회해 보정하며, 명시 힌트가 없으면 기본 quote 우선순위는 `USDT > USDC > USD > FDUSD > BUSD > BTC > ETH`다.
+`assetClass`, `market`, `exchange`, `instrumentType`, `listingId`는 가능한 경우 `market_symbol` catalog 기준으로 결정한다. 예를 들어 이미지 source가 TradingView여도 `BTCUSDT`가 catalog에서 Binance crypto market으로 확인되면 `assetClass=crypto`, `exchange=BINANCE`로 반환한다. `BTC`처럼 quote asset이 없는 base symbol은 catalog 후보를 조회해 보정하며, 명시 힌트가 없으면 기본 quote 우선순위는 `USDT > USDC > USD > FDUSD > BUSD > BTC > ETH`다. 외부 종목의 catalog `exchange`, `market_type`은 nullable이다. 해석할 수 없는 값은 nullable 상태로 유지하며 임의의 Binance identity를 만들지 않는다. 심볼 자체에서 지원되는 가상화폐 market identity를 확인할 수 있을 때만 Binance fallback을 적용한다.
 
 검색 결과 응답:
 
@@ -271,11 +281,17 @@ Spring과 프론트엔드는 MVP 연동에서 위 필드명과 의미를 고정 
       {
         "rank": 1,
         "similarityScore": 0.38,
-        "market": {
+        "candidateListing": {
           "listingId": "binance-perp-btcusdt",
           "symbol": "BTCUSDT",
           "displayName": "BTCUSDT",
-          "timeframe": "1h"
+          "assetClass": "crypto",
+          "exchange": "BINANCE",
+          "marketType": "USD_M_FUTURES",
+          "instrumentType": "perpetual_future",
+          "productForm": "derivative",
+          "dataProvider": "binance",
+          "currency": null
         },
         "chartTarget": {
           "listingId": "binance-perp-btcusdt",
@@ -315,7 +331,7 @@ Spring과 프론트엔드는 MVP 연동에서 위 필드명과 의미를 고정 
 }
 ```
 
-`feature_version`은 DB feature table의 version과 반드시 일치해야 한다. 현재 version은 아래와 같다.
+`feature_version`은 DB feature table의 version과 반드시 일치해야 한다. Progressive 요청에서는 오래됐거나 호환되지 않는 `search_context.featureVersion`을 `/searches/results`가 후보 검색 전에 `status=invalid_request`로 거절한다. 현재 version은 아래와 같다.
 
 ```text
 chart-window-v1

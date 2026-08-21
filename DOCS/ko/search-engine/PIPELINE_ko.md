@@ -42,7 +42,7 @@ confidence
 uncertain_fields
 ```
 
-현재 검색 파이프라인의 metadata extractor는 환경변수 선택을 사용하지 않고 `local_ocr`로 고정한다.
+검색 파이프라인의 metadata extractor는 `METADATA_EXTRACTOR_BACKEND`로 선택한다. 안전한 기본값은 `local_ocr`다.
 
 ```text
 local_ocr
@@ -50,16 +50,25 @@ local_ocr
   - OpenCV로 이미지 decode/debug crop 생성
   - RapidOCR ONNX runtime으로 symbol, interval, x축 tick 텍스트 OCR
   - rule parser로 date_range 추정
+
+hybrid
+  - local_ocr 결과에 누락 필드가 있을 때만 OpenAI vision 호출
+  - OPENAI_API_KEY가 없으면 local_ocr로 안전하게 동작
+  - 이미지 외부 전송에 대한 서비스 정책과 사용자 동의가 마련된 경우에만 사용
+
+openai
+  - local_ocr 결과를 fallback으로 사용하고 OpenAI vision으로 누락 source metadata 보완
+  - OPENAI_API_KEY 필수
 ```
 
-OpenAI vision metadata extractor 구현은 남아 있지만 현재 런타임에서는 선택하지 않는다. `METADATA_EXTRACTOR_BACKEND` 값은 하위 호환용 설정으로만 남아 있으며 metadata extractor 선택에는 영향을 주지 않는다.
+OpenAI vision prompt는 가상화폐뿐 아니라 주식, ETF, 지수, 원자재, 외환 원본 차트를 지원하며, 원본 종목명과 자산군을 가상화폐 symbol로 변환하지 않는다.
 
 로컬 OCR 원칙:
 
 ```text
 request/UI 구조화 값과 prompt/filename hint를 먼저 신뢰한다.
 이미지에서 읽어야 하는 필드가 남아 있으면 local OCR로 보완한다.
-필수 metadata가 부족하면 검색을 진행하지 않고 needs_clarification을 반환한다.
+필수 metadata가 부족해도 이미지 형상 추출이 가능하면 image_extracted 검색을 진행한다.
 ```
 
 서버 구현:
@@ -70,15 +79,15 @@ ChartMetadataExtractor
   - request field > filename/prompt hint 순서로 보완
 
 OpenAIChartMetadataExtractor
-  - 현재 런타임에서는 사용하지 않음
+  - hybrid/openai backend에서 원본 종목명, 자산군, interval, 날짜 범위를 보완
 
 LocalChartMetadataExtractor
-  - 현재 런타임에서 항상 사용
+  - 모든 metadata backend의 로컬 우선 단계
   - request field > filename/prompt hint > OCR 결과 순서로 보완
   - x축 tick 위치를 선형 보간해 visible date range 추정
 ```
 
-메타데이터가 부족하면 검색을 진행하지 않고 `needs_clarification`을 반환한다.
+이미지가 없거나 선택한 검색 범위가 누락 metadata를 실제로 요구할 때만 `needs_clarification`을 반환한다.
 
 ```text
 missing_fields:
@@ -114,6 +123,7 @@ filters
   symbol_mode
   asset_scope
   instrument_type_scope
+  product_form_scope
   exclude_symbols
   start_time_from
   end_time_to
@@ -212,13 +222,22 @@ ImageExtractionQuality
 - quality_score
 ```
 
-포인트가 전혀 없으면 `image_candle_extraction_failed`로 종료한다. 품질이 낮지만 일부 포인트가 있으면 warning을 포함해 반환하고, 검색 파이프라인은 요청 source 상황에 따라 tail patch 또는 fallback 사용 여부를 결정한다.
+포인트가 전혀 없으면 `image_candle_extraction_failed`로 종료한다. 보간 후 target point 수가 모두 채워졌더라도 직접 검출 coverage가 낮으면 낮은 품질로 판정한다. 품질이 낮지만 일부 포인트가 있으면 warning을 포함해 반환하고, 검색 파이프라인은 요청 source 상황에 따라 tail patch 또는 fallback 사용 여부를 결정한다.
 
-현재 1차 구현은 모바일 다크 차트 기준으로 chart 영역을 crop하고, 초록/빨강 candle 색상 mask를 target window bin으로 나눠 normalized 구조 point를 만든다. 빈 bin은 주변 feature point로 보간한다. contour 기반 candle 분리는 보조 fallback으로 유지한다.
+`ChartRegionDetector`는 candle 추출 전에 가격 panel 경계를 먼저 결정한다. 세로형 모바일 화면에서는 반복되는 긴 세로 grid line을 이용해 가격 panel의 상·하단과 우측 가격축 경계를 찾고, 구조적 검출이 실패할 때만 화면 비율 및 색상 전경 기반 fallback을 사용한다. 이 단계에서 거래량 panel을 가격 chart에서 분리하므로 저점 candle이 crop 하단에서 잘리는 것을 방지한다.
 
-요청이 `search_options.window_size`를 명시하면 image fallback도 해당 window size를 그대로 사용한다. 요청이 window size를 생략하면 extractor가 먼저 이미지 내 candle 후보 수를 추정한 뒤, 지원 window size인 `12, 24, 48, 72, 96, 120, 144` 중 가장 가까운 값으로 최종 feature point를 리샘플한다. 따라서 image fallback은 더 이상 기본적으로 48개 point에 고정되지 않는다.
+`ImageShapeExtractor`는 검출된 가격 panel 안에서 candle 색상 mask를 target window bin으로 나눠 normalized 구조 point를 만든다. chart 상단 지표 범례 band, 가로 overlay, 우측 가격축을 제거하고, monochrome fallback에서는 같은 x 위치에 세로로 반복되는 고밀도 사각형 UI를 floating control로 판단해 제외한다. 빈 bin은 주변 feature point로 보간하되, 품질 점수는 최종 point 수가 아니라 직접 검출된 bin 비율, wick 증거 비율, chart region confidence, 출력 coverage를 함께 사용한다. contour 기반 candle 분리는 보조 fallback으로 유지한다.
 
-실제 운영 품질을 위해서는 테마별 색상 threshold, chart 영역 자동 탐지, 지표선/오버레이 제거, 흑백 candle 대응을 추가로 보강해야 한다.
+요청이 `search_options.window_size`를 명시하면 image fallback도 해당 window size를 그대로 사용한다. 요청이 window size를 생략하면 candle 수는 다음 증거를 결합해 결정한다.
+
+1. 차트 우측 상단의 독립된 candle-count 숫자 badge OCR
+2. 가격 panel의 세로 경계 에너지에서 얻은 x축 반복 주기
+3. interval과 date range에서 계산한 calendar 또는 평일 candle 수
+4. 색상·monochrome 연결요소 기반 pixel 후보 수
+
+badge 값은 날짜 범위와 모순되지 않을 때 최우선으로 사용한다. badge가 없으면 x축 주기와 시간 범위 추정치를 결합하고, 작은 candle이 서로 붙어 연결요소 수가 현저히 작아진 경우에는 연결요소 추정치를 폐기한다. 최종 candle 수는 지원 fixed-window 크기인 `12, 24, 48, 72, 96, 120, 144` 중 가장 가까운 값으로 매핑한다. 단순 이미지 확대는 정보량을 늘리지 않으므로 기본 경로에서 사용하지 않는다.
+
+추가 운영 보강 항목은 증권사별 panel layout 및 candle 색상 threshold 회귀 fixture 확장이다.
 
 ## 6. Local OCR Metadata Smoke Test
 
@@ -246,6 +265,8 @@ visible_time_ticks:
   - 2026-05-1009:00
   - 2026-06-0709:00
 ```
+
+자동 로컬 이미지 회귀 테스트는 Binance 모바일 `1h`, `4h`, `1d` 선택 상태, JPEG 압축본, 국내주식 차트, metadata가 표시되지 않은 라이트 테마 데스크톱 차트를 추가로 검증한다. 시간축 parser는 `9.15M`, `11.3M` 같은 거래량 표기를 명시적으로 제외한다.
 
 endpoint smoke:
 
@@ -291,9 +312,13 @@ missing_fields
 warnings
 ```
 
-`missing_fields`가 비어 있으면 검색 파이프라인에서 DB OHLCV 조회 단계로 넘어갈 수 있다. `low_metadata_confidence`, `partial_date_range`, `missing_chart_metadata` warning이 있으면 사용자 보완 또는 prompt/이미지 품질 보강이 필요하다.
+`symbol + interval + date_range`가 모두 있고 원본 종목이 지원되는 가상화폐이면 DB OHLCV 조회 단계로 넘어간다. 메타데이터가 일부 누락됐거나 원본이 주식 등 외부 자산이어도 이미지 형상 추출에 성공하면 `query_source=image_extracted`로 검색을 계속한다. 외부 catalog의 nullable `exchange`, `market_type`은 Binance로 강제 변환하지 않고 미확정 상태로 유지하며, 심볼에서 지원되는 가상화폐 identity를 확인할 수 있을 때만 Binance fallback을 사용한다. 이미지가 없거나, 검색 범위가 `SAME_SYMBOL_ONLY`, `EXACT_TIMEFRAME`, `SAME_TIME_UNIT`처럼 누락 필드를 실제로 필요로 할 때만 `needs_clarification`을 반환한다.
 
 날짜 구간은 예외적으로 추정값을 허용한다. 이미지에서 봉 interval과 하나 이상의 x축 날짜 tick을 확인할 수 있고, 보이는 candle spacing/count로 좌우 구간을 합리적으로 복원할 수 있으면 `visible_start_time`, `visible_end_time`을 대략 추정한다. 이 경우 `date_range_is_inferred=true`와 `date_range_inference_reason`을 함께 반환한다.
+
+한국 모바일 주식 차트의 `일`/`주` 선택 탭은 각각 `1d`/`1w`로 해석한다. 날짜축의 `YY/MM/DD`, `MM/DD` 형식을 지원하고, 월 순서가 12월에서 1월로 바뀌는 지점에서 연도를 증가시킨다. 고점·저점 주석 날짜가 날짜축으로 섞이지 않도록 동일한 하단 행에 모인 tick만 사용한다.
+
+원본 차트 정보는 `input_pattern.sourceChart`와 `search_context.sourceChart`에 보존한다. `sourceChart`에는 `assetClass`, `instrumentName`, `symbol`, `exchange`, `interval`, `dateRange`, `instrumentType`, `chartType`, `confidence`, `visibleTimeTicks`, `dateRangeIsInferred`가 포함된다. 원본 차트의 symbol과 검색 후보 symbol은 서로 다른 개념이며, 기본 `ANY_SYMBOL` 검색에서 원본 symbol 누락은 차단 사유가 아니다.
 
 차트 이미지에 timezone이 명시되지 않으면 기본 timezone은 `OPENAI_METADATA_TIMEZONE`을 사용한다. 기본값은 `Asia/Seoul`이다. Binance 모바일 앱처럼 날짜축이 `09:00`으로 표시되는 daily candle은 이 기본 timezone을 기준으로 해석한다.
 
@@ -377,6 +402,8 @@ lower_wick_ratio
 144
 ```
 
+단기봉 `5m`, `15m`, `30m` 후보 corpus는 Binance `BTCUSDT`, `ETHUSDT`의 `SPOT`, `USD_M_FUTURES` listing으로 제한한다.
+
 ## 10. 1차 후보 검색
 
 `fixed_window`에서는 window size별 table을 분리한다.
@@ -408,6 +435,7 @@ timeframe_mode
 symbol_mode
 asset_scope
 instrument_type_scope
+product_form_scope
 start_time_from
 end_time_to
 min_avg_quote_volume
@@ -434,10 +462,13 @@ asset_scope = SAME_ASSET_CLASS
 -> query 자산군과 같은 자산군만 검색
 
 instrument_type_scope = SAME_INSTRUMENT_TYPE
--> query 상품 유형과 같은 market_type 계열만 검색
+-> common_stock, spot_pair 같은 정확한 상품 유형이 동일한 후보만 검색
+
+product_form_scope = SAME_PRODUCT_FORM
+-> 현물성(cash)/파생(derivative) 상위 분류가 동일한 후보만 검색
 ```
 
-필요한 query metadata가 없으면 전체 검색으로 넓히지 않고 `needs_clarification`을 반환한다. 현재 `SAME_INSTRUMENT_TYPE`은 query instrument type을 `market_types`에서 식별할 수 있을 때만 적용한다.
+선택한 scope가 요구하는 query metadata가 없으면 전체 검색으로 넓히지 않고 `needs_clarification`을 반환한다. 기본 `ANY_*` scope에서는 이 규칙을 적용하지 않는다. 자산군, 정확한 상품 유형, 현물·파생 product form은 서로 독립된 필터다.
 
 ## 11. 2차 Reranking
 

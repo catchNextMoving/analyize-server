@@ -56,7 +56,32 @@ assistant.contentJson.inputPattern = input_pattern
 emit SSE chart-search
 ```
 
-`input_pattern` is display data. `extractionMethod` is one of `database`, `database_with_image_tail`, or `image_fallback`, meaning stored DB candles, DB candles with an image-patched recent tail, or image-recognition fallback respectively. The frontend should use this field for its data provenance badge. `search_context` is internal data for the later `/results` call. `assetClass`, `market`, `exchange`, and `instrumentType` are resolved from the `market_symbol` catalog when possible. Base-only symbols such as `BTC` are normalized from catalog candidates. Without an explicit hint, quote priority is `USDT > USDC > USD > FDUSD > BUSD > BTC > ETH`.
+`input_pattern` is display data. `extractionMethod` is one of `database`, `database_with_image_tail`, or `image_fallback`, meaning stored DB candles, DB candles with an image-patched recent tail, or image-recognition fallback respectively. The frontend should use this field for its data provenance badge. `search_context` is internal data for the later `/results` call. `assetClass`, `market`, `exchange`, and `instrumentType` are resolved from the `market_symbol` catalog when possible. Base-only symbols such as `BTC` are normalized from catalog candidates. Without an explicit hint, quote priority is `USDT > USDC > USD > FDUSD > BUSD > BTC > ETH`. External catalog rows may have nullable `exchange` or `market_type`; unresolved values remain nullable and do not receive a fabricated Binance identity. Binance fallback is limited to symbols that expose a recognized cryptocurrency market identity.
+
+An external source chart, such as a stock that is absent from the cryptocurrency OHLCV database, still proceeds with `status=ok` and `querySource=image_extracted` when image-shape extraction succeeds. In that case `symbol`, `timeframe`, `rangeStart`, and `rangeEnd` are nullable. Missing values do not require clarification under `ANY_SYMBOL`/`ANY_TIMEFRAME`. The same structured source metadata is included in `input_pattern.sourceChart` and `search_context.sourceChart`.
+
+```json
+{
+  "sourceChart": {
+    "sourceType": "image",
+    "assetClass": "equity",
+    "instrumentName": "Onconic Therapeutics",
+    "symbol": null,
+    "exchange": "KRX",
+    "interval": "1d",
+    "dateRange": {
+      "start_time": "2025-08-07T00:00:00+09:00",
+      "end_time": "2026-08-06T00:00:00+09:00"
+    },
+    "instrumentType": "common_stock",
+    "productForm": "cash",
+    "chartType": "candlestick",
+    "confidence": 0.9,
+    "visibleTimeTicks": ["25/08/07", "10/01", "08/06"],
+    "dateRangeIsInferred": true
+  }
+}
+```
 
 ## 2. Similar Result Search
 
@@ -81,7 +106,7 @@ Request body:
 }
 ```
 
-Spring must pass through the `search_context` returned by `/input-pattern`. `search_context` is required. The Search Engine Server uses `search_context.featureVector` and does not reconstruct search features from `input_pattern.points`. `request_id`, `searchProfile`, `distanceMetric`, and `windowSize` must match between `search_context` and the request `search_options`. When `querySource` is `db_ohlcv`, `rangeStart` and `rangeEnd` let `/results` reload query candles for reranking.
+Spring must pass through the `search_context` returned by `/input-pattern`. `search_context` is required. The Search Engine Server uses `search_context.featureVector` and does not reconstruct search features from `input_pattern.points`. `request_id`, `searchProfile`, `distanceMetric`, and `windowSize` must match between `search_context` and the request `search_options`. `featureVersion` must match the currently deployed Search Engine Server feature version; stale or incompatible contexts return `status=invalid_request` before search. When `querySource` is `db_ohlcv`, `rangeStart` and `rangeEnd` let `/results` reload query candles for reranking.
 
 Response shape:
 
@@ -93,7 +118,36 @@ Response shape:
     "status": "succeeded",
     "resultCount": 20,
     "chartPreviewLimit": 4,
-    "results": []
+    "results": [
+      {
+        "rank": 1,
+        "similarityScore": 0.81,
+        "candidateListing": {
+          "listingId": "binance-spot-btcusdt",
+          "symbol": "BTCUSDT",
+          "displayName": "BTCUSDT",
+          "assetClass": "crypto",
+          "exchange": "BINANCE",
+          "marketType": "SPOT",
+          "instrumentType": "spot_pair",
+          "productForm": "cash",
+          "dataProvider": "binance",
+          "currency": null
+        },
+        "chartTarget": {
+          "listingId": "binance-spot-btcusdt",
+          "timeframe": "1d",
+          "startTime": 1704067200,
+          "endTime": 1704240000,
+          "highlightStartTime": 1704067200,
+          "highlightEndTime": 1704240000
+        },
+        "window": {
+          "startTime": 1704067200,
+          "endTime": 1704240000
+        }
+      }
+    ]
   },
   "warnings": [],
   "missing_fields": []
@@ -153,7 +207,9 @@ Spring may map this to the frontend `NEEDS_INPUT` state.
 
 ## 5. Listing ID
 
-`listingId` uses the Spring market catalog format.
+Each result is identified by `candidateListing`. Search and ranking preserve this object from the matched candidate; they never copy identity fields from `sourceChart` and never invent a Binance default in response assembly. `chartTarget.listingId` must equal `candidateListing.listingId`.
+
+The current Binance catalog uses these listing IDs:
 
 ```text
 USD_M_FUTURES  -> binance-perp-btcusdt
@@ -161,7 +217,7 @@ SPOT           -> binance-spot-btcusdt
 COIN_M_FUTURES -> binance-coinm-perp-btcusd
 ```
 
-The current default Binance futures result is returned as `binance-perp-btcusdt`.
+Future equity, ETF, commodity, and other corpora must provide their own stable listing IDs through the candidate catalog.
 
 ## 6. Backward-Compatible Endpoint
 

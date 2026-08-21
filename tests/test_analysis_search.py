@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.core.config import get_settings
-from app.domain.enums import CandleInterval
+from app.domain.enums import CandleInterval, TimeframeMode
 from app.domain.models import CandleFeaturePoint, SearchOptions, WindowFeature
 from app.features.chart_image import (
     ExtractedChartMetadata,
@@ -21,7 +21,12 @@ from app.repositories.market_symbol import InMemoryMarketSymbolRepository, Marke
 from app.schemas.analysis import AnalysisSearchRequest, DateRange, SearchResultsRequest
 from app.search.candidates import CandidateSearchRepository, FeatureTableNotFoundError, _feature_table_name
 from app.services.ranking_service import RankingService
-from app.services.analysis_service import AnalysisService, _candidate_pool_size, _spring_listing_id
+from app.services.analysis_service import (
+    AnalysisService,
+    _candidate_intervals,
+    _candidate_pool_size,
+    _interval_duration,
+)
 from app.services.market_symbol_resolver import MarketSymbolResolver
 
 
@@ -42,6 +47,126 @@ def test_analysis_search_needs_clarification_when_metadata_is_missing(monkeypatc
     body = response.json()
     assert body["status"] == "needs_clarification"
     assert body["missing_fields"] == ["symbol", "interval", "date_range"]
+
+
+def test_short_intervals_share_minute_time_unit() -> None:
+    assert _candidate_intervals(
+        TimeframeMode.SAME_TIME_UNIT,
+        CandleInterval.FIFTEEN_MINUTES,
+    ) == (
+        CandleInterval.FIVE_MINUTES,
+        CandleInterval.FIFTEEN_MINUTES,
+        CandleInterval.THIRTY_MINUTES,
+    )
+
+
+def test_short_interval_duration_is_supported() -> None:
+    assert _interval_duration(CandleInterval.FIVE_MINUTES) == timedelta(minutes=5)
+    assert _interval_duration(CandleInterval.FIFTEEN_MINUTES) == timedelta(minutes=15)
+    assert _interval_duration(CandleInterval.THIRTY_MINUTES) == timedelta(minutes=30)
+
+
+def test_window_size_above_144_is_rejected(monkeypatch) -> None:
+    monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
+    get_settings.cache_clear()
+    client = TestClient(create_app())
+
+    response = client.post(
+        "/api/v1/analysis/search",
+        json={
+            "request_id": "req-window-168",
+            "symbol": "BTCUSDT",
+            "interval": "5m",
+            "date_range": {
+                "start_time": "2024-01-01T00:00:00+00:00",
+                "end_time": "2024-01-01T12:00:00+00:00",
+            },
+            "search_options": {"window_size": 168},
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "invalid_request"
+
+
+def test_external_chart_image_search_does_not_require_crypto_metadata() -> None:
+    class ForbiddenMarketDataRepository(MarketDataRepository):
+        def get_candles(self, symbol, interval, start_time, end_time):
+            raise AssertionError("external image-only queries must not look up source OHLCV")
+
+    class FixtureImageShapeExtractor(ImageShapeExtractor):
+        def extract_shape_points(self, metadata, image_bytes, target_window_size):
+            assert image_bytes == b"external-stock-image"
+            return ImageShapeExtractionResult(
+                points=[
+                    CandleFeaturePoint(
+                        price_level=index / 23,
+                        signed_body_ratio=0.2 if index % 2 == 0 else -0.2,
+                        upper_wick_ratio=0.1,
+                        lower_wick_ratio=0.1,
+                    )
+                    for index in range(24)
+                ],
+                quality=ImageExtractionQuality(
+                    chart_region_detected=True,
+                    candle_count_estimate=24,
+                    body_detection_ratio=1.0,
+                    wick_detection_ratio=1.0,
+                    quality_score=1.0,
+                ),
+                warnings=[],
+            )
+
+    service = AnalysisService(
+        market_data=ForbiddenMarketDataRepository(),
+        image_shape_extractor=FixtureImageShapeExtractor(),
+    )
+    request = AnalysisSearchRequest.model_validate(
+        {
+            "request_id": "req-external-image",
+            "sourceChart": {
+                "sourceType": "image",
+                "assetClass": "stock",
+                "instrumentName": "온코닉테라퓨틱스",
+                "instrumentType": "common_stock",
+            },
+            "search_options": {"search_profile": "fixed_window", "top_k": 3},
+        }
+    )
+    response = service.search(
+        request,
+        image_bytes=b"external-stock-image",
+    )
+
+    assert response.status == "ok"
+    assert response.query_source == "image_extracted"
+    assert response.query is not None
+    assert response.query.symbol is None
+    assert response.query.interval is None
+    assert response.input_pattern is not None
+    assert response.input_pattern.source_chart is not None
+    assert response.input_pattern.source_chart.asset_class == "equity"
+    assert response.input_pattern.source_chart.instrument_name == "온코닉테라퓨틱스"
+    assert response.search_context is not None
+    assert response.search_context.symbol is None
+    assert response.search_context.timeframe is None
+    assert len(response.results) == 3
+    assert "db_ohlcv_not_found" not in {warning.code for warning in response.warnings}
+
+    input_response = service.extract_input_pattern(request, image_bytes=b"external-stock-image")
+    assert input_response.input_pattern is not None
+    assert input_response.search_context is not None
+    progressive_response = service.search_results(
+        SearchResultsRequest(
+            request_id=request.request_id,
+            input_pattern=input_response.input_pattern,
+            search_context=input_response.search_context,
+            search_options=request.search_options,
+        )
+    )
+    assert progressive_response.status == "ok"
+    assert progressive_response.result_set is not None
+    assert progressive_response.result_set.result_count == 3
 
 
 def test_analysis_search_uses_prompt_intent_before_missing_metadata_check(monkeypatch) -> None:
@@ -424,6 +549,37 @@ def test_analysis_search_applies_exact_timeframe_scope(monkeypatch) -> None:
     assert body["search_options"]["filters"]["timeframe_mode"] == "EXACT_TIMEFRAME"
 
 
+def test_analysis_search_supports_short_interval_exact_scope(monkeypatch) -> None:
+    monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
+    get_settings.cache_clear()
+    client = TestClient(create_app())
+
+    response = client.post(
+        "/api/v1/analysis/search",
+        json={
+            "request_id": "req-exact-15m",
+            "symbol": "BTCUSDT",
+            "interval": "15m",
+            "date_range": {
+                "start_time": "2024-01-01T00:00:00+00:00",
+                "end_time": "2024-01-01T12:00:00+00:00",
+            },
+            "search_options": {
+                "search_profile": "fixed_window",
+                "window_size": 48,
+                "top_k": 10,
+                "filters": {"timeframe_mode": "EXACT_TIMEFRAME"},
+            },
+        },
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "ok"
+    assert {result["interval"] for result in body["results"]} == {"15m"}
+    assert {result["symbol"] for result in body["results"]} <= {"BTCUSDT", "ETHUSDT"}
+
+
 def test_analysis_search_applies_same_time_unit_scope(monkeypatch) -> None:
     monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
     get_settings.cache_clear()
@@ -462,23 +618,29 @@ def test_analysis_search_requires_instrument_type_for_same_instrument_scope(monk
     get_settings.cache_clear()
     client = TestClient(create_app())
 
+    prepared = client.post(
+        "/api/v1/searches/input-pattern",
+        data={
+            "request": (
+                '{"request_id":"req-same-instrument-missing",'
+                '"search_options":{"search_profile":"fixed_window","window_size":48,"top_k":3}}'
+            )
+        },
+        files={"image": ("BTCUSDT_1h_2024-01-01_2024-01-03.png", b"image", "image/png")},
+    ).json()
+    prepared["search_context"]["instrumentType"] = None
+
     response = client.post(
-        "/api/v1/analysis/search",
+        "/api/v1/searches/results",
         json={
             "request_id": "req-same-instrument-missing",
-            "symbol": "BTCUSDT",
-            "interval": "1h",
-            "date_range": {
-                "start_time": "2024-01-01T00:00:00+00:00",
-                "end_time": "2024-01-03T00:00:00+00:00",
-            },
+            "input_pattern": prepared["input_pattern"],
+            "search_context": prepared["search_context"],
             "search_options": {
                 "search_profile": "fixed_window",
                 "window_size": 48,
                 "top_k": 3,
-                "filters": {
-                    "instrument_type_scope": "SAME_INSTRUMENT_TYPE",
-                },
+                "filters": {"instrument_type_scope": "SAME_INSTRUMENT_TYPE"},
             },
         },
     )
@@ -697,12 +859,16 @@ def test_multipart_input_pattern_endpoint_returns_progressive_contract(monkeypat
     assert body["input_pattern"]["market"] == "BINANCE_USDT_FUTURES"
     assert body["input_pattern"]["symbol"] == "BTCUSDT"
     assert body["input_pattern"]["timeframe"] == "1h"
-    assert body["input_pattern"]["instrumentType"] == "perpetual"
+    assert body["input_pattern"]["instrumentType"] == "perpetual_future"
+    assert body["input_pattern"]["productForm"] == "derivative"
     assert body["input_pattern"]["dataProvider"] == "binance"
     assert body["input_pattern"]["pointCount"] == 48
     assert body["input_pattern"]["extractionMethod"] == "database"
     assert body["input_pattern"]["points"][0] == {"x": 0, "y": 0.0}
     assert body["search_context"]["querySource"] == "db_ohlcv"
+    assert body["search_context"]["assetClass"] == "crypto"
+    assert body["search_context"]["instrumentType"] == "perpetual_future"
+    assert body["search_context"]["productForm"] == "derivative"
     assert body["search_context"]["rangeStart"] == "2024-01-01T00:00:00Z"
     assert body["search_context"]["rangeEnd"] == "2024-01-03T00:00:00Z"
     assert body["search_context"]["windowSize"] == 48
@@ -757,16 +923,13 @@ def test_search_results_endpoint_returns_chart_targets(monkeypatch) -> None:
     first_result = body["result_set"]["results"][0]
     assert first_result["rank"] == 1
     assert 0 <= first_result["similarityScore"] <= 1
-    assert first_result["market"]["listingId"] == "binance-perp-btcusdt"
+    assert first_result["candidateListing"]["listingId"] == "binance-perp-btcusdt"
+    assert first_result["candidateListing"]["assetClass"] == "crypto"
+    assert first_result["candidateListing"]["instrumentType"] == "perpetual_future"
+    assert first_result["candidateListing"]["productForm"] == "derivative"
     assert first_result["chartTarget"]["listingId"] == "binance-perp-btcusdt"
-    assert first_result["chartTarget"]["timeframe"] == first_result["market"]["timeframe"]
+    assert first_result["chartTarget"]["timeframe"] == "1h"
     assert isinstance(first_result["chartTarget"]["startTime"], int)
-
-
-def test_spring_listing_id_uses_market_catalog_format() -> None:
-    assert _spring_listing_id("BINANCE", "USD_M_FUTURES", "BTCUSDT") == "binance-perp-btcusdt"
-    assert _spring_listing_id("BINANCE", "SPOT", "BTCUSDT") == "binance-spot-btcusdt"
-    assert _spring_listing_id("BINANCE", "COIN_M_FUTURES", "BTCUSD") == "binance-coinm-perp-btcusd"
 
 
 def test_market_symbol_resolver_prefers_catalog_over_hardcoded_usdt() -> None:
@@ -800,6 +963,52 @@ def test_market_symbol_resolver_infers_base_symbol_from_catalog() -> None:
     assert resolved.quote_asset == "USDT"
     assert resolved.asset_class == "crypto"
     assert resolved.is_inferred is True
+
+
+def test_market_symbol_resolver_preserves_nullable_external_market_type() -> None:
+    resolver = MarketSymbolResolver(
+        InMemoryMarketSymbolRepository(
+            [
+                MarketSymbol(
+                    symbol="AAPL",
+                    market_type=None,
+                    exchange="NASDAQ",
+                    status="TRADING",
+                )
+            ]
+        )
+    )
+
+    resolved = resolver.resolve("AAPL")
+
+    assert resolved.symbol == "AAPL"
+    assert resolved.exchange == "NASDAQ"
+    assert resolved.market_type is None
+    assert resolved.asset_class == "unknown"
+    assert resolved.listing_id is None
+
+
+def test_market_symbol_resolver_does_not_default_external_catalog_to_binance() -> None:
+    resolver = MarketSymbolResolver(
+        InMemoryMarketSymbolRepository(
+            [
+                MarketSymbol(
+                    symbol="AAPL",
+                    market_type="STOCK",
+                    exchange=None,
+                    status="TRADING",
+                )
+            ]
+        )
+    )
+
+    resolved = resolver.resolve("AAPL")
+
+    assert resolved.exchange is None
+    assert resolved.market_type == "STOCK"
+    assert resolved.asset_class == "unknown"
+    assert resolved.data_provider is None
+    assert resolved.listing_id is None
 
 
 def test_input_pattern_uses_catalog_identity_when_exchange_is_not_market() -> None:
@@ -939,6 +1148,54 @@ def test_search_results_rejects_mismatched_search_context_options() -> None:
 
     assert result_response.status == "invalid_request"
     assert result_response.warnings[0].message == "search_options.window_size must match search_context.windowSize"
+
+
+def test_search_results_rejects_incompatible_feature_version() -> None:
+    service = AnalysisService()
+    input_response = service.extract_input_pattern(
+        AnalysisSearchRequest.model_validate(
+            {
+                "request_id": "req-progressive-feature-version-mismatch",
+                "symbol": "BTCUSDT",
+                "interval": "1h",
+                "date_range": {
+                    "start_time": "2024-01-01T00:00:00+00:00",
+                    "end_time": "2024-01-03T00:00:00+00:00",
+                },
+                "search_options": {
+                    "search_profile": "fixed_window",
+                    "window_size": 48,
+                    "top_k": 3,
+                },
+            }
+        )
+    )
+
+    assert input_response.input_pattern is not None
+    assert input_response.search_context is not None
+    stale_search_context = input_response.search_context.model_copy(
+        update={"feature_version": "chart-window-v0"}
+    )
+    result_response = service.search_results(
+        SearchResultsRequest.model_validate(
+            {
+                "request_id": "req-progressive-feature-version-mismatch",
+                "input_pattern": input_response.input_pattern.model_dump(by_alias=True),
+                "search_context": stale_search_context.model_dump(by_alias=True),
+                "search_options": {
+                    "search_profile": "fixed_window",
+                    "window_size": 48,
+                    "top_k": 3,
+                },
+            }
+        )
+    )
+
+    assert result_response.status == "invalid_request"
+    assert result_response.warnings[0].message == (
+        "search_context.featureVersion is incompatible with the current search feature: "
+        "expected=chart-window-v1, actual=chart-window-v0"
+    )
 
 
 def test_search_results_uses_search_context_source_and_reloads_query_candles() -> None:

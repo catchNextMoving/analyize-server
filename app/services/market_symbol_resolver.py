@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 
+from app.domain.listings import instrument_type_for_market_type, listing_id_for_market
 from app.repositories.market_symbol import MarketSymbol, MarketSymbolRepository
 
 
@@ -94,21 +95,30 @@ def _resolved_from_market_symbol(
     is_inferred: bool,
     is_ambiguous: bool = False,
 ) -> ResolvedMarketSymbol:
-    exchange = _normalize_exchange(market_symbol.exchange) or "BINANCE"
-    market_type = (market_symbol.market_type or _infer_market_type(market_symbol.symbol)).upper()
     symbol = market_symbol.symbol.upper()
+    inferred_market_type = _infer_market_type(symbol)
+    exchange = _normalize_exchange(market_symbol.exchange)
+    if exchange is None and inferred_market_type is not None:
+        exchange = "BINANCE"
+    market_type = market_symbol.market_type or inferred_market_type
+    market_type = market_type.upper() if market_type else None
     quote_asset = market_symbol.quote_asset or _infer_quote_asset(symbol)
+    asset_class = _asset_class(exchange, symbol)
     return ResolvedMarketSymbol(
         requested_symbol=requested_symbol,
         symbol=symbol,
-        asset_class=_asset_class(exchange, symbol),
+        asset_class=asset_class,
         market_type=market_type,
         exchange=exchange,
         base_asset=market_symbol.base_asset,
         quote_asset=quote_asset,
-        instrument_type=_instrument_type(market_type),
-        data_provider=exchange.lower(),
-        listing_id=_listing_id(exchange, market_type, symbol),
+        instrument_type=instrument_type_for_market_type(market_type) or "unknown",
+        data_provider=exchange.lower() if exchange else None,
+        listing_id=(
+            listing_id_for_market(exchange=exchange, market_type=market_type, symbol=symbol)
+            if exchange and market_type
+            else None
+        ),
         is_inferred=is_inferred,
         is_ambiguous=is_ambiguous,
     )
@@ -119,8 +129,12 @@ def _fallback_from_symbol(
     market_type_hint: str | None,
     exchange_hint: str | None,
 ) -> ResolvedMarketSymbol:
-    exchange = _normalize_exchange(exchange_hint) or "BINANCE"
-    market_type = (market_type_hint or _infer_market_type(symbol) or "USD_M_FUTURES").upper()
+    inferred_market_type = _infer_market_type(symbol)
+    exchange = _normalize_exchange(exchange_hint)
+    if exchange is None and inferred_market_type is not None:
+        exchange = "BINANCE"
+    market_type = (market_type_hint or inferred_market_type)
+    market_type = market_type.upper() if market_type else None
     asset_class = _asset_class(exchange, symbol)
     return ResolvedMarketSymbol(
         requested_symbol=symbol,
@@ -130,20 +144,14 @@ def _fallback_from_symbol(
         exchange=exchange,
         base_asset=_infer_base_asset(symbol),
         quote_asset=_infer_quote_asset(symbol),
-        instrument_type=_instrument_type(market_type),
+        instrument_type=instrument_type_for_market_type(market_type) or "unknown",
         data_provider=exchange.lower() if exchange else None,
-        listing_id=_listing_id(exchange, market_type, symbol) if asset_class == "crypto" else None,
+        listing_id=(
+            listing_id_for_market(exchange=exchange, market_type=market_type, symbol=symbol)
+            if asset_class == "crypto" and exchange and market_type
+            else None
+        ),
     )
-
-
-def _listing_id(exchange: str, market_type: str, symbol: str) -> str:
-    exchange_slug = exchange.lower()
-    market_slug = {
-        "USD_M_FUTURES": "perp",
-        "COIN_M_FUTURES": "coinm-perp",
-        "SPOT": "spot",
-    }.get(market_type.upper(), market_type.lower().replace("_", "-"))
-    return f"{exchange_slug}-{market_slug}-{symbol.lower()}"
 
 
 def _asset_class(exchange: str | None, symbol: str) -> str:
@@ -178,14 +186,6 @@ def _infer_quote_asset(symbol: str) -> str | None:
     return None
 
 
-def _instrument_type(market_type: str | None) -> str:
-    if market_type == "SPOT":
-        return "spot"
-    if market_type == "USD_M_FUTURES":
-        return "perpetual"
-    if market_type == "COIN_M_FUTURES":
-        return "futures"
-    return "unknown"
 
 
 def _normalize_symbol(symbol: str) -> str:

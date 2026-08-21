@@ -42,7 +42,7 @@ confidence
 uncertain_fields
 ```
 
-The current search pipeline always uses `local_ocr` for metadata extraction. Runtime backend selection by environment variable is disabled for metadata extraction.
+The metadata extractor is selected with `METADATA_EXTRACTOR_BACKEND`. The safe default is `local_ocr`.
 
 ```text
 local_ocr
@@ -50,16 +50,25 @@ local_ocr
   - decodes images and writes debug crops with OpenCV
   - reads symbol, interval, and x-axis tick text with RapidOCR ONNX runtime
   - estimates date_range with a rule parser
+
+hybrid
+  - calls OpenAI vision only when local_ocr still has missing fields
+  - safely falls back to local_ocr when OPENAI_API_KEY is absent
+  - enable only after product policy and user consent allow external image transfer
+
+openai
+  - uses local_ocr as the fallback and fills missing source metadata with OpenAI vision
+  - requires OPENAI_API_KEY
 ```
 
-The OpenAI vision metadata extractor implementation remains in the codebase, but the runtime does not select it. `METADATA_EXTRACTOR_BACKEND` is kept only for backward-compatible local env files and does not affect metadata extractor selection.
+The OpenAI vision prompt supports stock, ETF, index, commodity, forex, and cryptocurrency source charts and does not convert a source instrument name into a cryptocurrency symbol.
 
 Local OCR principles:
 
 ```text
 Trust structured request/UI values and prompt/filename hints first.
 Use local OCR only for missing image-derived fields.
-When required metadata is still missing, return needs_clarification without running search.
+When metadata remains incomplete but image-shape extraction is usable, continue with image_extracted search.
 ```
 
 Server implementation:
@@ -70,15 +79,15 @@ ChartMetadataExtractor
   - request field > filename/prompt hint precedence
 
 OpenAIChartMetadataExtractor
-  - not used by the current runtime
+  - fills source instrument name, asset class, interval, and date range in hybrid/openai modes
 
 LocalChartMetadataExtractor
-  - always used by the current runtime
+  - local-first stage used by every metadata backend
   - fills metadata with request field > filename/prompt hint > OCR result precedence
   - estimates the visible date range by linearly interpolating x-axis tick positions
 ```
 
-When required metadata is still missing, the server returns `needs_clarification`.
+The server returns `needs_clarification` only when no image is usable or the selected search scope truly requires missing metadata.
 
 ```text
 missing_fields:
@@ -114,6 +123,7 @@ filters
   symbol_mode
   asset_scope
   instrument_type_scope
+  product_form_scope
   exclude_symbols
   start_time_from
   end_time_to
@@ -213,13 +223,22 @@ ImageExtractionQuality
 - quality_score
 ```
 
-If no points are detected, the server stops with `image_candle_extraction_failed`. If quality is low but some points exist, the extractor returns them with a warning, and the search pipeline decides whether to use them for tail patching or full fallback based on the query source situation.
+If no points are detected, the server stops with `image_candle_extraction_failed`. A fully populated target vector can still be low quality when direct detection coverage is poor and interpolation supplied most points. If quality is low but some points exist, the extractor returns them with a warning, and the search pipeline decides whether to use them for tail patching or full fallback based on the query source situation.
 
-The current first-pass implementation crops the chart region for mobile dark charts, splits green/red candle color masks into target window bins, and creates normalized structure points. Empty bins are interpolated from nearby feature points. Contour-based candle separation remains as a secondary fallback.
+`ChartRegionDetector` resolves the price-panel boundary before candle extraction. On portrait mobile screenshots it uses repeated long vertical grid lines to locate the top, bottom, and right price-axis boundary of the price panel. It uses screen-ratio and colored-foreground fallbacks only when structural detection fails. Separating the volume panel at this stage prevents low-price candles from being clipped by the crop.
 
-When `search_options.window_size` is explicitly provided, image fallback uses that window size. When the request omits window size, the extractor first estimates the visible candle candidate count, then resamples to the nearest supported window size among `12, 24, 48, 72, 96, 120, 144`. Image fallback is therefore no longer fixed to 48 points by default.
+`ImageShapeExtractor` splits candle color masks inside the detected price panel into target-window bins and creates normalized structure points. It removes the indicator legend band, horizontal overlays, and the right price axis. In the monochrome fallback, vertically repeated dense square components at the same x position are treated as floating controls and excluded. Empty bins are interpolated from nearby feature points, but quality is based on directly detected bin coverage, wick evidence, chart-region confidence, and output coverage rather than final point count alone. Contour-based candle separation remains as a secondary fallback.
 
-Production quality still requires theme-specific color threshold calibration, automatic chart-region detection, indicator/overlay removal, and monochrome candle support.
+When `search_options.window_size` is explicitly provided, image fallback uses that window size. When the request omits window size, candle count is resolved from the following evidence:
+
+1. OCR of a standalone candle-count badge near the chart's upper-right corner
+2. Repeating x-axis pitch derived from vertical edge energy in the price panel
+3. Calendar or weekday candle count derived from interval and date range
+4. Pixel candidates from colored and monochrome connected components
+
+A badge value wins when it is consistent with the recognized time range. Without a badge, the x-axis periodic estimate is combined with the temporal estimate. A connected-component estimate is discarded when dense candles have merged and it is materially smaller than the other evidence. The resolved count maps to the nearest supported fixed-window size among `12, 24, 48, 72, 96, 120, 144`. Plain image enlargement is not part of the default path because it does not add source information.
+
+The remaining production hardening work is to expand regression fixtures for brokerage-specific panel layouts and candle color thresholds.
 
 ## 6. Local OCR Metadata Smoke Test
 
@@ -247,6 +266,8 @@ visible_time_ticks:
   - 2026-05-1009:00
   - 2026-06-0709:00
 ```
+
+Automated local-image regressions additionally cover Binance mobile `1h`, `4h`, and `1d` selections, compressed JPEG variants, a Korean stock chart, and an unlabeled light-theme desktop chart. Time-axis parsing explicitly rejects compact volume labels such as `9.15M` and `11.3M`.
 
 Endpoint smoke:
 
@@ -292,9 +313,13 @@ missing_fields
 warnings
 ```
 
-If `missing_fields` is empty, the search pipeline can proceed to DB OHLCV lookup. Warnings such as `low_metadata_confidence`, `partial_date_range`, or `missing_chart_metadata` mean the user should clarify the request or provide a better image/prompt.
+When `symbol + interval + date_range` are all present and the source instrument is a supported cryptocurrency, the pipeline proceeds to DB OHLCV lookup. If metadata is incomplete or the source is an external asset such as a stock, successful image-shape extraction continues with `query_source=image_extracted`. Nullable external-catalog `exchange` and `market_type` values remain unresolved rather than being coerced to Binance; Binance fallback is used only for a recognized cryptocurrency symbol identity. The server returns `needs_clarification` only when there is no usable image or when an explicit scope such as `SAME_SYMBOL_ONLY`, `EXACT_TIMEFRAME`, or `SAME_TIME_UNIT` truly requires the missing field.
 
 Date ranges are the one field where approximate inference is allowed. If the chart interval and at least one x-axis date tick are visible, and candle spacing/count makes the visible range reasonably recoverable, the extractor may estimate `visible_start_time` and `visible_end_time`. In that case it returns `date_range_is_inferred=true` and includes `date_range_inference_reason`.
+
+For Korean mobile stock charts, selected `일` and `주` tabs map to `1d` and `1w`. The x-axis parser accepts `YY/MM/DD` and `MM/DD`, increments the year when the month order rolls from December to January, and selects the dominant bottom tick row so annotation dates on highs or lows are not mixed into the time axis.
+
+Source-chart metadata is preserved in both `input_pattern.sourceChart` and `search_context.sourceChart`. `sourceChart` includes `assetClass`, `instrumentName`, `symbol`, `exchange`, `interval`, `dateRange`, `instrumentType`, `chartType`, `confidence`, `visibleTimeTicks`, and `dateRangeIsInferred`. The source chart symbol and candidate search symbols are different concepts; a missing source symbol does not block the default `ANY_SYMBOL` search.
 
 When the chart image does not explicitly show a timezone, the default timezone is `OPENAI_METADATA_TIMEZONE`. The default is `Asia/Seoul`. Daily candles shown as `09:00` in mobile Binance-style screenshots are interpreted with this default timezone.
 
@@ -378,6 +403,8 @@ Supported window sizes:
 144
 ```
 
+The short-interval `5m`, `15m`, and `30m` candidate corpus is limited to Binance `BTCUSDT` and `ETHUSDT` listings for both `SPOT` and `USD_M_FUTURES`.
+
 ## 10. Primary Candidate Search
 
 `fixed_window` uses separate tables per window size.
@@ -409,6 +436,7 @@ timeframe_mode
 symbol_mode
 asset_scope
 instrument_type_scope
+product_form_scope
 start_time_from
 end_time_to
 min_avg_quote_volume
@@ -435,10 +463,13 @@ asset_scope = SAME_ASSET_CLASS
 -> search only candidates in the query asset class
 
 instrument_type_scope = SAME_INSTRUMENT_TYPE
--> search only candidates in the same market_type family as the query instrument type
+-> search only candidates with the same exact type, such as common_stock or spot_pair
+
+product_form_scope = SAME_PRODUCT_FORM
+-> search only candidates in the same cash/derivative family
 ```
 
-If required query metadata is missing, the server does not widen to an unrestricted search. It returns `needs_clarification`. The current `SAME_INSTRUMENT_TYPE` implementation applies only when the query instrument type can be derived from `market_types`.
+If metadata required by the selected scope is missing, the server does not widen to an unrestricted search and returns `needs_clarification`. This rule does not apply to the default `ANY_*` scopes. Asset class, exact instrument type, and cash/derivative product form are independent filters.
 
 ## 11. Second-Stage Reranking
 

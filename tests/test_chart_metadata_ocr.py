@@ -1,22 +1,141 @@
 from datetime import datetime
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
 
+from app.clients.openai_metadata import OpenAIChartMetadataExtractor
 from app.core.config import Settings
-from app.domain.enums import CandleInterval
+from app.domain.enums import CandleInterval, ProductForm
 from app.schemas.analysis import DateRange
 from app.features.chart_metadata_ocr import (
     LocalChartMetadataExtractor,
     OcrTextCandidate,
     ParsedTimeTick,
+    _candle_count_badge_hint,
+    _classify_instrument,
     _infer_visible_date_range,
     _infer_interval_from_date_range_and_candle_count,
     _interval_candidates,
+    _looks_like_time_tick,
+    _parse_interval as _parse_ocr_interval,
+    _selected_mobile_timeframe_candidate,
     _symbol_candidates,
     _visible_time_ticks,
+    extract_local_chart_metadata,
 )
 from app.services.analysis_service import _metadata_extractor
+
+
+_LOCAL_CHART_REGRESSION_EXPECTATIONS = {
+    "test4.jpg": ("LABUSDT", CandleInterval.ONE_DAY),
+    "test5.jpg": ("VELVETUSDT", CandleInterval.FOUR_HOURS),
+    "test6.jpg": ("SYNUSDT", CandleInterval.FOUR_HOURS),
+    "testImg1.jpg": ("GUAUSDT", CandleInterval.ONE_DAY),
+    "testImg100kb.jpg": ("GUAUSDT", CandleInterval.ONE_DAY),
+    "testImg200kb.jpg": ("GUAUSDT", CandleInterval.ONE_DAY),
+    "testImg2.png": (None, None),
+    "testImg3.jpg": ("SYNUSDT", CandleInterval.ONE_DAY),
+    "testImg7.jpg": ("TACUSDT", CandleInterval.ONE_HOUR),
+}
+
+
+@pytest.fixture(scope="module")
+def local_chart_regression_results():
+    pytest.importorskip("rapidocr_onnxruntime")
+    paths = {
+        name: Path("testImg") / name
+        for name in _LOCAL_CHART_REGRESSION_EXPECTATIONS
+    }
+    missing = [str(path) for path in paths.values() if not path.exists()]
+    if missing:
+        pytest.skip(f"local chart regression images are not available: {missing}")
+    return {
+        name: extract_local_chart_metadata(path.read_bytes())
+        for name, path in paths.items()
+    }
+
+
+def test_candle_count_badge_hint_reads_chart_top_right_counter() -> None:
+    np = pytest.importorskip("numpy")
+    image = np.zeros((1404, 648, 3), dtype=np.uint8)
+    candidates = [
+        _candidate("243", 0.64, 594, 448, 634, 471),
+        _candidate("28000", 0.95, 558, 497, 622, 518),
+        _candidate("2026", 0.90, 550, 1170, 610, 1190),
+    ]
+
+    count = _candle_count_badge_hint(candidates, image)
+
+    assert count == 243
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("5m", CandleInterval.FIVE_MINUTES),
+        ("15분", CandleInterval.FIFTEEN_MINUTES),
+        ("30분봉", CandleInterval.THIRTY_MINUTES),
+    ],
+)
+def test_local_ocr_parser_supports_short_intervals(text, expected) -> None:
+    assert _parse_ocr_interval(text) == expected
+
+
+@pytest.mark.skipif(
+    not Path("testImg/stock_test1.jpg").exists(),
+    reason="local stock chart regression image is not available",
+)
+def test_local_stock_chart_ocr_reads_243_candle_badge() -> None:
+    pytest.importorskip("rapidocr_onnxruntime")
+
+    result = extract_local_chart_metadata(Path("testImg/stock_test1.jpg").read_bytes())
+
+    assert result.candle_count_hint == 243
+
+
+@pytest.mark.parametrize(
+    ("image_name", "expected_symbol", "expected_interval"),
+    [
+        (name, expected[0], expected[1])
+        for name, expected in _LOCAL_CHART_REGRESSION_EXPECTATIONS.items()
+    ],
+)
+def test_local_chart_metadata_regressions(
+    image_name,
+    expected_symbol,
+    expected_interval,
+    local_chart_regression_results,
+) -> None:
+    result = local_chart_regression_results[image_name]
+
+    assert result.symbol == expected_symbol
+    assert result.interval == expected_interval
+
+
+def test_binance_volume_axis_labels_are_excluded_from_time_ticks(
+    local_chart_regression_results,
+) -> None:
+    for image_name in ("test4.jpg", "testImg3.jpg"):
+        raw_ticks = [
+            tick.raw_text
+            for tick in local_chart_regression_results[image_name].visible_time_ticks
+        ]
+        assert not any(text.upper().endswith(("K", "M", "B", "T")) for text in raw_ticks)
+
+
+def test_lab_daily_date_range_ignores_volume_axis_value(
+    local_chart_regression_results,
+) -> None:
+    result = local_chart_regression_results["test4.jpg"]
+
+    assert result.date_range is not None
+    assert result.date_range.end_time < datetime(
+        2026,
+        7,
+        1,
+        tzinfo=ZoneInfo("Asia/Seoul"),
+    )
 
 
 def test_local_ocr_parser_extracts_metadata_from_binance_mobile_text() -> None:
@@ -135,6 +254,24 @@ def test_interval_candidates_split_combined_timeframe_ocr_text() -> None:
     assert [candidate.text for candidate in intervals] == ["1h", "1d", "4h"]
 
 
+def test_interval_candidates_ignore_price_label_outside_timeframe_bar() -> None:
+    np = pytest.importorskip("numpy")
+    image = np.full((1000, 600, 3), 32, dtype=np.uint8)
+    candidates = [
+        _candidate("1.15m", 0.95, 500, 170, 570, 200),
+        _candidate("4h", 0.70, 180, 270, 220, 300),
+    ]
+
+    intervals = _interval_candidates(candidates, image_height=1000, image=image)
+
+    assert [candidate.text for candidate in intervals] == ["4h"]
+
+
+@pytest.mark.parametrize("text", ["9.15M", "11.3M", "1.14B", "302K"])
+def test_volume_axis_labels_are_not_time_ticks(text: str) -> None:
+    assert _looks_like_time_tick(text) is False
+
+
 def test_interval_can_be_inferred_from_date_range_and_candle_count() -> None:
     date_range = DateRange(
         start_time=datetime(2017, 8, 1, tzinfo=ZoneInfo("Asia/Seoul")),
@@ -144,13 +281,85 @@ def test_interval_can_be_inferred_from_date_range_and_candle_count() -> None:
     assert _infer_interval_from_date_range_and_candle_count(date_range, 93) == CandleInterval.ONE_WEEK
 
 
-def test_metadata_factory_always_uses_local_ocr_backend() -> None:
+def test_korean_stock_axis_dates_roll_over_year_and_ignore_annotation_dates() -> None:
+    image_height = 1404
+    candidates = [
+        _candidate("28,900(-44.67%, 02/25)", 0.84, 300, 460, 520, 490),
+        _candidate("5,663(182.36%, 08/22)", 0.88, 20, 980, 220, 1010),
+        _candidate("25/08/07", 0.83, 0, 1168, 76, 1190),
+        _candidate("10/01", 0.82, 80, 1168, 140, 1190),
+        _candidate("12/01", 0.73, 160, 1168, 230, 1190),
+        _candidate("02/02", 0.83, 250, 1168, 330, 1190),
+        _candidate("04/01", 0.82, 340, 1168, 410, 1190),
+        _candidate("06/01", 0.70, 430, 1168, 500, 1190),
+        _candidate("08/06", 0.76, 540, 1168, 618, 1190),
+    ]
+
+    ticks = _visible_time_ticks(candidates, image_height, "Asia/Seoul")
+
+    assert [tick.raw_text for tick in ticks] == [
+        "25/08/07",
+        "10/01",
+        "12/01",
+        "02/02",
+        "04/01",
+        "06/01",
+        "08/06",
+    ]
+    assert ticks[0].timestamp == datetime(2025, 8, 7, tzinfo=ZoneInfo("Asia/Seoul"))
+    assert ticks[-1].timestamp == datetime(2026, 8, 6, tzinfo=ZoneInfo("Asia/Seoul"))
+
+
+def test_selected_korean_mobile_daily_tab_is_recognized_from_highlight() -> None:
+    cv2 = pytest.importorskip("cv2")
+    np = pytest.importorskip("numpy")
+    image = np.full((1404, 648, 3), 255, dtype=np.uint8)
+    cv2.rectangle(image, (126, 359), (191, 420), (75, 180, 120), -1)
+
+    candidate = _selected_mobile_timeframe_candidate(cv2, np, image)
+
+    assert candidate is not None
+    assert candidate.text == "1d"
+
+
+def test_korean_stock_screen_is_classified_as_cash_common_stock() -> None:
+    candidates = [
+        _candidate("온코닉테라퓨틱스", 0.92, 100, 30, 300, 60),
+        _candidate("국내주식 주문", 0.88, 300, 1300, 450, 1330),
+        _candidate("주식 현재가", 0.86, 150, 1300, 260, 1330),
+    ]
+
+    asset_class, instrument_type, product_form = _classify_instrument(candidates)
+
+    assert asset_class == "equity"
+    assert instrument_type == "common_stock"
+    assert product_form == ProductForm.CASH
+
+
+def test_korean_stock_future_screen_is_classified_as_derivative() -> None:
+    candidates = [
+        _candidate("국내주식", 0.90, 100, 30, 200, 60),
+        _candidate("주식선물", 0.90, 210, 30, 320, 60),
+    ]
+
+    asset_class, instrument_type, product_form = _classify_instrument(candidates)
+
+    assert asset_class == "equity"
+    assert instrument_type == "stock_future"
+    assert product_form == ProductForm.DERIVATIVE
+
+
+def test_metadata_factory_selects_configured_backend() -> None:
     extractor = _metadata_extractor(Settings(metadata_extractor_backend="local_ocr"))
-    openai_configured_extractor = _metadata_extractor(Settings(metadata_extractor_backend="openai"))
+    hybrid_without_key = _metadata_extractor(Settings(metadata_extractor_backend="hybrid"))
+    openai_configured_extractor = _metadata_extractor(
+        Settings(metadata_extractor_backend="openai", openai_api_key="test-key")
+    )
     heuristic_configured_extractor = _metadata_extractor(Settings(metadata_extractor_backend="heuristic"))
 
     assert isinstance(extractor, LocalChartMetadataExtractor)
-    assert isinstance(openai_configured_extractor, LocalChartMetadataExtractor)
+    assert isinstance(hybrid_without_key, LocalChartMetadataExtractor)
+    assert isinstance(openai_configured_extractor, OpenAIChartMetadataExtractor)
     assert isinstance(heuristic_configured_extractor, LocalChartMetadataExtractor)
 
 

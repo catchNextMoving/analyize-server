@@ -5,21 +5,30 @@ from pathlib import Path
 from statistics import mean
 from zoneinfo import ZoneInfo
 
-from app.domain.enums import CandleInterval, WarningCode
+from app.domain.enums import CandleInterval, ProductForm, WarningCode
 from app.features.chart_metadata import ChartMetadataExtractor, ExtractedChartMetadata
+from app.features.chart_shape import estimate_candle_count, estimate_visible_candle_x_range
 from app.schemas.analysis import AnalysisSearchRequest, DateRange, WarningMessage
 
 
 _SYMBOL_SEARCH_MAX_Y_RATIO = 0.30
 _INTERVAL_SEARCH_MAX_Y_RATIO = 0.36
-_INTERVAL_TOKEN_PATTERN = re.compile(r"(?<![A-Za-z0-9])(1h|4h|1d|3d|1w|1day)(?![A-Za-z0-9])", re.IGNORECASE)
+_INTERVAL_TOKEN_PATTERN = re.compile(
+    r"(?<![A-Za-z0-9가-힣])"
+    r"(5m|15m|30m|1h|4h|1d|3d|1w|1day|5분봉?|15분봉?|30분봉?|일봉?|주봉?)"
+    r"(?![A-Za-z0-9가-힣])",
+    re.IGNORECASE,
+)
 _INTERVAL_SCORE_CROP_LEFT_PADDING = 2
 _INTERVAL_SCORE_CROP_RIGHT_PADDING = 3
 _INTERVAL_SCORE_CROP_VERTICAL_PADDING = 2
 _INTERVAL_CONFIDENCE_SCORE_WEIGHT = 0.35
 _INTERVAL_BRIGHTNESS_SCORE_WEIGHT = 0.65
+_PREFERRED_TIMEFRAME_BAR_TOP_RATIO = 0.24
+_PREFERRED_TIMEFRAME_BAR_BOTTOM_RATIO = 0.32
 _TIME_AXIS_MIN_Y_RATIO = 0.55
 _TIME_AXIS_MAX_Y_RATIO = 0.99
+_TIME_AXIS_ROW_TOLERANCE_RATIO = 0.025
 _CHART_LEFT_X_RATIO = 0.02
 _CHART_RIGHT_X_RATIO = 0.86
 _LEFT_EDGE_TICK_RATIO = 0.12
@@ -32,6 +41,12 @@ _DEBUG_TIMEFRAME_BAR_TOP_RATIO = 0.25
 _DEBUG_TIMEFRAME_BAR_BOTTOM_RATIO = 0.31
 _DEBUG_X_AXIS_TOP_RATIO = 0.69
 _DEBUG_X_AXIS_BOTTOM_RATIO = 0.76
+_CANDLE_COUNT_BADGE_MIN_X_RATIO = 0.78
+_CANDLE_COUNT_BADGE_MIN_Y_RATIO = 0.25
+_CANDLE_COUNT_BADGE_MAX_Y_RATIO = 0.45
+_CANDLE_COUNT_BADGE_MIN_VALUE = 12
+_CANDLE_COUNT_BADGE_MAX_VALUE = 3000
+_CANDLE_COUNT_BADGE_MIN_CONFIDENCE = 0.45
 
 
 @dataclass(frozen=True)
@@ -66,6 +81,10 @@ class LocalMetadataExtraction:
     symbol_candidates: tuple[OcrTextCandidate, ...]
     interval_candidates: tuple[OcrTextCandidate, ...]
     visible_time_ticks: tuple[ParsedTimeTick, ...]
+    candle_count_hint: int | None = None
+    asset_class: str | None = None
+    instrument_type: str | None = None
+    product_form: ProductForm | None = None
     debug_images: tuple[str, ...] = ()
     warnings: tuple[WarningMessage, ...] = ()
 
@@ -131,11 +150,16 @@ class LocalChartMetadataExtractor(ChartMetadataExtractor):
             interval=interval,
             date_range=date_range,
             warnings=warnings,
+            instrument_name=fallback.instrument_name,
+            asset_class=fallback.asset_class or local.asset_class,
+            instrument_type=fallback.instrument_type or local.instrument_type,
+            product_form=fallback.product_form or local.product_form,
             exchange=fallback.exchange,
             chart_type=fallback.chart_type,
             confidence=local.confidence,
             uncertain_fields=uncertain_fields,
             visible_time_ticks=tuple(tick.raw_text for tick in local.visible_time_ticks),
+            candle_count_hint=local.candle_count_hint,
             date_range_is_inferred=local.date_range is not None and fallback.date_range is None,
             date_range_inference_reason=(
                 "local OCR x-axis tick interpolation"
@@ -163,6 +187,7 @@ def extract_local_chart_metadata(
             symbol_candidates=(),
             interval_candidates=(),
             visible_time_ticks=(),
+            candle_count_hint=None,
             warnings=(
                 WarningMessage(
                     code=WarningCode.METADATA_EXTRACTION_FAILED,
@@ -182,6 +207,7 @@ def extract_local_chart_metadata(
             symbol_candidates=(),
             interval_candidates=(),
             visible_time_ticks=(),
+            candle_count_hint=None,
             warnings=(
                 WarningMessage(
                     code=WarningCode.METADATA_EXTRACTION_FAILED,
@@ -192,12 +218,18 @@ def extract_local_chart_metadata(
 
     debug_images = _write_debug_images(cv2, image, debug_dir)
     ocr_candidates = _run_ocr(RapidOCR(), image)
+    candle_count_hint = _candle_count_badge_hint(ocr_candidates, image)
+    asset_class, instrument_type, product_form = _classify_instrument(ocr_candidates)
     symbol_candidates = _symbol_candidates(ocr_candidates, image.shape[0])
     interval_candidates = _interval_candidates(ocr_candidates, image.shape[0], image)
+    if not interval_candidates:
+        selected_mobile_interval = _selected_mobile_timeframe_candidate(cv2, np, image)
+        if selected_mobile_interval is not None:
+            interval_candidates = [selected_mobile_interval]
     symbol = symbol_candidates[0].text.upper() if symbol_candidates else None
     interval = _parse_interval(interval_candidates[0].text) if interval_candidates else None
     time_ticks = _visible_time_ticks(ocr_candidates, image.shape[0], default_timezone)
-    candle_x_range = _estimate_visible_candle_x_range(cv2, np, image)
+    candle_x_range = estimate_visible_candle_x_range(cv2, np, image)
     last_candle_x = candle_x_range[1] if candle_x_range is not None else None
     date_range = _infer_visible_date_range(
         time_ticks,
@@ -205,8 +237,8 @@ def extract_local_chart_metadata(
         interval,
         last_candle_x=last_candle_x,
     )
-    if interval is None and date_range is not None:
-        candle_count_estimate = _estimate_visible_candle_count(cv2, np, image)
+    if interval is None and date_range is not None and symbol is not None:
+        candle_count_estimate = estimate_candle_count(cv2, np, image)
         interval = _infer_interval_from_date_range_and_candle_count(date_range, candle_count_estimate)
         if interval is not None:
             date_range = _infer_visible_date_range(
@@ -225,8 +257,26 @@ def extract_local_chart_metadata(
         symbol_candidates=tuple(symbol_candidates),
         interval_candidates=tuple(interval_candidates),
         visible_time_ticks=tuple(time_ticks),
+        candle_count_hint=candle_count_hint,
+        asset_class=asset_class,
+        instrument_type=instrument_type,
+        product_form=product_form,
         debug_images=tuple(debug_images),
     )
+
+
+def _classify_instrument(
+    candidates: list[OcrTextCandidate],
+) -> tuple[str | None, str | None, ProductForm | None]:
+    text = " ".join(candidate.text for candidate in candidates).upper().replace(" ", "")
+    equity_markers = ("국내주식", "주식현재가", "코스피", "KOSPI", "코스닥", "KOSDAQ")
+    derivative_markers = ("주식선물", "선물", "FUTURES", "옵션", "OPTION")
+    if not any(marker in text for marker in equity_markers):
+        return None, None, None
+    if any(marker in text for marker in derivative_markers):
+        instrument_type = "stock_future" if "옵션" not in text and "OPTION" not in text else "stock_option"
+        return "equity", instrument_type, ProductForm.DERIVATIVE
+    return "equity", "common_stock", ProductForm.CASH
 
 
 def _run_ocr(ocr, image) -> list[OcrTextCandidate]:
@@ -243,6 +293,35 @@ def _run_ocr(ocr, image) -> list[OcrTextCandidate]:
         box = tuple((float(point[0]), float(point[1])) for point in raw_box)
         candidates.append(OcrTextCandidate(text=str(text).strip(), confidence=score, box=box))
     return candidates
+
+
+def _candle_count_badge_hint(
+    candidates: list[OcrTextCandidate],
+    image,
+) -> int | None:
+    height, width = image.shape[:2]
+    matches: list[tuple[float, int]] = []
+    for candidate in candidates:
+        normalized = candidate.text.strip().replace(" ", "")
+        if not re.fullmatch(r"[1-9]\d{1,3}", normalized):
+            continue
+        value = int(normalized)
+        if not _CANDLE_COUNT_BADGE_MIN_VALUE <= value <= _CANDLE_COUNT_BADGE_MAX_VALUE:
+            continue
+        if candidate.confidence < _CANDLE_COUNT_BADGE_MIN_CONFIDENCE:
+            continue
+        if candidate.center_x < width * _CANDLE_COUNT_BADGE_MIN_X_RATIO:
+            continue
+        if not (
+            height * _CANDLE_COUNT_BADGE_MIN_Y_RATIO
+            <= candidate.center_y
+            <= height * _CANDLE_COUNT_BADGE_MAX_Y_RATIO
+        ):
+            continue
+        matches.append((candidate.confidence, value))
+    if not matches:
+        return None
+    return max(matches, key=lambda item: item[0])[1]
 
 
 def _symbol_candidates(candidates: list[OcrTextCandidate], image_height: int) -> list[OcrTextCandidate]:
@@ -270,6 +349,15 @@ def _interval_candidates(candidates: list[OcrTextCandidate], image_height: int, 
         if candidate.center_y > image_height * _INTERVAL_SEARCH_MAX_Y_RATIO:
             continue
         matches.extend(_interval_token_candidates(candidate))
+    timeframe_bar_matches = [
+        candidate
+        for candidate in matches
+        if image_height * _PREFERRED_TIMEFRAME_BAR_TOP_RATIO
+        <= candidate.center_y
+        <= image_height * _PREFERRED_TIMEFRAME_BAR_BOTTOM_RATIO
+    ]
+    if timeframe_bar_matches:
+        matches = timeframe_bar_matches
     return sorted(matches, key=lambda item: _interval_candidate_score(item, image), reverse=True)
 
 
@@ -338,14 +426,74 @@ def _interval_candidate_score(candidate: OcrTextCandidate, image) -> float:
 def _parse_interval(text: str) -> CandleInterval | None:
     normalized = text.strip().lower().replace(" ", "")
     aliases = {
+        "5m": CandleInterval.FIVE_MINUTES,
+        "15m": CandleInterval.FIFTEEN_MINUTES,
+        "30m": CandleInterval.THIRTY_MINUTES,
+        "5분": CandleInterval.FIVE_MINUTES,
+        "5분봉": CandleInterval.FIVE_MINUTES,
+        "15분": CandleInterval.FIFTEEN_MINUTES,
+        "15분봉": CandleInterval.FIFTEEN_MINUTES,
+        "30분": CandleInterval.THIRTY_MINUTES,
+        "30분봉": CandleInterval.THIRTY_MINUTES,
         "1h": CandleInterval.ONE_HOUR,
         "4h": CandleInterval.FOUR_HOURS,
         "1d": CandleInterval.ONE_DAY,
         "1day": CandleInterval.ONE_DAY,
         "1w": CandleInterval.ONE_WEEK,
         "3d": CandleInterval.THREE_DAYS,
+        "일": CandleInterval.ONE_DAY,
+        "일봉": CandleInterval.ONE_DAY,
+        "주": CandleInterval.ONE_WEEK,
+        "주봉": CandleInterval.ONE_WEEK,
     }
     return aliases.get(normalized)
+
+
+def _selected_mobile_timeframe_candidate(cv2, np, image) -> OcrTextCandidate | None:
+    """Recognizes the green selected daily/weekly tab used by Korean mobile stock charts."""
+    height, width = image.shape[:2]
+    if height / max(1, width) < 1.4:
+        return None
+    hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
+    green_mask = cv2.inRange(hsv, (30, 60, 70), (90, 255, 255))
+    green_mask[: int(height * 0.20), :] = 0
+    green_mask[int(height * 0.40) :, :] = 0
+    component_count, _labels, stats, centroids = cv2.connectedComponentsWithStats(green_mask, connectivity=8)
+    candidates: list[tuple[int, int, int, int, int, float, float]] = []
+    for label in range(1, component_count):
+        x, y, component_width, component_height, area = (int(value) for value in stats[label])
+        center_x, center_y = (float(value) for value in centroids[label])
+        if not (width * 0.05 <= component_width <= width * 0.18):
+            continue
+        if not (height * 0.02 <= component_height <= height * 0.08):
+            continue
+        if area < component_width * component_height * 0.55:
+            continue
+        candidates.append((x, y, component_width, component_height, area, center_x, center_y))
+    if not candidates:
+        return None
+
+    x, y, component_width, component_height, _area, center_x, _center_y = max(
+        candidates,
+        key=lambda item: item[4],
+    )
+    center_ratio = center_x / width
+    if 0.18 <= center_ratio < 0.30:
+        interval = CandleInterval.ONE_DAY
+    elif 0.30 <= center_ratio < 0.40:
+        interval = CandleInterval.ONE_WEEK
+    else:
+        return None
+    return OcrTextCandidate(
+        text=interval.value,
+        confidence=0.80,
+        box=(
+            (float(x), float(y)),
+            (float(x + component_width), float(y)),
+            (float(x + component_width), float(y + component_height)),
+            (float(x), float(y + component_height)),
+        ),
+    )
 
 
 def _visible_time_ticks(
@@ -354,31 +502,123 @@ def _visible_time_ticks(
     default_timezone: str,
 ) -> list[ParsedTimeTick]:
     timezone = ZoneInfo(default_timezone)
-    year_hint = _first_visible_year(candidates)
-    ticks: list[ParsedTimeTick] = []
-    for candidate in candidates:
-        if not (image_height * _TIME_AXIS_MIN_Y_RATIO <= candidate.center_y <= image_height * _TIME_AXIS_MAX_Y_RATIO):
-            continue
-        timestamp = _parse_time_tick(candidate.text, timezone, year_hint)
-        if timestamp is None:
-            continue
-        ticks.append(
-            ParsedTimeTick(
-                raw_text=candidate.text,
-                timestamp=timestamp,
-                confidence=candidate.confidence,
-                center_x=candidate.center_x,
-            )
-        )
+    date_candidates = [
+        candidate
+        for candidate in candidates
+        if image_height * _TIME_AXIS_MIN_Y_RATIO <= candidate.center_y <= image_height * _TIME_AXIS_MAX_Y_RATIO
+        and _looks_like_time_tick(candidate.text)
+    ]
+    axis_candidates = _select_time_axis_row(date_candidates, image_height)
+    ticks = _resolve_time_axis_candidates(axis_candidates, timezone)
     return _dedupe_time_ticks(ticks)
 
 
-def _first_visible_year(candidates: list[OcrTextCandidate]) -> int | None:
-    for candidate in candidates:
-        match = re.search(r"(?<!\d)(20\d{2})[-./]\d{1,2}[-./]\d{1,2}", candidate.text)
-        if match:
-            return int(match.group(1))
-    return None
+def _looks_like_time_tick(text: str) -> bool:
+    normalized = re.sub(r"(\d{4}[-./]\d{1,2}[-./]\d{2})(\d{2}:\d{2})", r"\1 \2", text.strip())
+    if re.fullmatch(r"\d+(?:[.,]\d+)?\s*[KMBT]", normalized, flags=re.IGNORECASE):
+        return False
+    return bool(
+        re.search(r"(?<!\d)(?:20\d{2}|\d{2})[-./]\d{1,2}[-./]\d{1,2}(?!\d)", normalized)
+        or re.search(r"(?<!\d)\d{1,2}[-./]\d{1,2}(?:\s+\d{1,2}:\d{2})?(?!\d)", normalized)
+        or re.fullmatch(r"\s*20\d{2}\s*", normalized)
+    )
+
+
+def _select_time_axis_row(
+    candidates: list[OcrTextCandidate],
+    image_height: int,
+) -> list[OcrTextCandidate]:
+    if len(candidates) <= 1:
+        return candidates
+    tolerance = max(4.0, image_height * _TIME_AXIS_ROW_TOLERANCE_RATIO)
+    rows: list[list[OcrTextCandidate]] = []
+    for candidate in sorted(candidates, key=lambda item: item.center_y):
+        for row in rows:
+            if abs(candidate.center_y - mean(item.center_y for item in row)) <= tolerance:
+                row.append(candidate)
+                break
+        else:
+            rows.append([candidate])
+    selected = max(rows, key=lambda row: (len(row), mean(item.center_y for item in row)))
+    return sorted(selected, key=lambda item: item.center_x)
+
+
+def _resolve_time_axis_candidates(
+    candidates: list[OcrTextCandidate],
+    timezone: ZoneInfo,
+) -> list[ParsedTimeTick]:
+    if not candidates:
+        return []
+    explicit = [_parse_time_tick(candidate.text, timezone, None) for candidate in candidates]
+    anchor_index = next((index for index, timestamp in enumerate(explicit) if timestamp is not None), None)
+    if anchor_index is None:
+        return []
+
+    timestamps: list[datetime | None] = [None] * len(candidates)
+    timestamps[anchor_index] = explicit[anchor_index]
+    for index in range(anchor_index + 1, len(candidates)):
+        timestamps[index] = explicit[index] or _partial_timestamp_after(
+            candidates[index].text,
+            timestamps[index - 1],
+            timezone,
+        )
+    for index in range(anchor_index - 1, -1, -1):
+        timestamps[index] = explicit[index] or _partial_timestamp_before(
+            candidates[index].text,
+            timestamps[index + 1],
+            timezone,
+        )
+
+    return [
+        ParsedTimeTick(
+            raw_text=candidate.text,
+            timestamp=timestamp,
+            confidence=candidate.confidence,
+            center_x=candidate.center_x,
+        )
+        for candidate, timestamp in zip(candidates, timestamps, strict=True)
+        if timestamp is not None
+    ]
+
+
+def _partial_timestamp_after(text: str, previous: datetime | None, timezone: ZoneInfo) -> datetime | None:
+    if previous is None:
+        return None
+    parts = _partial_time_tick_parts(text)
+    if parts is None:
+        return None
+    month, day, hour, minute = parts
+    year = previous.year
+    timestamp = _safe_datetime(year, month, day, hour, minute, timezone)
+    if timestamp is not None and timestamp < previous:
+        timestamp = _safe_datetime(year + 1, month, day, hour, minute, timezone)
+    return timestamp
+
+
+def _partial_timestamp_before(text: str, following: datetime | None, timezone: ZoneInfo) -> datetime | None:
+    if following is None:
+        return None
+    parts = _partial_time_tick_parts(text)
+    if parts is None:
+        return None
+    month, day, hour, minute = parts
+    year = following.year
+    timestamp = _safe_datetime(year, month, day, hour, minute, timezone)
+    if timestamp is not None and timestamp > following:
+        timestamp = _safe_datetime(year - 1, month, day, hour, minute, timezone)
+    return timestamp
+
+
+def _partial_time_tick_parts(text: str) -> tuple[int, int, int, int] | None:
+    normalized = text.strip()
+    match = re.search(
+        r"(?<!\d)(\d{1,2})[-./](\d{1,2})(?:\s+(\d{1,2}):(\d{2}))?(?!\d)",
+        normalized,
+    )
+    if not match:
+        return None
+    month, day, hour, minute = match.groups()
+    return int(month), int(day), int(hour or 0), int(minute or 0)
 
 
 def _parse_time_tick(text: str, timezone: ZoneInfo, year_hint: int | None) -> datetime | None:
@@ -398,19 +638,34 @@ def _parse_time_tick(text: str, timezone: ZoneInfo, year_hint: int | None) -> da
             timezone,
         )
 
+    short_year = re.search(
+        r"(?<!\d)(\d{2})[-./](\d{1,2})[-./](\d{1,2})(?:\s*(\d{1,2}):(\d{2}))?(?!\d)",
+        normalized,
+    )
+    if short_year:
+        year, month, day, hour, minute = short_year.groups()
+        return _safe_datetime(
+            2000 + int(year),
+            int(month),
+            int(day),
+            int(hour or 0),
+            int(minute or 0),
+            timezone,
+        )
+
     year_only = re.fullmatch(r"\s*(20\d{2})\s*", normalized)
     if year_only:
         return _safe_datetime(int(year_only.group(1)), 1, 1, 0, 0, timezone)
 
-    partial = re.search(r"(?<!\d)(\d{1,2})[-./](\d{1,2})\s+(\d{1,2}):(\d{2})(?!\d)", normalized)
+    partial = _partial_time_tick_parts(normalized)
     if partial and year_hint is not None:
-        month, day, hour, minute = partial.groups()
+        month, day, hour, minute = partial
         return _safe_datetime(
             year_hint,
-            int(month),
-            int(day),
-            int(hour),
-            int(minute),
+            month,
+            day,
+            hour,
+            minute,
             timezone,
         )
     return None
@@ -494,22 +749,6 @@ def _infer_visible_date_range(
     return DateRange(start_time=start_time, end_time=end_time)
 
 
-def _estimate_visible_candle_count(cv2, np, image) -> int | None:
-    try:
-        from app.features.chart_shape import _estimate_candle_count
-    except Exception:
-        return None
-    return _estimate_candle_count(cv2, np, image)
-
-
-def _estimate_visible_candle_x_range(cv2, np, image) -> tuple[float, float] | None:
-    try:
-        from app.features.chart_shape import _estimate_visible_candle_x_range as estimate_x_range
-    except Exception:
-        return None
-    return estimate_x_range(cv2, np, image)
-
-
 def _infer_interval_from_date_range_and_candle_count(
     date_range: DateRange,
     candle_count: int | None,
@@ -521,6 +760,9 @@ def _infer_interval_from_date_range_and_candle_count(
         return None
     seconds_per_candle = total_seconds / candle_count
     intervals = {
+        CandleInterval.FIVE_MINUTES: timedelta(minutes=5).total_seconds(),
+        CandleInterval.FIFTEEN_MINUTES: timedelta(minutes=15).total_seconds(),
+        CandleInterval.THIRTY_MINUTES: timedelta(minutes=30).total_seconds(),
         CandleInterval.ONE_HOUR: timedelta(hours=1).total_seconds(),
         CandleInterval.FOUR_HOURS: timedelta(hours=4).total_seconds(),
         CandleInterval.ONE_DAY: timedelta(days=1).total_seconds(),
@@ -544,6 +786,9 @@ def _round_to_interval_anchor(
 
 def _interval_duration(interval: CandleInterval) -> timedelta:
     return {
+        CandleInterval.FIVE_MINUTES: timedelta(minutes=5),
+        CandleInterval.FIFTEEN_MINUTES: timedelta(minutes=15),
+        CandleInterval.THIRTY_MINUTES: timedelta(minutes=30),
         CandleInterval.ONE_HOUR: timedelta(hours=1),
         CandleInterval.FOUR_HOURS: timedelta(hours=4),
         CandleInterval.ONE_DAY: timedelta(days=1),

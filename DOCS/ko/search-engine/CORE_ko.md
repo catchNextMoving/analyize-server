@@ -49,12 +49,17 @@ MULTI_SCALE
 MVP에서 우선 지원하는 `interval`
 
 ```text
+5m
+15m
+30m
 1h
 4h
 1d
 3d
 1w
 ```
+
+단기봉 `5m`, `15m`, `30m`은 Binance의 `BTCUSDT`, `ETHUSDT`만 대상으로 하며 `SPOT`, `USD_M_FUTURES` 상품을 모두 포함한다.
 
 `FIXED_WINDOW` profile에서 우선 지원하는 `window_size`
 
@@ -714,6 +719,9 @@ feature_version
 
 ```text
 interval:
+  5m
+  15m
+  30m
   1h
   4h
   1d

@@ -5,7 +5,10 @@ from app.schemas.analysis import AnalysisSearchRequest
 def test_metadata_from_payload_parses_structured_output() -> None:
     metadata = _metadata_from_payload(
         {
+            "instrument_name": "Bitcoin",
             "symbol": "btcusdt",
+            "asset_class": "crypto",
+            "instrument_type": "perpetual",
             "exchange": "Binance",
             "interval": "1h",
             "visible_start_time": "2024-01-01T00:00:00Z",
@@ -20,6 +23,9 @@ def test_metadata_from_payload_parses_structured_output() -> None:
     )
 
     assert metadata.symbol == "BTCUSDT"
+    assert metadata.instrument_name == "Bitcoin"
+    assert metadata.asset_class == "crypto"
+    assert metadata.instrument_type == "perpetual"
     assert metadata.exchange == "Binance"
     assert metadata.interval == "1h"
     assert metadata.date_range is not None
@@ -30,6 +36,20 @@ def test_metadata_from_payload_parses_structured_output() -> None:
     assert metadata.uncertain_fields == ("exchange",)
     assert metadata.visible_time_ticks == ("2024-01-01", "2024-01-02", "2024-01-03")
     assert metadata.date_range_is_inferred is False
+
+
+def test_metadata_from_payload_accepts_short_interval() -> None:
+    metadata = _metadata_from_payload(
+        {
+            "symbol": "BTCUSDT",
+            "interval": "5m",
+            "visible_start_time": None,
+            "visible_end_time": None,
+            "confidence": 0.9,
+        }
+    )
+
+    assert metadata.interval == "5m"
 
 
 def test_metadata_from_payload_does_not_guess_invalid_values() -> None:

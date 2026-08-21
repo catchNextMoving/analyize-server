@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 from math import ceil
 
 from app.core.config import Settings, get_settings
+from app.clients.openai_metadata import OpenAIChartMetadataExtractor
 from app.clients.openai_search_intent import OpenAISearchIntentResolver
 from app.domain.enums import (
     AssetScope,
@@ -10,6 +11,9 @@ from app.domain.enums import (
     DistanceMetric,
     ExtractionMethod,
     InstrumentTypeScope,
+    MINUTE_CANDLE_INTERVALS,
+    ProductForm,
+    ProductFormScope,
     QuerySourceType,
     ResultSetStatus,
     SearchProfile,
@@ -18,8 +22,10 @@ from app.domain.enums import (
     TimeframeMode,
     WarningCode,
 )
+from app.domain.listings import listing_id_for_market, product_form_for_instrument_type
 from app.domain.models import (
     CANDIDATE_POOL_MULTIPLIER,
+    FEATURE_VERSION,
     PER_CANDLE_FEATURE_COUNT,
     SUPPORTED_WINDOW_SIZES,
     Candle,
@@ -48,12 +54,12 @@ from app.schemas.analysis import (
     PatternPoint,
     ProgressiveSearchResult,
     QuerySummary,
-    ResultMarket,
     ResultSet,
     ResultTimeWindow,
     SearchContext,
     SearchResultsRequest,
     SearchResultsResponse,
+    SourceChart,
     WarningMessage,
 )
 from app.search.candidates import (
@@ -124,13 +130,10 @@ class AnalysisService:
         metadata = resolved.metadata
         market_symbol = resolved.market_symbol
 
-        assert metadata.symbol is not None
-        assert metadata.interval is not None
-        assert metadata.date_range is not None
-
         prepared = self._prepare_query(
             request=request,
             metadata=metadata,
+            market_symbol=market_symbol,
             image_bytes=image_bytes,
         )
         if isinstance(prepared, AnalysisSearchResponse):
@@ -146,7 +149,7 @@ class AnalysisService:
         try:
             candidates = self.candidate_search.search(
                 query_feature=prepared.feature,
-                interval=metadata.interval,
+                interval=metadata.interval or CandleInterval.ONE_HOUR,
                 options=options,
             )
         except FeatureTableNotFoundError:
@@ -237,6 +240,7 @@ class AnalysisService:
         prepared = self._prepare_query(
             request=request,
             metadata=metadata,
+            market_symbol=market_symbol,
             image_bytes=image_bytes,
         )
         if isinstance(prepared, AnalysisSearchResponse):
@@ -269,7 +273,7 @@ class AnalysisService:
             metadata = replace(metadata, warnings=[*metadata.warnings, *intent_resolution.warnings])
 
         missing_fields = metadata.missing_fields
-        if missing_fields:
+        if missing_fields and not image_bytes:
             return AnalysisSearchResponse(
                 status=SearchStatus.NEEDS_CLARIFICATION,
                 request_id=request.request_id,
@@ -286,16 +290,25 @@ class AnalysisService:
         if validation_response is not None:
             return validation_response
 
-        market_symbol = self.market_symbol_resolver.resolve(
-            metadata.symbol,
-            market_type_hint=_query_market_type_hint(request),
-            exchange_hint=metadata.exchange,
-        )
-        metadata = replace(
-            metadata,
-            symbol=market_symbol.symbol,
-            exchange=market_symbol.exchange or metadata.exchange,
-        )
+        market_symbol = None
+        if metadata.symbol:
+            source_market_type_hint = (
+                _query_market_type_hint(request)
+                if (metadata.asset_class or "crypto").lower() == "crypto"
+                else None
+            )
+            market_symbol = self.market_symbol_resolver.resolve(
+                metadata.symbol,
+                market_type_hint=source_market_type_hint,
+                exchange_hint=metadata.exchange,
+            )
+            metadata = replace(
+                metadata,
+                symbol=market_symbol.symbol,
+                asset_class=metadata.asset_class or market_symbol.asset_class,
+                instrument_type=metadata.instrument_type or market_symbol.instrument_type,
+                exchange=market_symbol.exchange or metadata.exchange,
+            )
 
         return ResolvedSearchRequest(request=request, metadata=metadata, market_symbol=market_symbol)
 
@@ -391,34 +404,38 @@ class AnalysisService:
         self,
         request: AnalysisSearchRequest,
         metadata: ExtractedChartMetadata,
+        market_symbol: ResolvedMarketSymbol | None,
         image_bytes: bytes | None,
     ) -> PreparedQuery | AnalysisSearchResponse:
-        assert metadata.symbol is not None
-        assert metadata.interval is not None
-        assert metadata.date_range is not None
-
-        try:
-            query_candles = self.market_data.get_candles(
-                symbol=metadata.symbol,
-                interval=metadata.interval,
-                start_time=metadata.date_range.start_time,
-                end_time=metadata.date_range.end_time,
-            )
-        except Exception:
-            return AnalysisSearchResponse(
-                status=SearchStatus.FAILED,
-                request_id=request.request_id,
-                search_profile=request.search_options.search_profile,
-                search_options=request.search_options,
-                warnings=[_warning(WarningCode.MARKET_DATA_LOOKUP_FAILED)],
-            )
-
         query_source = QuerySourceType.DB_OHLCV
         source_warnings = list(metadata.warnings)
         query_feature: WindowFeature | None = None
+        query_candles: list[Candle] = []
+        db_lookup_attempted = _can_use_db_ohlcv(metadata, market_symbol)
+        if db_lookup_attempted:
+            assert metadata.symbol is not None
+            assert metadata.interval is not None
+            assert metadata.date_range is not None
+            try:
+                query_candles = self.market_data.get_candles(
+                    symbol=metadata.symbol,
+                    interval=metadata.interval,
+                    start_time=metadata.date_range.start_time,
+                    end_time=metadata.date_range.end_time,
+                )
+            except Exception:
+                return AnalysisSearchResponse(
+                    status=SearchStatus.FAILED,
+                    request_id=request.request_id,
+                    search_profile=request.search_options.search_profile,
+                    search_options=request.search_options,
+                    warnings=[_warning(WarningCode.MARKET_DATA_LOOKUP_FAILED)],
+                )
         detected_candle_count = len(query_candles)
 
         if query_candles:
+            assert metadata.interval is not None
+            assert metadata.date_range is not None
             coverage = _db_coverage(
                 candles=query_candles,
                 requested_start=metadata.date_range.start_time,
@@ -473,6 +490,7 @@ class AnalysisService:
                 metadata=metadata,
                 image_bytes=image_bytes,
                 source_warnings=source_warnings,
+                db_lookup_attempted=db_lookup_attempted,
             )
             if isinstance(fallback, AnalysisSearchResponse):
                 return fallback
@@ -502,19 +520,21 @@ class AnalysisService:
         metadata: ExtractedChartMetadata,
         image_bytes: bytes | None,
         source_warnings: list[WarningMessage],
+        db_lookup_attempted: bool,
     ) -> tuple[list[Candle], WindowFeature | None, int] | AnalysisSearchResponse:
         requested_window_size = request.search_options.window_size
-        if not any(
-            warning.code in {WarningCode.DB_OHLCV_PARTIAL_COVERAGE, WarningCode.DB_OHLCV_RECENT_LAG}
-            for warning in source_warnings
-        ):
-            source_warnings.append(_warning(WarningCode.DB_OHLCV_NOT_FOUND, "db_ohlcv source returned no candles"))
-        source_warnings.append(
-            _warning(
-                WarningCode.IMAGE_EXTRACTED_FALLBACK,
-                "using image-extracted candle fallback",
+        if db_lookup_attempted:
+            if not any(
+                warning.code in {WarningCode.DB_OHLCV_PARTIAL_COVERAGE, WarningCode.DB_OHLCV_RECENT_LAG}
+                for warning in source_warnings
+            ):
+                source_warnings.append(_warning(WarningCode.DB_OHLCV_NOT_FOUND, "db_ohlcv source returned no candles"))
+            source_warnings.append(
+                _warning(
+                    WarningCode.IMAGE_EXTRACTED_FALLBACK,
+                    "using image-extracted candle fallback",
+                )
             )
-        )
         shape_result = self.image_shape_extractor.extract_shape_points(
             metadata=metadata,
             image_bytes=image_bytes,
@@ -523,7 +543,9 @@ class AnalysisService:
         source_warnings.extend(shape_result.warnings)
         if shape_result.points:
             detected_candle_count = shape_result.quality.candle_count_estimate or len(shape_result.points)
-            window_size = requested_window_size or choose_window_size(detected_candle_count)
+            # The image extractor has already selected a supported fixed-window
+            # size using both pixel evidence and reliable daily/weekly metadata.
+            window_size = requested_window_size or len(shape_result.points)
             validation_response = _validate_window_size(request, window_size)
             if validation_response is not None:
                 return validation_response
@@ -604,6 +626,19 @@ class DbCoverage:
     usable: bool
     warning: WarningMessage | None = None
     missing_tail_intervals: int = 0
+
+
+def _can_use_db_ohlcv(
+    metadata: ExtractedChartMetadata,
+    market_symbol: ResolvedMarketSymbol | None,
+) -> bool:
+    return bool(
+        metadata.symbol
+        and metadata.interval is not None
+        and metadata.date_range is not None
+        and market_symbol is not None
+        and market_symbol.asset_class == "crypto"
+    )
 
 
 def _db_coverage(
@@ -688,6 +723,9 @@ def _aligned_image_tail_points(
 
 def _interval_duration(interval) -> timedelta:
     return {
+        "5m": timedelta(minutes=5),
+        "15m": timedelta(minutes=15),
+        "30m": timedelta(minutes=30),
         "1h": timedelta(hours=1),
         "4h": timedelta(hours=4),
         "1d": timedelta(days=1),
@@ -823,6 +861,21 @@ def _validate_progressive_search_request(
             ],
         )
 
+    if request.search_context.feature_version != FEATURE_VERSION:
+        return SearchResultsResponse(
+            status=SearchStatus.INVALID_REQUEST,
+            request_id=request.request_id,
+            warnings=[
+                _warning(
+                    WarningCode.INVALID_SEARCH_OPTION,
+                    (
+                        "search_context.featureVersion is incompatible with the current search feature: "
+                        f"expected={FEATURE_VERSION}, actual={request.search_context.feature_version}"
+                    ),
+                )
+            ],
+        )
+
     if (
         request.search_options.window_size is not None
         and request.search_options.window_size != request.search_context.window_size
@@ -869,15 +922,12 @@ def _query_summary(
     detected_candle_count: int,
     window_size: int,
 ) -> QuerySummary:
-    assert metadata.symbol is not None
-    assert metadata.interval is not None
-    assert metadata.date_range is not None
     assert request.search_options.search_profile is not None
     return QuerySummary(
         symbol=metadata.symbol,
         interval=metadata.interval,
-        range_start=metadata.date_range.start_time,
-        range_end=metadata.date_range.end_time,
+        range_start=metadata.date_range.start_time if metadata.date_range else None,
+        range_end=metadata.date_range.end_time if metadata.date_range else None,
         detected_candle_count=detected_candle_count,
         search_profile=request.search_options.search_profile,
         window_size=window_size,
@@ -908,28 +958,37 @@ def _input_pattern_from_prepared(
     metadata: ExtractedChartMetadata,
     market_symbol: ResolvedMarketSymbol | None,
 ) -> InputPattern:
-    market_identity = _market_identity(
-        symbol=prepared.summary.symbol,
-        market_type=_query_market_type(request, market_symbol),
-        exchange=metadata.exchange,
-        market_symbol=market_symbol,
-    )
+    source_chart = _source_chart(metadata, market_symbol)
+    legacy_identity = None
+    if market_symbol is not None and market_symbol.asset_class == "crypto" and metadata.symbol:
+        legacy_identity = _market_identity(
+            symbol=metadata.symbol,
+            market_type=_query_market_type(request, market_symbol),
+            exchange=metadata.exchange,
+            market_symbol=market_symbol,
+        )
     price_levels = prepared.feature.vector[0::4]
     points = [
         PatternPoint(x=index, y=round(float(value), 6))
         for index, value in enumerate(price_levels)
     ]
     return InputPattern(
-        asset_class=market_identity["asset_class"],
-        market=market_identity["market"],
-        symbol=prepared.summary.symbol,
-        exchange=market_identity["exchange"],
-        timeframe=prepared.summary.interval.value,
-        instrument_type=market_identity["instrument_type"],
-        data_provider=market_identity["data_provider"],
+        asset_class=legacy_identity["asset_class"] if legacy_identity else source_chart.asset_class,
+        market=legacy_identity["market"] if legacy_identity else (source_chart.exchange or "unknown"),
+        symbol=source_chart.symbol,
+        exchange=legacy_identity["exchange"] if legacy_identity else source_chart.exchange,
+        timeframe=source_chart.interval.value if source_chart.interval else None,
+        instrument_type=legacy_identity["instrument_type"] if legacy_identity else source_chart.instrument_type,
+        product_form=source_chart.product_form,
+        data_provider=(
+            legacy_identity["data_provider"]
+            if legacy_identity
+            else (source_chart.exchange.lower() if source_chart.exchange else None)
+        ),
         point_count=len(points),
         extraction_confidence=_input_pattern_confidence(metadata, prepared.source),
         extraction_method=_extraction_method(prepared.source),
+        source_chart=source_chart,
         points=points,
     )
 
@@ -942,21 +1001,25 @@ def _progressive_payload(
 ) -> tuple[InputPattern, SearchContext]:
     return (
         _input_pattern_from_prepared(prepared, request, metadata, market_symbol),
-        _search_context_from_prepared(prepared, request, market_symbol),
+        _search_context_from_prepared(prepared, request, metadata, market_symbol),
     )
 
 
 def _search_context_from_prepared(
     prepared: PreparedQuery,
     request: AnalysisSearchRequest,
+    metadata: ExtractedChartMetadata,
     market_symbol: ResolvedMarketSymbol | None,
 ) -> SearchContext:
     assert request.search_options.search_profile is not None
     return SearchContext(
         request_id=request.request_id,
         symbol=prepared.summary.symbol,
-        timeframe=prepared.summary.interval.value,
+        timeframe=prepared.summary.interval.value if prepared.summary.interval else None,
         market_type=_query_market_type(request, market_symbol),
+        asset_class=_query_asset_class(metadata),
+        instrument_type=metadata.instrument_type,
+        product_form=_query_product_form(metadata),
         range_start=prepared.summary.range_start,
         range_end=prepared.summary.range_end,
         query_source=prepared.source,
@@ -965,6 +1028,7 @@ def _search_context_from_prepared(
         distance_metric=request.search_options.distance_metric,
         feature_version=prepared.feature.feature_version,
         feature_vector=[float(value) for value in prepared.feature.vector],
+        source_chart=_source_chart(metadata, market_symbol),
     )
 
 
@@ -990,9 +1054,11 @@ def _extraction_method(source: QuerySourceType) -> ExtractionMethod:
 
 
 def _progressive_interval(request: SearchResultsRequest) -> CandleInterval | None:
+    if not request.search_context.timeframe:
+        return None
     try:
         return CandleInterval(request.search_context.timeframe)
-    except ValueError:
+    except (TypeError, ValueError):
         return None
 
 
@@ -1023,8 +1089,13 @@ def _progressive_scope_missing_fields(
         missing_fields.append("timeframe")
     if filters.asset_scope == AssetScope.SAME_ASSET_CLASS and not _context_asset_class(request.search_context):
         missing_fields.append("asset_class")
-    if filters.instrument_type_scope == InstrumentTypeScope.SAME_INSTRUMENT_TYPE and not request.search_context.market_type:
+    if (
+        filters.instrument_type_scope == InstrumentTypeScope.SAME_INSTRUMENT_TYPE
+        and not _known_instrument_type(request.search_context.instrument_type)
+    ):
         missing_fields.append("instrument_type")
+    if filters.product_form_scope == ProductFormScope.SAME_PRODUCT_FORM and not _context_product_form(request.search_context):
+        missing_fields.append("product_form")
     return missing_fields
 
 
@@ -1034,11 +1105,6 @@ def _progressive_search_options(
 ) -> SearchOptions:
     filters = request.search_options.filters
     market_types = tuple(market_type.upper() for market_type in filters.market_types)
-    if filters.instrument_type_scope == InstrumentTypeScope.SAME_INSTRUMENT_TYPE:
-        instrument_market_types = _market_types_for_market_type(request.search_context.market_type)
-        assert instrument_market_types is not None
-        market_types = _intersect_market_types(market_types, instrument_market_types)
-
     return SearchOptions(
         search_profile=request.search_options.search_profile,
         top_k=request.search_options.top_k,
@@ -1046,6 +1112,18 @@ def _progressive_search_options(
         distance_metric=request.search_options.distance_metric,
         candidate_intervals=_candidate_intervals(filters.timeframe_mode, input_interval),
         market_types=market_types,
+        asset_classes=_scope_values(
+            filters.asset_scope == AssetScope.SAME_ASSET_CLASS,
+            _context_asset_class(request.search_context),
+        ),
+        instrument_types=_scope_values(
+            filters.instrument_type_scope == InstrumentTypeScope.SAME_INSTRUMENT_TYPE,
+            _known_instrument_type(request.search_context.instrument_type),
+        ),
+        product_forms=_product_form_scope_values(
+            filters.product_form_scope == ProductFormScope.SAME_PRODUCT_FORM,
+            _context_product_form(request.search_context),
+        ),
         include_symbols=_include_symbols(filters.symbol_mode, request.search_context.symbol),
         start_time_from=filters.start_time_from,
         end_time_to=filters.end_time_to,
@@ -1067,22 +1145,11 @@ def _result_set_from_results(results) -> ResultSet:
 
 
 def _progressive_result(result) -> ProgressiveSearchResult:
-    market_type = result.metadata.market_type or "USD_M_FUTURES"
-    market_identity = _market_identity(
-        symbol=result.symbol,
-        market_type=market_type,
-        exchange=None,
-    )
     start_time = _epoch_seconds(result.start_time)
     end_time = _epoch_seconds(result.end_time)
-    market = ResultMarket(
-        listing_id=market_identity["listing_id"],
-        symbol=result.symbol,
-        display_name=result.symbol,
-        timeframe=result.interval.value,
-    )
+    candidate_listing = result.candidate_listing
     chart_target = ChartTarget(
-        listing_id=market_identity["listing_id"],
+        listing_id=candidate_listing.listing_id,
         timeframe=result.interval.value,
         start_time=start_time,
         end_time=end_time,
@@ -1092,7 +1159,7 @@ def _progressive_result(result) -> ProgressiveSearchResult:
     return ProgressiveSearchResult(
         rank=result.rank,
         similarity_score=result.score,
-        market=market,
+        candidate_listing=candidate_listing,
         chart_target=chart_target,
         window=ResultTimeWindow(start_time=start_time, end_time=end_time),
     )
@@ -1110,47 +1177,64 @@ def _query_market_type_hint(request: AnalysisSearchRequest) -> str | None:
 def _query_market_type(
     request: AnalysisSearchRequest,
     market_symbol: ResolvedMarketSymbol | None = None,
-) -> str:
-    return _query_market_type_hint(request) or (market_symbol.market_type if market_symbol else None) or "USD_M_FUTURES"
+) -> str | None:
+    if market_symbol is None or market_symbol.asset_class != "crypto":
+        return None
+    return _query_market_type_hint(request) or market_symbol.market_type
+
+
+def _source_chart(
+    metadata: ExtractedChartMetadata,
+    market_symbol: ResolvedMarketSymbol | None,
+) -> SourceChart:
+    asset_class = _normalize_asset_class(
+        metadata.asset_class or (market_symbol.asset_class if market_symbol else None)
+    ) or "unknown"
+    exchange = metadata.exchange or (market_symbol.exchange if market_symbol else None)
+    instrument_type = metadata.instrument_type or (market_symbol.instrument_type if market_symbol else None)
+    product_form = metadata.product_form
+    if product_form is None:
+        inferred_product_form = product_form_for_instrument_type(instrument_type)
+        product_form = None if inferred_product_form == ProductForm.UNKNOWN else inferred_product_form
+    return SourceChart(
+        source_type="image",
+        asset_class=asset_class.lower(),
+        instrument_name=metadata.instrument_name,
+        symbol=metadata.symbol,
+        exchange=exchange,
+        interval=metadata.interval,
+        date_range=metadata.date_range,
+        instrument_type=instrument_type,
+        product_form=product_form,
+        chart_type=metadata.chart_type,
+        confidence=metadata.confidence,
+        visible_time_ticks=list(metadata.visible_time_ticks),
+        date_range_is_inferred=metadata.date_range_is_inferred,
+    )
 
 
 def _market_identity(
     symbol: str,
     market_type: str | None,
     exchange: str | None,
-    market_symbol: ResolvedMarketSymbol | None = None,
+    market_symbol: ResolvedMarketSymbol,
 ) -> dict[str, str]:
-    if market_symbol is not None:
-        normalized_market_type = (market_type or market_symbol.market_type or "USD_M_FUTURES").upper()
-        resolved_exchange = market_symbol.exchange or exchange or "BINANCE"
-        return {
-            "asset_class": market_symbol.asset_class,
-            "market": f"{resolved_exchange.upper()}_{_market_type_slug(normalized_market_type).upper()}",
-            "exchange": resolved_exchange.upper(),
-            "instrument_type": market_symbol.instrument_type,
-            "data_provider": (market_symbol.data_provider or resolved_exchange).lower(),
-            "listing_id": market_symbol.listing_id or _spring_listing_id(resolved_exchange, normalized_market_type, symbol),
-        }
-
-    normalized_exchange = (exchange or "BINANCE").upper()
-    normalized_market_type = (market_type or "USD_M_FUTURES").upper()
-    market_slug = _market_type_slug(normalized_market_type)
+    normalized_market_type = (market_type or market_symbol.market_type or "").upper()
+    resolved_exchange = market_symbol.exchange or exchange
+    if not normalized_market_type or not resolved_exchange:
+        raise ValueError("resolved source listing requires exchange and market type")
     return {
-        "asset_class": _fallback_asset_class(symbol, normalized_exchange),
-        "market": f"{normalized_exchange}_{market_slug.upper()}",
-        "exchange": normalized_exchange,
-        "instrument_type": _display_instrument_type(normalized_market_type),
-        "data_provider": normalized_exchange.lower(),
-        "listing_id": _spring_listing_id(normalized_exchange, normalized_market_type, symbol),
+        "asset_class": market_symbol.asset_class,
+        "market": f"{resolved_exchange.upper()}_{_market_type_slug(normalized_market_type).upper()}",
+        "exchange": resolved_exchange.upper(),
+        "instrument_type": market_symbol.instrument_type,
+        "data_provider": (market_symbol.data_provider or resolved_exchange).lower(),
+        "listing_id": market_symbol.listing_id or listing_id_for_market(
+            exchange=resolved_exchange,
+            market_type=normalized_market_type,
+            symbol=symbol,
+        ),
     }
-
-
-def _fallback_asset_class(symbol: str, exchange: str) -> str:
-    if exchange in {"BINANCE", "BYBIT", "OKX", "UPBIT", "BITHUMB", "COINBASE"}:
-        return "crypto"
-    if symbol.upper().endswith(("USDT", "USDC", "USD", "FDUSD", "BUSD", "BTC", "ETH")):
-        return "crypto"
-    return "unknown"
 
 
 def _market_type_slug(market_type: str) -> str:
@@ -1161,56 +1245,26 @@ def _market_type_slug(market_type: str) -> str:
     }.get(market_type.upper(), market_type.lower())
 
 
-def _spring_listing_id(
-    exchange: str,
-    market_type: str,
-    symbol: str,
-) -> str:
-    exchange_slug = exchange.lower()
-    market_slug = {
-        "USD_M_FUTURES": "perp",
-        "COIN_M_FUTURES": "coinm-perp",
-        "SPOT": "spot",
-    }.get(market_type.upper(), market_type.lower().replace("_", "-"))
-    return f"{exchange_slug}-{market_slug}-{symbol.lower()}"
-
-
-def _market_types_for_instrument_type(instrument_type: str | None) -> tuple[str, ...] | None:
-    if instrument_type is None:
-        return None
-    normalized = instrument_type.lower()
-    if normalized == "spot":
-        return ("SPOT",)
-    if normalized in {"perpetual", "future", "futures"}:
-        return ("USD_M_FUTURES", "COIN_M_FUTURES")
-    return None
-
-
-def _market_types_for_market_type(market_type: str | None) -> tuple[str, ...] | None:
-    if market_type is None:
-        return None
-    instrument_type = _instrument_type(market_type.upper())
-    if instrument_type is None:
-        return None
-    return _market_types_for_instrument_type(instrument_type)
-
-
 def _context_asset_class(search_context: SearchContext) -> str | None:
+    if search_context.asset_class and search_context.asset_class != "unknown":
+        return _normalize_asset_class(search_context.asset_class)
+    if search_context.source_chart and search_context.source_chart.asset_class != "unknown":
+        return _normalize_asset_class(search_context.source_chart.asset_class)
     if search_context.market_type:
         return "crypto"
-    if search_context.symbol.upper().endswith(("USDT", "BTC", "ETH")):
+    if search_context.symbol and search_context.symbol.upper().endswith(("USDT", "BTC", "ETH")):
         return "crypto"
     return None
 
 
-def _display_instrument_type(market_type: str) -> str:
-    if market_type.upper() == "SPOT":
-        return "spot"
-    if market_type.upper() == "USD_M_FUTURES":
-        return "perpetual"
-    if market_type.upper() == "COIN_M_FUTURES":
-        return "futures"
-    return "unknown"
+def _context_product_form(search_context: SearchContext) -> ProductForm | None:
+    if search_context.product_form and search_context.product_form != ProductForm.UNKNOWN:
+        return search_context.product_form
+    if search_context.source_chart and search_context.source_chart.product_form:
+        if search_context.source_chart.product_form != ProductForm.UNKNOWN:
+            return search_context.source_chart.product_form
+    inferred = product_form_for_instrument_type(search_context.instrument_type)
+    return None if inferred == ProductForm.UNKNOWN else inferred
 
 
 def _clamp(value: float, lower: float, upper: float) -> float:
@@ -1229,8 +1283,13 @@ def _validate_scope_requirements(
         missing_fields.append("interval")
     if filters.asset_scope == AssetScope.SAME_ASSET_CLASS and not _query_asset_class(metadata):
         missing_fields.append("asset_class")
-    if filters.instrument_type_scope == InstrumentTypeScope.SAME_INSTRUMENT_TYPE and _query_instrument_market_types(request) is None:
+    if (
+        filters.instrument_type_scope == InstrumentTypeScope.SAME_INSTRUMENT_TYPE
+        and not _known_instrument_type(metadata.instrument_type)
+    ):
         missing_fields.append("instrument_type")
+    if filters.product_form_scope == ProductFormScope.SAME_PRODUCT_FORM and _query_product_form(metadata) is None:
+        missing_fields.append("product_form")
 
     if not missing_fields:
         return None
@@ -1248,11 +1307,6 @@ def _validate_scope_requirements(
 def _search_options(request: AnalysisSearchRequest, metadata: ExtractedChartMetadata) -> SearchOptions:
     filters = request.search_options.filters
     market_types = tuple(market_type.upper() for market_type in filters.market_types)
-    if filters.instrument_type_scope == InstrumentTypeScope.SAME_INSTRUMENT_TYPE:
-        instrument_market_types = _query_instrument_market_types(request)
-        assert instrument_market_types is not None
-        market_types = _intersect_market_types(market_types, instrument_market_types)
-
     return SearchOptions(
         search_profile=request.search_options.search_profile,
         top_k=request.search_options.top_k,
@@ -1260,6 +1314,18 @@ def _search_options(request: AnalysisSearchRequest, metadata: ExtractedChartMeta
         distance_metric=request.search_options.distance_metric,
         candidate_intervals=_candidate_intervals(filters.timeframe_mode, metadata.interval),
         market_types=market_types,
+        asset_classes=_scope_values(
+            filters.asset_scope == AssetScope.SAME_ASSET_CLASS,
+            _query_asset_class(metadata),
+        ),
+        instrument_types=_scope_values(
+            filters.instrument_type_scope == InstrumentTypeScope.SAME_INSTRUMENT_TYPE,
+            _known_instrument_type(metadata.instrument_type),
+        ),
+        product_forms=_product_form_scope_values(
+            filters.product_form_scope == ProductFormScope.SAME_PRODUCT_FORM,
+            _query_product_form(metadata),
+        ),
         include_symbols=_include_symbols(filters.symbol_mode, metadata.symbol),
         start_time_from=filters.start_time_from,
         end_time_to=filters.end_time_to,
@@ -1292,6 +1358,8 @@ def _candidate_intervals(
 
 
 def _time_unit(interval: CandleInterval) -> str:
+    if interval in MINUTE_CANDLE_INTERVALS:
+        return "minute"
     if interval in {CandleInterval.ONE_HOUR, CandleInterval.FOUR_HOURS}:
         return "hour"
     if interval in {CandleInterval.ONE_DAY, CandleInterval.THREE_DAYS}:
@@ -1310,40 +1378,55 @@ def _include_symbols(
 
 
 def _query_asset_class(metadata: ExtractedChartMetadata) -> str | None:
-    if metadata.symbol:
-        return "CRYPTO"
+    if metadata.asset_class:
+        return _normalize_asset_class(metadata.asset_class)
+    if metadata.symbol and metadata.symbol.upper().endswith(("USDT", "USDC", "USD", "FDUSD", "BUSD", "BTC", "ETH")):
+        return "crypto"
     return None
 
 
-def _query_instrument_market_types(request: AnalysisSearchRequest) -> tuple[str, ...] | None:
-    market_types = tuple(market_type.upper() for market_type in request.search_options.filters.market_types)
-    if not market_types:
+def _query_product_form(metadata: ExtractedChartMetadata) -> ProductForm | None:
+    if metadata.product_form and metadata.product_form != ProductForm.UNKNOWN:
+        return metadata.product_form
+    inferred = product_form_for_instrument_type(metadata.instrument_type)
+    return None if inferred == ProductForm.UNKNOWN else inferred
+
+
+def _known_instrument_type(value: str | None) -> str | None:
+    if value is None:
         return None
-    instrument_types = {_instrument_type(market_type) for market_type in market_types}
-    if None in instrument_types or len(instrument_types) != 1:
+    normalized = value.strip().lower()
+    return None if normalized in {"", "unknown"} else normalized
+
+
+def _normalize_asset_class(value: str | None) -> str | None:
+    if value is None:
         return None
-    instrument_type = next(iter(instrument_types))
-    if instrument_type == "spot":
-        return ("SPOT",)
-    return ("USD_M_FUTURES", "COIN_M_FUTURES")
+    normalized = value.strip().lower()
+    if normalized in {"", "unknown"}:
+        return None
+    return {
+        "stock": "equity",
+        "stocks": "equity",
+        "equities": "equity",
+    }.get(normalized, normalized)
 
 
-def _instrument_type(market_type: str) -> str | None:
-    if market_type == "SPOT":
-        return "spot"
-    if market_type in {"USD_M_FUTURES", "COIN_M_FUTURES"}:
-        return "futures"
-    return None
+def _scope_values(enabled: bool, value: str | None) -> tuple[str, ...]:
+    if not enabled:
+        return ()
+    assert value is not None
+    return (value.lower(),)
 
 
-def _intersect_market_types(
-    current: tuple[str, ...],
-    allowed: tuple[str, ...],
-) -> tuple[str, ...]:
-    if not current:
-        return allowed
-    allowed_set = set(allowed)
-    return tuple(market_type for market_type in current if market_type in allowed_set)
+def _product_form_scope_values(
+    enabled: bool,
+    value: ProductForm | None,
+) -> tuple[ProductForm, ...]:
+    if not enabled:
+        return ()
+    assert value is not None
+    return (value,)
 
 
 def create_analysis_service(settings: Settings | None = None) -> AnalysisService:
@@ -1376,7 +1459,23 @@ def create_analysis_service(settings: Settings | None = None) -> AnalysisService
 
 
 def _metadata_extractor(settings: Settings) -> ChartMetadataExtractor:
-    return LocalChartMetadataExtractor(default_timezone=settings.openai_metadata_timezone)
+    backend = settings.metadata_extractor_backend.lower()
+    local_extractor = LocalChartMetadataExtractor(default_timezone=settings.openai_metadata_timezone)
+    if backend in {"local_ocr", "heuristic"}:
+        return local_extractor
+    if backend not in {"hybrid", "openai"}:
+        raise ValueError(f"unsupported METADATA_EXTRACTOR_BACKEND: {backend}")
+    if not settings.openai_api_key:
+        if backend == "hybrid":
+            return local_extractor
+        raise ValueError("OPENAI_API_KEY is required when METADATA_EXTRACTOR_BACKEND=openai")
+    return OpenAIChartMetadataExtractor(
+        api_key=settings.openai_api_key,
+        model=settings.openai_metadata_model,
+        timeout_seconds=settings.openai_request_timeout_seconds,
+        default_timezone=settings.openai_metadata_timezone,
+        fallback_extractor=local_extractor,
+    )
 
 
 def _search_intent_resolver(settings: Settings) -> SearchIntentResolver:
