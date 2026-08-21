@@ -229,7 +229,14 @@ If no points are detected, the server stops with `image_candle_extraction_failed
 
 `ImageShapeExtractor` splits candle color masks inside the detected price panel into target-window bins and creates normalized structure points. It removes the indicator legend band, horizontal overlays, and the right price axis. In the monochrome fallback, vertically repeated dense square components at the same x position are treated as floating controls and excluded. Empty bins are interpolated from nearby feature points, but quality is based on directly detected bin coverage, wick evidence, chart-region confidence, and output coverage rather than final point count alone. Contour-based candle separation remains as a secondary fallback.
 
-When `search_options.window_size` is explicitly provided, image fallback uses that window size. When the request omits window size, the extractor first estimates the visible candle candidate count, then resamples to the nearest supported window size among `12, 24, 48, 72, 96, 120, 144`. Image fallback is therefore no longer fixed to 48 points by default.
+When `search_options.window_size` is explicitly provided, image fallback uses that window size. When the request omits window size, candle count is resolved from the following evidence:
+
+1. OCR of a standalone candle-count badge near the chart's upper-right corner
+2. Repeating x-axis pitch derived from vertical edge energy in the price panel
+3. Calendar or weekday candle count derived from interval and date range
+4. Pixel candidates from colored and monochrome connected components
+
+A badge value wins when it is consistent with the recognized time range. Without a badge, the x-axis periodic estimate is combined with the temporal estimate. A connected-component estimate is discarded when dense candles have merged and it is materially smaller than the other evidence. The resolved count maps to the nearest supported fixed-window size among `12, 24, 48, 72, 96, 120, 144`. Plain image enlargement is not part of the default path because it does not add source information.
 
 The remaining production hardening work is to expand regression fixtures for brokerage-specific panel layouts and candle color thresholds.
 

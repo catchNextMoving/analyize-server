@@ -228,7 +228,14 @@ ImageExtractionQuality
 
 `ImageShapeExtractor`는 검출된 가격 panel 안에서 candle 색상 mask를 target window bin으로 나눠 normalized 구조 point를 만든다. chart 상단 지표 범례 band, 가로 overlay, 우측 가격축을 제거하고, monochrome fallback에서는 같은 x 위치에 세로로 반복되는 고밀도 사각형 UI를 floating control로 판단해 제외한다. 빈 bin은 주변 feature point로 보간하되, 품질 점수는 최종 point 수가 아니라 직접 검출된 bin 비율, wick 증거 비율, chart region confidence, 출력 coverage를 함께 사용한다. contour 기반 candle 분리는 보조 fallback으로 유지한다.
 
-요청이 `search_options.window_size`를 명시하면 image fallback도 해당 window size를 그대로 사용한다. 요청이 window size를 생략하면 extractor가 먼저 이미지 내 candle 후보 수를 추정한 뒤, 지원 window size인 `12, 24, 48, 72, 96, 120, 144` 중 가장 가까운 값으로 최종 feature point를 리샘플한다. 따라서 image fallback은 더 이상 기본적으로 48개 point에 고정되지 않는다.
+요청이 `search_options.window_size`를 명시하면 image fallback도 해당 window size를 그대로 사용한다. 요청이 window size를 생략하면 candle 수는 다음 증거를 결합해 결정한다.
+
+1. 차트 우측 상단의 독립된 candle-count 숫자 badge OCR
+2. 가격 panel의 세로 경계 에너지에서 얻은 x축 반복 주기
+3. interval과 date range에서 계산한 calendar 또는 평일 candle 수
+4. 색상·monochrome 연결요소 기반 pixel 후보 수
+
+badge 값은 날짜 범위와 모순되지 않을 때 최우선으로 사용한다. badge가 없으면 x축 주기와 시간 범위 추정치를 결합하고, 작은 candle이 서로 붙어 연결요소 수가 현저히 작아진 경우에는 연결요소 추정치를 폐기한다. 최종 candle 수는 지원 fixed-window 크기인 `12, 24, 48, 72, 96, 120, 144` 중 가장 가까운 값으로 매핑한다. 단순 이미지 확대는 정보량을 늘리지 않으므로 기본 경로에서 사용하지 않는다.
 
 추가 운영 보강 항목은 증권사별 panel layout 및 candle 색상 threshold 회귀 fixture 확장이다.
 
