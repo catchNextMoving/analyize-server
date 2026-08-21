@@ -261,11 +261,11 @@ Input pattern response:
 }
 ```
 
-`input_pattern.points` are for frontend display. `search_context` is required for `/searches/results`; the Search Engine Server uses `search_context.featureVector` and does not reconstruct search features from `input_pattern.points`. `request_id`, `searchProfile`, `distanceMetric`, and `windowSize` must match between `search_context` and the request `search_options`.
+`input_pattern.points` are for frontend display. `search_context` is required for `/searches/results`; the Search Engine Server uses `search_context.featureVector` and does not reconstruct search features from `input_pattern.points`. `request_id`, `searchProfile`, `distanceMetric`, and `windowSize` must match between `search_context` and the request `search_options`. `search_context.featureVersion` must also match the current Search Engine Server feature version.
 
 `input_pattern.extractionMethod` is the frontend-facing data provenance field. New clients should use it to show whether the pattern came from stored DB candles or image fallback. The existing internal search contract, `search_context.querySource`, remains unchanged.
 
-`assetClass`, `market`, `exchange`, `instrumentType`, and `listingId` are resolved from the `market_symbol` catalog when possible. For example, even when the image source is TradingView, `BTCUSDT` resolves to the Binance crypto catalog market and returns `assetClass=crypto`, `exchange=BINANCE`. Base-only symbols such as `BTC` are normalized from catalog candidates. Without an explicit hint, quote priority is `USDT > USDC > USD > FDUSD > BUSD > BTC > ETH`.
+`assetClass`, `market`, `exchange`, `instrumentType`, and `listingId` are resolved from the `market_symbol` catalog when possible. For example, even when the image source is TradingView, `BTCUSDT` resolves to the Binance crypto catalog market and returns `assetClass=crypto`, `exchange=BINANCE`. Base-only symbols such as `BTC` are normalized from catalog candidates. Without an explicit hint, quote priority is `USDT > USDC > USD > FDUSD > BUSD > BTC > ETH`. Catalog `exchange` and `market_type` values are nullable for external instruments. The resolver preserves unresolved values instead of inventing a Binance identity; the Binance fallback is applied only when the symbol itself provides a recognized cryptocurrency market identity.
 
 Search results response:
 
@@ -281,11 +281,17 @@ Search results response:
       {
         "rank": 1,
         "similarityScore": 0.38,
-        "market": {
+        "candidateListing": {
           "listingId": "binance-perp-btcusdt",
           "symbol": "BTCUSDT",
           "displayName": "BTCUSDT",
-          "timeframe": "1h"
+          "assetClass": "crypto",
+          "exchange": "BINANCE",
+          "marketType": "USD_M_FUTURES",
+          "instrumentType": "perpetual_future",
+          "productForm": "derivative",
+          "dataProvider": "binance",
+          "currency": null
         },
         "chartTarget": {
           "listingId": "binance-perp-btcusdt",
@@ -325,7 +331,7 @@ Zero-result progressive responses are not treated as failures:
 }
 ```
 
-`feature_version` must match the DB feature table version. The current version is:
+`feature_version` must match the DB feature table version. For progressive requests, `/searches/results` rejects a stale or incompatible `search_context.featureVersion` with `status=invalid_request` before candidate search. The current version is:
 
 ```text
 chart-window-v1

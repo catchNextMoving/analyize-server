@@ -312,7 +312,7 @@ missing_fields
 warnings
 ```
 
-`symbol + interval + date_range`가 모두 있고 원본 종목이 지원되는 가상화폐이면 DB OHLCV 조회 단계로 넘어간다. 메타데이터가 일부 누락됐거나 원본이 주식 등 외부 자산이어도 이미지 형상 추출에 성공하면 `query_source=image_extracted`로 검색을 계속한다. 이미지가 없거나, 검색 범위가 `SAME_SYMBOL_ONLY`, `EXACT_TIMEFRAME`, `SAME_TIME_UNIT`처럼 누락 필드를 실제로 필요로 할 때만 `needs_clarification`을 반환한다.
+`symbol + interval + date_range`가 모두 있고 원본 종목이 지원되는 가상화폐이면 DB OHLCV 조회 단계로 넘어간다. 메타데이터가 일부 누락됐거나 원본이 주식 등 외부 자산이어도 이미지 형상 추출에 성공하면 `query_source=image_extracted`로 검색을 계속한다. 외부 catalog의 nullable `exchange`, `market_type`은 Binance로 강제 변환하지 않고 미확정 상태로 유지하며, 심볼에서 지원되는 가상화폐 identity를 확인할 수 있을 때만 Binance fallback을 사용한다. 이미지가 없거나, 검색 범위가 `SAME_SYMBOL_ONLY`, `EXACT_TIMEFRAME`, `SAME_TIME_UNIT`처럼 누락 필드를 실제로 필요로 할 때만 `needs_clarification`을 반환한다.
 
 날짜 구간은 예외적으로 추정값을 허용한다. 이미지에서 봉 interval과 하나 이상의 x축 날짜 tick을 확인할 수 있고, 보이는 candle spacing/count로 좌우 구간을 합리적으로 복원할 수 있으면 `visible_start_time`, `visible_end_time`을 대략 추정한다. 이 경우 `date_range_is_inferred=true`와 `date_range_inference_reason`을 함께 반환한다.
 

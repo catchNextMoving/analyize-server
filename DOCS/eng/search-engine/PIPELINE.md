@@ -313,7 +313,7 @@ missing_fields
 warnings
 ```
 
-When `symbol + interval + date_range` are all present and the source instrument is a supported cryptocurrency, the pipeline proceeds to DB OHLCV lookup. If metadata is incomplete or the source is an external asset such as a stock, successful image-shape extraction continues with `query_source=image_extracted`. The server returns `needs_clarification` only when there is no usable image or when an explicit scope such as `SAME_SYMBOL_ONLY`, `EXACT_TIMEFRAME`, or `SAME_TIME_UNIT` truly requires the missing field.
+When `symbol + interval + date_range` are all present and the source instrument is a supported cryptocurrency, the pipeline proceeds to DB OHLCV lookup. If metadata is incomplete or the source is an external asset such as a stock, successful image-shape extraction continues with `query_source=image_extracted`. Nullable external-catalog `exchange` and `market_type` values remain unresolved rather than being coerced to Binance; Binance fallback is used only for a recognized cryptocurrency symbol identity. The server returns `needs_clarification` only when there is no usable image or when an explicit scope such as `SAME_SYMBOL_ONLY`, `EXACT_TIMEFRAME`, or `SAME_TIME_UNIT` truly requires the missing field.
 
 Date ranges are the one field where approximate inference is allowed. If the chart interval and at least one x-axis date tick are visible, and candle spacing/count makes the visible range reasonably recoverable, the extractor may estimate `visible_start_time` and `visible_end_time`. In that case it returns `date_range_is_inferred=true` and includes `date_range_inference_reason`.
 
