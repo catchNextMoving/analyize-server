@@ -1,4 +1,6 @@
 from dataclasses import dataclass
+from datetime import timedelta
+from math import ceil
 
 from app.domain.enums import WarningCode
 from app.domain.models import Candle, CandleFeaturePoint
@@ -28,6 +30,11 @@ _EXTREME_PRICE_SPREAD_THRESHOLD = 0.18
 _EXTREME_VERTICAL_SPAN_THRESHOLD = 0.35
 _MIXED_EXTREME_PRICE_SPREAD_THRESHOLD = 0.12
 _MIXED_EXTREME_VERTICAL_SPAN_THRESHOLD = 0.14
+_BUCKET_SUPPORT_MAX_PRICE_GAP = 0.08
+_BUCKET_ISOLATED_OUTLIER_MIN_GAP = 0.16
+_BUCKET_BODY_SUPPORTED_RATIO = 0.25
+_BUCKET_WICK_ONLY_RATIO = 0.12
+_RIGHT_AXIS_HARD_TRIM_RATIO = 0.98
 
 
 class ImageCandleExtractor:
@@ -147,7 +154,6 @@ class ImageShapeExtractor:
         image_bytes: bytes | None,
         target_window_size: int | None,
     ) -> ImageShapeExtractionResult:
-        del metadata
         if not image_bytes:
             return _failed_shape_extraction("image bytes are missing")
         try:
@@ -161,9 +167,26 @@ class ImageShapeExtractor:
         if image is None:
             return _failed_shape_extraction("OpenCV could not decode image")
 
-        candle_count_estimate = _estimate_candle_count(cv2, np, image)
-        if target_window_size is None and candle_count_estimate is not None:
-            target_window_size = choose_window_size(candle_count_estimate)
+        pixel_candle_count_estimate = _estimate_candle_count(cv2, np, image)
+        temporal_candle_count_estimate = _temporal_candle_count_estimate(metadata)
+        periodic_candle_count_estimate = _estimate_periodic_candle_count(
+            cv2,
+            np,
+            image,
+            expected_count=temporal_candle_count_estimate,
+        )
+        candle_count_estimate = _resolve_candle_count_estimate(
+            metadata,
+            pixel_candle_count_estimate,
+            periodic_candle_count_estimate,
+            temporal_candle_count_estimate,
+        )
+        if target_window_size is None:
+            target_window_size = (
+                choose_window_size(candle_count_estimate)
+                if candle_count_estimate is not None
+                else None
+            )
         target_window_size = target_window_size or _PROBE_WINDOW_SIZE
 
         extraction = _extract_binned_candle_points(cv2, np, image, target_window_size)
@@ -228,6 +251,179 @@ def _estimate_candle_count(cv2, np, image) -> int | None:
     if not estimates:
         return None
     return max(estimates)
+
+
+def _resolve_candle_count_estimate(
+    metadata: ExtractedChartMetadata,
+    pixel_candle_count_estimate: int | None,
+    periodic_candle_count_estimate: int | None = None,
+    temporal_candle_count_estimate: int | None = None,
+) -> int | None:
+    temporal_candle_count = (
+        temporal_candle_count_estimate
+        if temporal_candle_count_estimate is not None
+        else _temporal_candle_count_estimate(metadata)
+    )
+    badge_count = metadata.candle_count_hint
+    if badge_count is not None and _count_is_plausible(badge_count, temporal_candle_count):
+        return badge_count
+    if (
+        periodic_candle_count_estimate is not None
+        and _count_is_plausible(periodic_candle_count_estimate, temporal_candle_count)
+    ):
+        if temporal_candle_count is None:
+            return periodic_candle_count_estimate
+        return round(
+            (periodic_candle_count_estimate * 0.65)
+            + (temporal_candle_count * 0.35)
+        )
+    if temporal_candle_count is None:
+        return pixel_candle_count_estimate
+    if pixel_candle_count_estimate is None:
+        return temporal_candle_count
+
+    ratio = pixel_candle_count_estimate / max(1, temporal_candle_count)
+    if 0.65 <= ratio <= 1.35:
+        return round((temporal_candle_count * 0.65) + (pixel_candle_count_estimate * 0.35))
+    return temporal_candle_count
+
+
+def _estimate_periodic_candle_count(
+    cv2,
+    np,
+    image,
+    *,
+    expected_count: int | None,
+) -> int | None:
+    if expected_count is None:
+        return None
+    region_detection = detect_chart_region(cv2, np, image, _PROBE_WINDOW_SIZE)
+    y_start, y_end, x_start, x_end = region_detection.region.as_tuple()
+    crop = image[y_start:y_end, x_start:x_end]
+    if crop.size == 0:
+        return None
+
+    crop_height, crop_width = crop.shape[:2]
+    vertical_margin = max(1, int(crop_height * 0.05))
+    price_crop = crop[vertical_margin : max(vertical_margin + 1, crop_height - vertical_margin), :]
+    gray = cv2.cvtColor(price_crop, cv2.COLOR_BGR2GRAY)
+    vertical_edge_energy = np.sum(
+        np.abs(cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)),
+        axis=0,
+    ).astype(float)
+    candle_x_range = _estimate_visible_candle_x_range(cv2, np, image)
+    visible_width = (
+        candle_x_range[1] - candle_x_range[0]
+        if candle_x_range is not None
+        else float(crop_width)
+    )
+    return _periodic_count_from_edge_profile(
+        np,
+        vertical_edge_energy,
+        visible_width=max(1.0, visible_width),
+        expected_count=expected_count,
+    )
+
+
+def _periodic_count_from_edge_profile(
+    np,
+    profile,
+    *,
+    visible_width: float,
+    expected_count: int,
+) -> int | None:
+    if len(profile) < 16 or expected_count <= 0:
+        return None
+    trend_width = max(9, int(round(len(profile) / 40)))
+    if trend_width % 2 == 0:
+        trend_width += 1
+    trend = np.convolve(profile, np.ones(trend_width) / trend_width, mode="same")
+    detrended = (profile - trend) * np.hanning(len(profile))
+    spectrum = np.abs(np.fft.rfft(detrended))
+    frequencies = np.fft.rfftfreq(len(profile))
+    candidate_indices = [
+        index
+        for index in range(1, len(frequencies) - 1)
+        if frequencies[index] > 0
+        and 1.75 <= 1.0 / frequencies[index] <= min(64.0, len(profile) / 8)
+        and spectrum[index] >= spectrum[index - 1]
+        and spectrum[index] >= spectrum[index + 1]
+    ]
+    if not candidate_indices:
+        return None
+    baseline = float(np.median(spectrum[candidate_indices]))
+    if baseline <= 0:
+        return None
+
+    best_count: int | None = None
+    best_score = 0.0
+    for index in candidate_indices:
+        prominence = float(spectrum[index]) / baseline
+        if prominence < 2.5:
+            continue
+        period = 1.0 / float(frequencies[index])
+        count = max(1, round(visible_width / period) + 1)
+        relative_error = abs(count - expected_count) / expected_count
+        score = prominence / (1.0 + relative_error * 10.0)
+        if score > best_score:
+            best_score = score
+            best_count = count
+    return best_count
+
+
+def _count_is_plausible(count: int, temporal_count: int | None) -> bool:
+    if count <= 0:
+        return False
+    if temporal_count is None:
+        return True
+    ratio = count / max(1, temporal_count)
+    return 0.65 <= ratio <= 1.35
+
+
+def _temporal_candle_count_estimate(
+    metadata: ExtractedChartMetadata,
+) -> int | None:
+    if metadata.interval is None or metadata.date_range is None:
+        return None
+
+    if metadata.date_range_is_inferred and len(metadata.visible_time_ticks) < 2:
+        return None
+
+    if metadata.interval.value == "1d" and metadata.asset_class != "crypto":
+        return _inclusive_weekday_count(
+            metadata.date_range.start_time,
+            metadata.date_range.end_time,
+        )
+
+    interval_days = {
+        "1d": 1,
+        "3d": 3,
+        "1w": 7,
+    }.get(metadata.interval.value)
+    if interval_days is None:
+        # Wall-clock duration significantly overcounts intraday equity charts
+        # because closed-market hours contain no candles.
+        return None
+
+    duration_seconds = (
+        metadata.date_range.end_time - metadata.date_range.start_time
+    ).total_seconds()
+    if duration_seconds <= 0:
+        return None
+    duration_days = duration_seconds / (24 * 60 * 60)
+    return max(1, ceil(duration_days / interval_days) + 1)
+
+
+def _inclusive_weekday_count(start_time, end_time) -> int:
+    start_date = start_time.date()
+    end_date = end_time.date()
+    if end_date < start_date:
+        return 0
+    return sum(
+        1
+        for offset in range((end_date - start_date).days + 1)
+        if (start_date + timedelta(days=offset)).weekday() < 5
+    )
 
 
 def _estimate_colored_candle_count(cv2, np, image) -> int | None:
@@ -614,12 +810,13 @@ def _detect_candle_color_masks(cv2, np, hsv, target_window_size: int):
     saturation_floor = 55
     value_floor = 45
     legacy_green_mask, legacy_red_mask = _legacy_candle_color_masks(cv2, np, hsv, 25, 25)
+    legacy_polarity_hints = _legacy_color_polarity_hints(np, hsv, legacy_green_mask)
     legacy_score = _score_candle_color_mask(cv2, np, legacy_green_mask, target_window_size)
     legacy_score += _score_candle_color_mask(cv2, np, legacy_red_mask, target_window_size)
     if legacy_score > max(2000, hsv.shape[0] * 2):
         return _ColorMaskSelection(
             masks=[legacy_green_mask, legacy_red_mask],
-            polarity_hints={0: True, 1: False},
+            polarity_hints=legacy_polarity_hints,
         )
 
     foreground_mask = cv2.inRange(
@@ -652,8 +849,18 @@ def _detect_candle_color_masks(cv2, np, hsv, target_window_size: int):
 
     return _ColorMaskSelection(
         masks=[legacy_green_mask, legacy_red_mask],
-        polarity_hints={0: True, 1: False},
+        polarity_hints=legacy_polarity_hints,
     )
+
+
+def _legacy_color_polarity_hints(np, hsv, first_mask) -> dict[int, bool]:
+    first_hues = hsv[:, :, 0][first_mask > 0]
+    if len(first_hues) > 0 and float(np.median(first_hues)) >= 80:
+        # Korean stock charts commonly use blue for falling candles and red
+        # for rising candles. The first legacy band spans both green and blue,
+        # so its actual hue decides which convention is present.
+        return {0: False, 1: True}
+    return {0: True, 1: False}
 
 
 def _dominant_hue_peaks(np, hsv, foreground_mask, *, max_peaks: int) -> list[int]:
@@ -865,7 +1072,7 @@ def _remove_overlay_components(
         x, _y, width, height, area = stats[label]
         if area < min_area:
             continue
-        if trim_right_axis and x > mask.shape[1] * 0.94:
+        if trim_right_axis and x > mask.shape[1] * _RIGHT_AXIS_HARD_TRIM_RATIO:
             continue
         component_density = area / max(1, width * height)
         if width > max_component_width and component_density < 0.22:
@@ -1098,6 +1305,7 @@ def _bucket_positioned_feature_points(
             bucketed.append(None)
             continue
 
+        bucket_points = _remove_isolated_bucket_price_outlier(bucket_points)
         prices = [point.price_level for point in bucket_points]
         vertical_spans = [point.vertical_span for point in bucket_points]
         price_spread = max(prices) - min(prices)
@@ -1123,13 +1331,63 @@ def _bucket_positioned_feature_points(
             chosen = max(bucket_points, key=lambda point: point.vertical_span)
         elif should_preserve_extreme:
             reference = previous_point.price_level if previous_point else sum(prices) / len(prices)
-            chosen = max(bucket_points, key=lambda point: abs(point.price_level - reference))
+            extreme_candidate = max(
+                bucket_points,
+                key=lambda point: abs(point.price_level - reference),
+            )
+            if extreme_candidate.vertical_span >= average_vertical_span * 1.35:
+                chosen = extreme_candidate
+            else:
+                chosen = _mean_shape_point(bucket_points)
         else:
             chosen = _mean_shape_point(bucket_points)
         bucketed.append(chosen)
         previous_point = chosen
 
     return _fill_missing_shape_points(bucketed)
+
+
+def _remove_isolated_bucket_price_outlier(
+    points: list[_ImageShapePoint],
+) -> list[_ImageShapePoint]:
+    """Drops a lone close-price detection when the other samples agree.
+
+    Each output candle is sampled from several narrow horizontal bins. JPEG
+    ringing can occasionally turn a moving-average or antialiased UI pixel
+    into one tall candle-colored component. The previous extreme-preservation
+    rule then promoted that single component into a full-scale price jump.
+    Keep genuine extremes that have repeated support, but ignore a lone high
+    or low sample when the remaining edge pair forms a tight cluster.
+    """
+    if len(points) == 2:
+        price_gap = abs(points[0].price_level - points[1].price_level)
+        body_supported = max(points, key=lambda point: abs(point.signed_body_ratio))
+        wick_only = min(points, key=lambda point: abs(point.signed_body_ratio))
+        if (
+            price_gap >= _BUCKET_ISOLATED_OUTLIER_MIN_GAP
+            and abs(body_supported.signed_body_ratio) >= _BUCKET_BODY_SUPPORTED_RATIO
+            and abs(wick_only.signed_body_ratio) <= _BUCKET_WICK_ONLY_RATIO
+        ):
+            return [body_supported]
+        return points
+
+    if len(points) != 3:
+        return points
+
+    ordered = sorted(points, key=lambda point: point.price_level)
+    lower_gap = ordered[1].price_level - ordered[0].price_level
+    upper_gap = ordered[2].price_level - ordered[1].price_level
+    if (
+        lower_gap >= _BUCKET_ISOLATED_OUTLIER_MIN_GAP
+        and upper_gap <= _BUCKET_SUPPORT_MAX_PRICE_GAP
+    ):
+        return ordered[1:]
+    if (
+        upper_gap >= _BUCKET_ISOLATED_OUTLIER_MIN_GAP
+        and lower_gap <= _BUCKET_SUPPORT_MAX_PRICE_GAP
+    ):
+        return ordered[:2]
+    return points
 
 
 def _normalize_positioned_feature_x_range(

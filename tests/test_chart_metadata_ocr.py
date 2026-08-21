@@ -1,4 +1,5 @@
 from datetime import datetime
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -11,6 +12,7 @@ from app.features.chart_metadata_ocr import (
     LocalChartMetadataExtractor,
     OcrTextCandidate,
     ParsedTimeTick,
+    _candle_count_badge_hint,
     _classify_instrument,
     _infer_visible_date_range,
     _infer_interval_from_date_range_and_candle_count,
@@ -18,8 +20,35 @@ from app.features.chart_metadata_ocr import (
     _selected_mobile_timeframe_candidate,
     _symbol_candidates,
     _visible_time_ticks,
+    extract_local_chart_metadata,
 )
 from app.services.analysis_service import _metadata_extractor
+
+
+def test_candle_count_badge_hint_reads_chart_top_right_counter() -> None:
+    np = pytest.importorskip("numpy")
+    image = np.zeros((1404, 648, 3), dtype=np.uint8)
+    candidates = [
+        _candidate("243", 0.64, 594, 448, 634, 471),
+        _candidate("28000", 0.95, 558, 497, 622, 518),
+        _candidate("2026", 0.90, 550, 1170, 610, 1190),
+    ]
+
+    count = _candle_count_badge_hint(candidates, image)
+
+    assert count == 243
+
+
+@pytest.mark.skipif(
+    not Path("testImg/stock_test1.jpg").exists(),
+    reason="local stock chart regression image is not available",
+)
+def test_local_stock_chart_ocr_reads_243_candle_badge() -> None:
+    pytest.importorskip("rapidocr_onnxruntime")
+
+    result = extract_local_chart_metadata(Path("testImg/stock_test1.jpg").read_bytes())
+
+    assert result.candle_count_hint == 243
 
 
 def test_local_ocr_parser_extracts_metadata_from_binance_mobile_text() -> None:

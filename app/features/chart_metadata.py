@@ -21,6 +21,7 @@ class ExtractedChartMetadata:
     confidence: float | None = None
     uncertain_fields: tuple[str, ...] = ()
     visible_time_ticks: tuple[str, ...] = ()
+    candle_count_hint: int | None = None
     date_range_is_inferred: bool = False
     date_range_inference_reason: str | None = None
 
@@ -70,6 +71,7 @@ class ChartMetadataExtractor:
             chart_type=source_chart.chart_type if source_chart else None,
             confidence=source_chart.confidence if source_chart else None,
             visible_time_ticks=tuple(source_chart.visible_time_ticks) if source_chart else (),
+            candle_count_hint=None,
             date_range_is_inferred=source_chart.date_range_is_inferred if source_chart else False,
         )
 

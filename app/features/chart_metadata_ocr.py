@@ -36,6 +36,12 @@ _DEBUG_TIMEFRAME_BAR_TOP_RATIO = 0.25
 _DEBUG_TIMEFRAME_BAR_BOTTOM_RATIO = 0.31
 _DEBUG_X_AXIS_TOP_RATIO = 0.69
 _DEBUG_X_AXIS_BOTTOM_RATIO = 0.76
+_CANDLE_COUNT_BADGE_MIN_X_RATIO = 0.78
+_CANDLE_COUNT_BADGE_MIN_Y_RATIO = 0.25
+_CANDLE_COUNT_BADGE_MAX_Y_RATIO = 0.45
+_CANDLE_COUNT_BADGE_MIN_VALUE = 12
+_CANDLE_COUNT_BADGE_MAX_VALUE = 3000
+_CANDLE_COUNT_BADGE_MIN_CONFIDENCE = 0.45
 
 
 @dataclass(frozen=True)
@@ -70,6 +76,7 @@ class LocalMetadataExtraction:
     symbol_candidates: tuple[OcrTextCandidate, ...]
     interval_candidates: tuple[OcrTextCandidate, ...]
     visible_time_ticks: tuple[ParsedTimeTick, ...]
+    candle_count_hint: int | None = None
     asset_class: str | None = None
     instrument_type: str | None = None
     product_form: ProductForm | None = None
@@ -147,6 +154,7 @@ class LocalChartMetadataExtractor(ChartMetadataExtractor):
             confidence=local.confidence,
             uncertain_fields=uncertain_fields,
             visible_time_ticks=tuple(tick.raw_text for tick in local.visible_time_ticks),
+            candle_count_hint=local.candle_count_hint,
             date_range_is_inferred=local.date_range is not None and fallback.date_range is None,
             date_range_inference_reason=(
                 "local OCR x-axis tick interpolation"
@@ -174,6 +182,7 @@ def extract_local_chart_metadata(
             symbol_candidates=(),
             interval_candidates=(),
             visible_time_ticks=(),
+            candle_count_hint=None,
             warnings=(
                 WarningMessage(
                     code=WarningCode.METADATA_EXTRACTION_FAILED,
@@ -193,6 +202,7 @@ def extract_local_chart_metadata(
             symbol_candidates=(),
             interval_candidates=(),
             visible_time_ticks=(),
+            candle_count_hint=None,
             warnings=(
                 WarningMessage(
                     code=WarningCode.METADATA_EXTRACTION_FAILED,
@@ -203,6 +213,7 @@ def extract_local_chart_metadata(
 
     debug_images = _write_debug_images(cv2, image, debug_dir)
     ocr_candidates = _run_ocr(RapidOCR(), image)
+    candle_count_hint = _candle_count_badge_hint(ocr_candidates, image)
     asset_class, instrument_type, product_form = _classify_instrument(ocr_candidates)
     symbol_candidates = _symbol_candidates(ocr_candidates, image.shape[0])
     interval_candidates = _interval_candidates(ocr_candidates, image.shape[0], image)
@@ -241,6 +252,7 @@ def extract_local_chart_metadata(
         symbol_candidates=tuple(symbol_candidates),
         interval_candidates=tuple(interval_candidates),
         visible_time_ticks=tuple(time_ticks),
+        candle_count_hint=candle_count_hint,
         asset_class=asset_class,
         instrument_type=instrument_type,
         product_form=product_form,
@@ -276,6 +288,35 @@ def _run_ocr(ocr, image) -> list[OcrTextCandidate]:
         box = tuple((float(point[0]), float(point[1])) for point in raw_box)
         candidates.append(OcrTextCandidate(text=str(text).strip(), confidence=score, box=box))
     return candidates
+
+
+def _candle_count_badge_hint(
+    candidates: list[OcrTextCandidate],
+    image,
+) -> int | None:
+    height, width = image.shape[:2]
+    matches: list[tuple[float, int]] = []
+    for candidate in candidates:
+        normalized = candidate.text.strip().replace(" ", "")
+        if not re.fullmatch(r"[1-9]\d{1,3}", normalized):
+            continue
+        value = int(normalized)
+        if not _CANDLE_COUNT_BADGE_MIN_VALUE <= value <= _CANDLE_COUNT_BADGE_MAX_VALUE:
+            continue
+        if candidate.confidence < _CANDLE_COUNT_BADGE_MIN_CONFIDENCE:
+            continue
+        if candidate.center_x < width * _CANDLE_COUNT_BADGE_MIN_X_RATIO:
+            continue
+        if not (
+            height * _CANDLE_COUNT_BADGE_MIN_Y_RATIO
+            <= candidate.center_y
+            <= height * _CANDLE_COUNT_BADGE_MAX_Y_RATIO
+        ):
+            continue
+        matches.append((candidate.confidence, value))
+    if not matches:
+        return None
+    return max(matches, key=lambda item: item[0])[1]
 
 
 def _symbol_candidates(candidates: list[OcrTextCandidate], image_height: int) -> list[OcrTextCandidate]:

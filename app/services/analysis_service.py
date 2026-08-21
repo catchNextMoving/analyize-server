@@ -541,7 +541,9 @@ class AnalysisService:
         source_warnings.extend(shape_result.warnings)
         if shape_result.points:
             detected_candle_count = shape_result.quality.candle_count_estimate or len(shape_result.points)
-            window_size = requested_window_size or choose_window_size(detected_candle_count)
+            # The image extractor has already selected a supported fixed-window
+            # size using both pixel evidence and reliable daily/weekly metadata.
+            window_size = requested_window_size or len(shape_result.points)
             validation_response = _validate_window_size(request, window_size)
             if validation_response is not None:
                 return validation_response
