@@ -3,9 +3,16 @@ from datetime import datetime, timedelta, timezone
 from statistics import mean
 from typing import Any
 
-from app.domain.enums import CandleInterval, MINUTE_CANDLE_INTERVALS, SearchProfile
+from app.domain.enums import CandleInterval, SearchProfile
 from app.domain.listings import candidate_listing_from_market
 from app.domain.models import CandidateSegment, Candle, FEATURE_VERSION, SearchOptions, WindowFeature
+from app.domain.search_policy import (
+    SUPPORTED_SHORT_INTERVAL_EXCHANGES,
+    SUPPORTED_SHORT_INTERVAL_MARKET_TYPES,
+    SUPPORTED_SHORT_INTERVAL_SYMBOLS,
+    SUPPORTED_SHORT_INTERVALS,
+    is_supported_short_interval_market,
+)
 from app.features.candle_window import build_candle_window_feature
 from app.repositories.postgres import PostgresConnectionFactory
 from app.repositories.market_data import build_fixture_candles
@@ -103,7 +110,12 @@ class InMemoryCandidateSearchRepository(CandidateSearchRepository):
 
 
 def _passes_filters(candidate: CandidateSegment, options: SearchOptions) -> bool:
-    if not _is_supported_short_interval_candidate(candidate):
+    if not is_supported_short_interval_market(
+        interval=candidate.interval,
+        exchange=candidate.listing.exchange,
+        symbol=candidate.symbol,
+        market_type=candidate.listing.market_type,
+    ):
         return False
     if options.include_symbols and candidate.symbol not in options.include_symbols:
         return False
@@ -132,17 +144,6 @@ def _passes_filters(candidate: CandidateSegment, options: SearchOptions) -> bool
     return True
 
 
-def _is_supported_short_interval_candidate(candidate: CandidateSegment) -> bool:
-    if candidate.interval not in MINUTE_CANDLE_INTERVALS:
-        return True
-    listing = candidate.listing
-    return (
-        (listing.exchange or "").upper() == "BINANCE"
-        and candidate.symbol.upper() in {"BTCUSDT", "ETHUSDT"}
-        and (listing.market_type or "").upper() in {"SPOT", "USD_M_FUTURES"}
-    )
-
-
 def _passes_min(value: float | None, threshold: float | None) -> bool:
     if threshold is None:
         return True
@@ -162,14 +163,23 @@ class PostgresCandidateSearchRepository(CandidateSearchRepository):
         table_name = _feature_table_name(query_feature.window_size)
         vector_literal = _vector_literal(query_feature.vector)
         candidate_intervals = options.candidate_intervals or (interval,)
+        short_interval_placeholders = _placeholders(len(SUPPORTED_SHORT_INTERVALS))
+        short_exchange_placeholders = _placeholders(len(SUPPORTED_SHORT_INTERVAL_EXCHANGES))
+        short_symbol_placeholders = _placeholders(len(SUPPORTED_SHORT_INTERVAL_SYMBOLS))
+        short_market_type_placeholders = _placeholders(len(SUPPORTED_SHORT_INTERVAL_MARKET_TYPES))
         conditions = [
             "feature_version = %s",
-            "(interval_code not in ('5m', '15m', '30m') or "
-            "(upper(exchange) = 'BINANCE' "
-            "and upper(symbol) in ('BTCUSDT', 'ETHUSDT') "
-            "and upper(market_type) in ('SPOT', 'USD_M_FUTURES')))",
+            f"(interval_code not in ({short_interval_placeholders}) or "
+            f"(upper(exchange) in ({short_exchange_placeholders}) "
+            f"and upper(symbol) in ({short_symbol_placeholders}) "
+            f"and upper(market_type) in ({short_market_type_placeholders})))",
         ]
-        filter_params: list[Any] = []
+        filter_params: list[Any] = [
+            *(interval.value for interval in SUPPORTED_SHORT_INTERVALS),
+            *SUPPORTED_SHORT_INTERVAL_EXCHANGES,
+            *SUPPORTED_SHORT_INTERVAL_SYMBOLS,
+            *SUPPORTED_SHORT_INTERVAL_MARKET_TYPES,
+        ]
 
         placeholders = ", ".join(["%s"] * len(candidate_intervals))
         conditions.append(f"interval_code in ({placeholders})")
@@ -346,6 +356,10 @@ def _feature_table_name(window_size: int) -> str:
         120: "chart_window_feature_fixed_120",
         144: "chart_window_feature_fixed_144",
     }[window_size]
+
+
+def _placeholders(value_count: int) -> str:
+    return ", ".join(["%s"] * value_count)
 
 
 def _vector_literal(values: list[float]) -> str:

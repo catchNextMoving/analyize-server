@@ -111,7 +111,7 @@ def test_candle_count_estimate_uses_larger_valid_detector(monkeypatch) -> None:
     monkeypatch.setattr(chart_shape, "_estimate_monochrome_candle_count", lambda cv2, np, image: 41)
     monkeypatch.setattr(chart_shape, "_estimate_x_profile_candle_count", lambda cv2, np, image: 24)
 
-    assert chart_shape._estimate_candle_count(cv2, np, object()) == 41
+    assert chart_shape.estimate_candle_count(cv2, np, object()) == 41
 
 
 def test_candle_count_estimate_uses_x_profile_for_dense_connected_candles() -> None:
@@ -120,7 +120,7 @@ def test_candle_count_estimate_uses_x_profile_for_dense_connected_candles() -> N
     _draw_colored_candles(image, count=48)
 
     assert chart_shape._estimate_x_profile_candle_count(cv2, np, image) in {47, 48}
-    assert chart_shape._estimate_candle_count(cv2, np, image) in {47, 48}
+    assert chart_shape.estimate_candle_count(cv2, np, image) in {47, 48}
 
 
 def test_periodic_edge_profile_estimates_dense_candle_count() -> None:

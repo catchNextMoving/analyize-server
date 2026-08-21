@@ -3,6 +3,12 @@ from datetime import datetime, timedelta, timezone
 
 from app.domain.enums import CandleInterval, ProductForm
 from app.domain.models import SearchOptions, WindowFeature
+from app.domain.search_policy import (
+    SUPPORTED_SHORT_INTERVAL_EXCHANGES,
+    SUPPORTED_SHORT_INTERVAL_MARKET_TYPES,
+    SUPPORTED_SHORT_INTERVAL_SYMBOLS,
+    SUPPORTED_SHORT_INTERVALS,
+)
 from app.search.candidates import PostgresCandidateSearchRepository
 
 
@@ -131,11 +137,18 @@ def test_postgres_candidate_search_applies_short_interval_corpus_guard() -> None
         options=SearchOptions(candidate_pool_size=2),
     )
 
-    sql, _params = connection.calls[0]
-    assert "interval_code not in ('5m', '15m', '30m')" in sql
-    assert "upper(exchange) = 'BINANCE'" in sql
-    assert "upper(symbol) in ('BTCUSDT', 'ETHUSDT')" in sql
-    assert "upper(market_type) in ('SPOT', 'USD_M_FUTURES')" in sql
+    sql, params = connection.calls[0]
+    assert "interval_code not in (%s, %s, %s)" in sql
+    assert "upper(exchange) in (%s)" in sql
+    assert "upper(symbol) in (%s, %s)" in sql
+    assert "upper(market_type) in (%s, %s)" in sql
+    expected_policy_params = (
+        *(interval.value for interval in SUPPORTED_SHORT_INTERVALS),
+        *SUPPORTED_SHORT_INTERVAL_EXCHANGES,
+        *SUPPORTED_SHORT_INTERVAL_SYMBOLS,
+        *SUPPORTED_SHORT_INTERVAL_MARKET_TYPES,
+    )
+    assert params[2 : 2 + len(expected_policy_params)] == expected_policy_params
 
 
 def _candidate_row(

@@ -62,6 +62,11 @@ def test_legacy_crypto_market_is_normalized_at_repository_boundary() -> None:
         exchange="BINANCE",
         market_type="USD_M_FUTURES",
     )
+    coin_m_perpetual = candidate_listing_from_market(
+        symbol="BTCUSD",
+        exchange="BINANCE",
+        market_type="COIN_M_FUTURES",
+    )
 
     assert spot.listing_id == "binance-spot-btcusdt"
     assert spot.instrument_type == "spot_pair"
@@ -69,6 +74,7 @@ def test_legacy_crypto_market_is_normalized_at_repository_boundary() -> None:
     assert perpetual.listing_id == "binance-perp-btcusdt"
     assert perpetual.instrument_type == "perpetual_future"
     assert perpetual.product_form == ProductForm.DERIVATIVE
+    assert coin_m_perpetual.listing_id == "binance-coinm-perp-btcusd"
 
 
 def test_short_interval_candidate_scope_is_enforced() -> None:

@@ -167,7 +167,7 @@ class ImageShapeExtractor:
         if image is None:
             return _failed_shape_extraction("OpenCV could not decode image")
 
-        pixel_candle_count_estimate = _estimate_candle_count(cv2, np, image)
+        pixel_candle_count_estimate = estimate_candle_count(cv2, np, image)
         temporal_candle_count_estimate = _temporal_candle_count_estimate(metadata)
         periodic_candle_count_estimate = _estimate_periodic_candle_count(
             cv2,
@@ -239,7 +239,7 @@ class ImageShapeExtractor:
         )
 
 
-def _estimate_candle_count(cv2, np, image) -> int | None:
+def estimate_candle_count(cv2, np, image) -> int | None:
     colored_count = _estimate_colored_candle_count(cv2, np, image)
     monochrome_count = _estimate_monochrome_candle_count(cv2, np, image)
     x_profile_count = _estimate_x_profile_candle_count(cv2, np, image)
@@ -311,7 +311,7 @@ def _estimate_periodic_candle_count(
         np.abs(cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)),
         axis=0,
     ).astype(float)
-    candle_x_range = _estimate_visible_candle_x_range(cv2, np, image)
+    candle_x_range = estimate_visible_candle_x_range(cv2, np, image)
     visible_width = (
         candle_x_range[1] - candle_x_range[0]
         if candle_x_range is not None
@@ -552,7 +552,7 @@ def _estimate_x_profile_candle_count(cv2, np, image) -> int | None:
     return peak_counts[len(peak_counts) // 2]
 
 
-def _estimate_visible_candle_x_range(cv2, np, image) -> tuple[float, float] | None:
+def estimate_visible_candle_x_range(cv2, np, image) -> tuple[float, float] | None:
     """Returns absolute center positions of the first and last detected candles."""
     detection = _prepare_color_candle_detection(
         cv2,

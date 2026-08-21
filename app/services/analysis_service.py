@@ -25,6 +25,7 @@ from app.domain.enums import (
 from app.domain.listings import listing_id_for_market, product_form_for_instrument_type
 from app.domain.models import (
     CANDIDATE_POOL_MULTIPLIER,
+    FEATURE_VERSION,
     PER_CANDLE_FEATURE_COUNT,
     SUPPORTED_WINDOW_SIZES,
     Candle,
@@ -860,6 +861,21 @@ def _validate_progressive_search_request(
             ],
         )
 
+    if request.search_context.feature_version != FEATURE_VERSION:
+        return SearchResultsResponse(
+            status=SearchStatus.INVALID_REQUEST,
+            request_id=request.request_id,
+            warnings=[
+                _warning(
+                    WarningCode.INVALID_SEARCH_OPTION,
+                    (
+                        "search_context.featureVersion is incompatible with the current search feature: "
+                        f"expected={FEATURE_VERSION}, actual={request.search_context.feature_version}"
+                    ),
+                )
+            ],
+        )
+
     if (
         request.search_options.window_size is not None
         and request.search_options.window_size != request.search_context.window_size
@@ -1227,14 +1243,6 @@ def _market_type_slug(market_type: str) -> str:
         "COIN_M_FUTURES": "coin_futures",
         "SPOT": "spot",
     }.get(market_type.upper(), market_type.lower())
-
-
-def _spring_listing_id(
-    exchange: str,
-    market_type: str,
-    symbol: str,
-) -> str:
-    return listing_id_for_market(exchange=exchange, market_type=market_type, symbol=symbol)
 
 
 def _context_asset_class(search_context: SearchContext) -> str | None:

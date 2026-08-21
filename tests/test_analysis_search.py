@@ -26,7 +26,6 @@ from app.services.analysis_service import (
     _candidate_intervals,
     _candidate_pool_size,
     _interval_duration,
-    _spring_listing_id,
 )
 from app.services.market_symbol_resolver import MarketSymbolResolver
 
@@ -933,12 +932,6 @@ def test_search_results_endpoint_returns_chart_targets(monkeypatch) -> None:
     assert isinstance(first_result["chartTarget"]["startTime"], int)
 
 
-def test_spring_listing_id_uses_market_catalog_format() -> None:
-    assert _spring_listing_id("BINANCE", "USD_M_FUTURES", "BTCUSDT") == "binance-perp-btcusdt"
-    assert _spring_listing_id("BINANCE", "SPOT", "BTCUSDT") == "binance-spot-btcusdt"
-    assert _spring_listing_id("BINANCE", "COIN_M_FUTURES", "BTCUSD") == "binance-coinm-perp-btcusd"
-
-
 def test_market_symbol_resolver_prefers_catalog_over_hardcoded_usdt() -> None:
     resolver = MarketSymbolResolver(
         InMemoryMarketSymbolRepository(
@@ -970,6 +963,52 @@ def test_market_symbol_resolver_infers_base_symbol_from_catalog() -> None:
     assert resolved.quote_asset == "USDT"
     assert resolved.asset_class == "crypto"
     assert resolved.is_inferred is True
+
+
+def test_market_symbol_resolver_preserves_nullable_external_market_type() -> None:
+    resolver = MarketSymbolResolver(
+        InMemoryMarketSymbolRepository(
+            [
+                MarketSymbol(
+                    symbol="AAPL",
+                    market_type=None,
+                    exchange="NASDAQ",
+                    status="TRADING",
+                )
+            ]
+        )
+    )
+
+    resolved = resolver.resolve("AAPL")
+
+    assert resolved.symbol == "AAPL"
+    assert resolved.exchange == "NASDAQ"
+    assert resolved.market_type is None
+    assert resolved.asset_class == "unknown"
+    assert resolved.listing_id is None
+
+
+def test_market_symbol_resolver_does_not_default_external_catalog_to_binance() -> None:
+    resolver = MarketSymbolResolver(
+        InMemoryMarketSymbolRepository(
+            [
+                MarketSymbol(
+                    symbol="AAPL",
+                    market_type="STOCK",
+                    exchange=None,
+                    status="TRADING",
+                )
+            ]
+        )
+    )
+
+    resolved = resolver.resolve("AAPL")
+
+    assert resolved.exchange is None
+    assert resolved.market_type == "STOCK"
+    assert resolved.asset_class == "unknown"
+    assert resolved.data_provider is None
+    assert resolved.listing_id is None
 
 
 def test_input_pattern_uses_catalog_identity_when_exchange_is_not_market() -> None:
@@ -1109,6 +1148,54 @@ def test_search_results_rejects_mismatched_search_context_options() -> None:
 
     assert result_response.status == "invalid_request"
     assert result_response.warnings[0].message == "search_options.window_size must match search_context.windowSize"
+
+
+def test_search_results_rejects_incompatible_feature_version() -> None:
+    service = AnalysisService()
+    input_response = service.extract_input_pattern(
+        AnalysisSearchRequest.model_validate(
+            {
+                "request_id": "req-progressive-feature-version-mismatch",
+                "symbol": "BTCUSDT",
+                "interval": "1h",
+                "date_range": {
+                    "start_time": "2024-01-01T00:00:00+00:00",
+                    "end_time": "2024-01-03T00:00:00+00:00",
+                },
+                "search_options": {
+                    "search_profile": "fixed_window",
+                    "window_size": 48,
+                    "top_k": 3,
+                },
+            }
+        )
+    )
+
+    assert input_response.input_pattern is not None
+    assert input_response.search_context is not None
+    stale_search_context = input_response.search_context.model_copy(
+        update={"feature_version": "chart-window-v0"}
+    )
+    result_response = service.search_results(
+        SearchResultsRequest.model_validate(
+            {
+                "request_id": "req-progressive-feature-version-mismatch",
+                "input_pattern": input_response.input_pattern.model_dump(by_alias=True),
+                "search_context": stale_search_context.model_dump(by_alias=True),
+                "search_options": {
+                    "search_profile": "fixed_window",
+                    "window_size": 48,
+                    "top_k": 3,
+                },
+            }
+        )
+    )
+
+    assert result_response.status == "invalid_request"
+    assert result_response.warnings[0].message == (
+        "search_context.featureVersion is incompatible with the current search feature: "
+        "expected=chart-window-v1, actual=chart-window-v0"
+    )
 
 
 def test_search_results_uses_search_context_source_and_reloads_query_candles() -> None:

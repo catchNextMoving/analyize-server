@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 
 from app.domain.enums import CandleInterval, ProductForm, WarningCode
 from app.features.chart_metadata import ChartMetadataExtractor, ExtractedChartMetadata
+from app.features.chart_shape import estimate_candle_count, estimate_visible_candle_x_range
 from app.schemas.analysis import AnalysisSearchRequest, DateRange, WarningMessage
 
 
@@ -228,7 +229,7 @@ def extract_local_chart_metadata(
     symbol = symbol_candidates[0].text.upper() if symbol_candidates else None
     interval = _parse_interval(interval_candidates[0].text) if interval_candidates else None
     time_ticks = _visible_time_ticks(ocr_candidates, image.shape[0], default_timezone)
-    candle_x_range = _estimate_visible_candle_x_range(cv2, np, image)
+    candle_x_range = estimate_visible_candle_x_range(cv2, np, image)
     last_candle_x = candle_x_range[1] if candle_x_range is not None else None
     date_range = _infer_visible_date_range(
         time_ticks,
@@ -237,7 +238,7 @@ def extract_local_chart_metadata(
         last_candle_x=last_candle_x,
     )
     if interval is None and date_range is not None and symbol is not None:
-        candle_count_estimate = _estimate_visible_candle_count(cv2, np, image)
+        candle_count_estimate = estimate_candle_count(cv2, np, image)
         interval = _infer_interval_from_date_range_and_candle_count(date_range, candle_count_estimate)
         if interval is not None:
             date_range = _infer_visible_date_range(
@@ -746,22 +747,6 @@ def _infer_visible_date_range(
     if end_time <= start_time:
         return None
     return DateRange(start_time=start_time, end_time=end_time)
-
-
-def _estimate_visible_candle_count(cv2, np, image) -> int | None:
-    try:
-        from app.features.chart_shape import _estimate_candle_count
-    except Exception:
-        return None
-    return _estimate_candle_count(cv2, np, image)
-
-
-def _estimate_visible_candle_x_range(cv2, np, image) -> tuple[float, float] | None:
-    try:
-        from app.features.chart_shape import _estimate_visible_candle_x_range as estimate_x_range
-    except Exception:
-        return None
-    return estimate_x_range(cv2, np, image)
 
 
 def _infer_interval_from_date_range_and_candle_count(
