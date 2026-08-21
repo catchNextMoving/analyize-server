@@ -121,13 +121,22 @@ metadata extractor는 `METADATA_EXTRACTOR_BACKEND=local_ocr|hybrid|openai`로 �
 - 기존 최대 `144` fixed-window 크기
 - 단기봉 후보를 Binance `BTCUSDT`, `ETHUSDT`의 `SPOT`, `USD_M_FUTURES`로 제한하는 candidate guard
 
+## 로컬 OCR 회귀 검증 범위
+
+저장소의 로컬 이미지 회귀 테스트는 현재 다음 범위를 검증한다.
+
+- `1h`, `4h`, `1d`가 선택된 Binance 모바일 다크 테마 차트
+- 동일한 Binance 일봉 차트의 원본, 약 200 KB, 약 100 KB JPEG 압축본
+- 로컬 일봉 탭과 candle-count badge를 검출하는 국내주식 모바일 차트
+- symbol과 interval이 표시되지 않은 라이트 테마 데스크톱 차트에서 metadata를 임의 생성하지 않는 동작
+- `9.15M`, `11.3M` 같은 거래량 축 표기를 시간 tick으로 오인하지 않는 동작
+
 ## 다음 구현 순서
 
-1. 로컬 OCR metadata extractor 품질 확대 검증
-   - Binance 외 거래소 레이아웃
-   - light theme
-   - desktop screenshot
-   - 낮은 해상도/압축 이미지
+1. 로컬 OCR metadata extractor의 남은 품질 확대 검증
+   - 추가 Binance 외 거래소 레이아웃
+   - symbol과 interval이 명시된 light-theme desktop screenshot
+   - 추가 저해상도 및 강하게 잘린 screenshot
    - confidence threshold와 OpenAI fallback 기준 조정
 2. OpenCV image shape extractor 고도화
    - chart 영역 crop 검출

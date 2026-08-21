@@ -267,6 +267,8 @@ visible_time_ticks:
   - 2026-06-0709:00
 ```
 
+Automated local-image regressions additionally cover Binance mobile `1h`, `4h`, and `1d` selections, compressed JPEG variants, a Korean stock chart, and an unlabeled light-theme desktop chart. Time-axis parsing explicitly rejects compact volume labels such as `9.15M` and `11.3M`.
+
 Endpoint smoke:
 
 ```powershell

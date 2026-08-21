@@ -23,6 +23,8 @@ _INTERVAL_SCORE_CROP_RIGHT_PADDING = 3
 _INTERVAL_SCORE_CROP_VERTICAL_PADDING = 2
 _INTERVAL_CONFIDENCE_SCORE_WEIGHT = 0.35
 _INTERVAL_BRIGHTNESS_SCORE_WEIGHT = 0.65
+_PREFERRED_TIMEFRAME_BAR_TOP_RATIO = 0.24
+_PREFERRED_TIMEFRAME_BAR_BOTTOM_RATIO = 0.32
 _TIME_AXIS_MIN_Y_RATIO = 0.55
 _TIME_AXIS_MAX_Y_RATIO = 0.99
 _TIME_AXIS_ROW_TOLERANCE_RATIO = 0.025
@@ -346,6 +348,15 @@ def _interval_candidates(candidates: list[OcrTextCandidate], image_height: int, 
         if candidate.center_y > image_height * _INTERVAL_SEARCH_MAX_Y_RATIO:
             continue
         matches.extend(_interval_token_candidates(candidate))
+    timeframe_bar_matches = [
+        candidate
+        for candidate in matches
+        if image_height * _PREFERRED_TIMEFRAME_BAR_TOP_RATIO
+        <= candidate.center_y
+        <= image_height * _PREFERRED_TIMEFRAME_BAR_BOTTOM_RATIO
+    ]
+    if timeframe_bar_matches:
+        matches = timeframe_bar_matches
     return sorted(matches, key=lambda item: _interval_candidate_score(item, image), reverse=True)
 
 
@@ -503,6 +514,8 @@ def _visible_time_ticks(
 
 def _looks_like_time_tick(text: str) -> bool:
     normalized = re.sub(r"(\d{4}[-./]\d{1,2}[-./]\d{2})(\d{2}:\d{2})", r"\1 \2", text.strip())
+    if re.fullmatch(r"\d+(?:[.,]\d+)?\s*[KMBT]", normalized, flags=re.IGNORECASE):
+        return False
     return bool(
         re.search(r"(?<!\d)(?:20\d{2}|\d{2})[-./]\d{1,2}[-./]\d{1,2}(?!\d)", normalized)
         or re.search(r"(?<!\d)\d{1,2}[-./]\d{1,2}(?:\s+\d{1,2}:\d{2})?(?!\d)", normalized)

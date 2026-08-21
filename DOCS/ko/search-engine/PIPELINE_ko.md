@@ -266,6 +266,8 @@ visible_time_ticks:
   - 2026-06-0709:00
 ```
 
+자동 로컬 이미지 회귀 테스트는 Binance 모바일 `1h`, `4h`, `1d` 선택 상태, JPEG 압축본, 국내주식 차트, metadata가 표시되지 않은 라이트 테마 데스크톱 차트를 추가로 검증한다. 시간축 parser는 `9.15M`, `11.3M` 같은 거래량 표기를 명시적으로 제외한다.
+
 endpoint smoke:
 
 ```powershell

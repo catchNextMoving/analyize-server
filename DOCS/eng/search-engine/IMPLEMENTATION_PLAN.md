@@ -121,13 +121,22 @@ The search-server supports the following short-interval policy:
 - the existing fixed-window sizes up to `144`
 - candidate guards that limit short intervals to Binance `BTCUSDT` and `ETHUSDT` for `SPOT` and `USD_M_FUTURES`
 
+## Local OCR Regression Coverage
+
+The committed local-image regression set now covers:
+
+- Binance mobile dark-theme charts with selected `1h`, `4h`, and `1d` intervals
+- the same Binance daily chart at full, approximately 200 KB, and approximately 100 KB JPEG quality
+- a Korean stock mobile chart with a locally detected daily tab and candle-count badge
+- an unlabeled light-theme desktop chart, which must not invent symbol or interval metadata
+- rejection of compact volume-axis labels such as `9.15M` and `11.3M` as time ticks
+
 ## Next Implementation Order
 
-1. Expand quality validation for the local OCR metadata extractor
-   - non-Binance exchange layouts
-   - light theme
-   - desktop screenshots
-   - low-resolution/compressed images
+1. Expand the remaining quality validation for the local OCR metadata extractor
+   - additional non-Binance exchange layouts
+   - light-theme desktop screenshots that explicitly display symbol and interval metadata
+   - additional low-resolution and aggressively cropped screenshots
    - confidence thresholds and OpenAI fallback criteria
 2. Harden the OpenCV image shape extractor
    - chart region crop detection

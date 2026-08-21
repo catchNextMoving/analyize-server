@@ -17,6 +17,7 @@ from app.features.chart_metadata_ocr import (
     _infer_visible_date_range,
     _infer_interval_from_date_range_and_candle_count,
     _interval_candidates,
+    _looks_like_time_tick,
     _parse_interval as _parse_ocr_interval,
     _selected_mobile_timeframe_candidate,
     _symbol_candidates,
@@ -24,6 +25,35 @@ from app.features.chart_metadata_ocr import (
     extract_local_chart_metadata,
 )
 from app.services.analysis_service import _metadata_extractor
+
+
+_LOCAL_CHART_REGRESSION_EXPECTATIONS = {
+    "test4.jpg": ("LABUSDT", CandleInterval.ONE_DAY),
+    "test5.jpg": ("VELVETUSDT", CandleInterval.FOUR_HOURS),
+    "test6.jpg": ("SYNUSDT", CandleInterval.FOUR_HOURS),
+    "testImg1.jpg": ("GUAUSDT", CandleInterval.ONE_DAY),
+    "testImg100kb.jpg": ("GUAUSDT", CandleInterval.ONE_DAY),
+    "testImg200kb.jpg": ("GUAUSDT", CandleInterval.ONE_DAY),
+    "testImg2.png": (None, None),
+    "testImg3.jpg": ("SYNUSDT", CandleInterval.ONE_DAY),
+    "testImg7.jpg": ("TACUSDT", CandleInterval.ONE_HOUR),
+}
+
+
+@pytest.fixture(scope="module")
+def local_chart_regression_results():
+    pytest.importorskip("rapidocr_onnxruntime")
+    paths = {
+        name: Path("testImg") / name
+        for name in _LOCAL_CHART_REGRESSION_EXPECTATIONS
+    }
+    missing = [str(path) for path in paths.values() if not path.exists()]
+    if missing:
+        pytest.skip(f"local chart regression images are not available: {missing}")
+    return {
+        name: extract_local_chart_metadata(path.read_bytes())
+        for name, path in paths.items()
+    }
 
 
 def test_candle_count_badge_hint_reads_chart_top_right_counter() -> None:
@@ -62,6 +92,50 @@ def test_local_stock_chart_ocr_reads_243_candle_badge() -> None:
     result = extract_local_chart_metadata(Path("testImg/stock_test1.jpg").read_bytes())
 
     assert result.candle_count_hint == 243
+
+
+@pytest.mark.parametrize(
+    ("image_name", "expected_symbol", "expected_interval"),
+    [
+        (name, expected[0], expected[1])
+        for name, expected in _LOCAL_CHART_REGRESSION_EXPECTATIONS.items()
+    ],
+)
+def test_local_chart_metadata_regressions(
+    image_name,
+    expected_symbol,
+    expected_interval,
+    local_chart_regression_results,
+) -> None:
+    result = local_chart_regression_results[image_name]
+
+    assert result.symbol == expected_symbol
+    assert result.interval == expected_interval
+
+
+def test_binance_volume_axis_labels_are_excluded_from_time_ticks(
+    local_chart_regression_results,
+) -> None:
+    for image_name in ("test4.jpg", "testImg3.jpg"):
+        raw_ticks = [
+            tick.raw_text
+            for tick in local_chart_regression_results[image_name].visible_time_ticks
+        ]
+        assert not any(text.upper().endswith(("K", "M", "B", "T")) for text in raw_ticks)
+
+
+def test_lab_daily_date_range_ignores_volume_axis_value(
+    local_chart_regression_results,
+) -> None:
+    result = local_chart_regression_results["test4.jpg"]
+
+    assert result.date_range is not None
+    assert result.date_range.end_time < datetime(
+        2026,
+        7,
+        1,
+        tzinfo=ZoneInfo("Asia/Seoul"),
+    )
 
 
 def test_local_ocr_parser_extracts_metadata_from_binance_mobile_text() -> None:
@@ -178,6 +252,24 @@ def test_interval_candidates_split_combined_timeframe_ocr_text() -> None:
     intervals = _interval_candidates(candidates, image_height=200, image=image)
 
     assert [candidate.text for candidate in intervals] == ["1h", "1d", "4h"]
+
+
+def test_interval_candidates_ignore_price_label_outside_timeframe_bar() -> None:
+    np = pytest.importorskip("numpy")
+    image = np.full((1000, 600, 3), 32, dtype=np.uint8)
+    candidates = [
+        _candidate("1.15m", 0.95, 500, 170, 570, 200),
+        _candidate("4h", 0.70, 180, 270, 220, 300),
+    ]
+
+    intervals = _interval_candidates(candidates, image_height=1000, image=image)
+
+    assert [candidate.text for candidate in intervals] == ["4h"]
+
+
+@pytest.mark.parametrize("text", ["9.15M", "11.3M", "1.14B", "302K"])
+def test_volume_axis_labels_are_not_time_ticks(text: str) -> None:
+    assert _looks_like_time_tick(text) is False
 
 
 def test_interval_can_be_inferred_from_date_range_and_candle_count() -> None:
