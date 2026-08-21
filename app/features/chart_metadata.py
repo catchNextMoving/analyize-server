@@ -82,7 +82,11 @@ def _extract_symbol(text: str) -> str | None:
 
 
 def _extract_interval(text: str) -> CandleInterval | None:
-    match = re.search(r"(?<![A-Za-z0-9])(1h|4h|1d|3d|1w)(?![A-Za-z0-9])", text, flags=re.IGNORECASE)
+    match = re.search(
+        r"(?<![A-Za-z0-9])(5m|15m|30m|1h|4h|1d|3d|1w)(?![A-Za-z0-9])",
+        text,
+        flags=re.IGNORECASE,
+    )
     if not match:
         return None
     return CandleInterval(match.group(1).lower())

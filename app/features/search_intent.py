@@ -233,11 +233,17 @@ def _extract_symbol_hint(prompt: str) -> str | None:
 def _extract_interval_hint(prompt: str) -> CandleInterval | None:
     lower = prompt.lower()
     mapping = {
+        "30m": CandleInterval.THIRTY_MINUTES,
+        "15m": CandleInterval.FIFTEEN_MINUTES,
+        "5m": CandleInterval.FIVE_MINUTES,
         "1h": CandleInterval.ONE_HOUR,
         "4h": CandleInterval.FOUR_HOURS,
         "1d": CandleInterval.ONE_DAY,
         "3d": CandleInterval.THREE_DAYS,
         "1w": CandleInterval.ONE_WEEK,
+        "30분봉": CandleInterval.THIRTY_MINUTES,
+        "15분봉": CandleInterval.FIFTEEN_MINUTES,
+        "5분봉": CandleInterval.FIVE_MINUTES,
         "1시간봉": CandleInterval.ONE_HOUR,
         "4시간봉": CandleInterval.FOUR_HOURS,
         "일봉": CandleInterval.ONE_DAY,

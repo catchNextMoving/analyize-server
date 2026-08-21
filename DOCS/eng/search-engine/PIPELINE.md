@@ -401,6 +401,8 @@ Supported window sizes:
 144
 ```
 
+The short-interval `5m`, `15m`, and `30m` candidate corpus is limited to Binance `BTCUSDT` and `ETHUSDT` listings for both `SPOT` and `USD_M_FUTURES`.
+
 ## 10. Primary Candidate Search
 
 `fixed_window` uses separate tables per window size.

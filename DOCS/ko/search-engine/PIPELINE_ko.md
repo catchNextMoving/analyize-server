@@ -400,6 +400,8 @@ lower_wick_ratio
 144
 ```
 
+단기봉 `5m`, `15m`, `30m` 후보 corpus는 Binance `BTCUSDT`, `ETHUSDT`의 `SPOT`, `USD_M_FUTURES` listing으로 제한한다.
+
 ## 10. 1차 후보 검색
 
 `fixed_window`에서는 window size별 table을 분리한다.

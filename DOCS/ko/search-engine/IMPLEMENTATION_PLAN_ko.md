@@ -112,6 +112,15 @@ metadata extractor는 `METADATA_EXTRACTOR_BACKEND=local_ocr|hybrid|openai`로 �
 
 `SEARCH_INTENT_RESOLVER_BACKEND=heuristic`은 로컬/테스트 기본값이다. `openai`를 사용하면 `prompt_text`를 OpenAI structured output으로 해석해 metadata 보완값, hard filter, reranking weight로 정규화한다.
 
+## 단기봉 지원
+
+검색 서버는 다음 단기봉 정책을 지원한다.
+
+- request, OCR, heuristic intent, OpenAI structured output 경로의 `5m`, `15m`, `30m` parsing
+- 분 단위 `SAME_TIME_UNIT` grouping
+- 기존 최대 `144` fixed-window 크기
+- 단기봉 후보를 Binance `BTCUSDT`, `ETHUSDT`의 `SPOT`, `USD_M_FUTURES`로 제한하는 candidate guard
+
 ## 다음 구현 순서
 
 1. 로컬 OCR metadata extractor 품질 확대 검증

@@ -129,6 +129,8 @@ interval         이미지 metadata extraction으로 찾을 수 있으면 생략
 date_range       이미지 tick에서 추정할 수 있으면 생략 가능
 ```
 
+`5m`, `15m`, `30m`은 Binance `BTCUSDT`, `ETHUSDT`의 `SPOT`, `USD_M_FUTURES`만 지원한다.
+
 ## 3. 검색 필터
 
 현재 지원하는 필터:
@@ -163,7 +165,7 @@ timeframe_mode = EXACT_TIMEFRAME
   query 차트와 동일한 interval 후보만 검색한다.
 
 timeframe_mode = SAME_TIME_UNIT
-  query 차트와 같은 시간 단위 후보만 검색한다. 1h/4h는 hour, 1d/3d는 day, 1w는 week 단위로 묶는다.
+  query 차트와 같은 시간 단위 후보만 검색한다. 5m/15m/30m는 minute, 1h/4h는 hour, 1d/3d는 day, 1w는 week 단위로 묶는다.
 
 symbol_mode = SAME_SYMBOL_ONLY
   query 차트에서 식별한 symbol과 같은 symbol 후보만 검색한다.

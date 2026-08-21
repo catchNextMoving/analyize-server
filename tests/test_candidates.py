@@ -116,6 +116,28 @@ def test_postgres_candidate_search_pushes_product_form_into_legacy_market_filter
     assert "cash" in params
 
 
+def test_postgres_candidate_search_applies_short_interval_corpus_guard() -> None:
+    connection = _FakeConnection([[]])
+    repository = PostgresCandidateSearchRepository(_FakeConnectionFactory(connection))
+
+    repository.search(
+        query_feature=WindowFeature(
+            window_size=12,
+            dimension=48,
+            feature_version="chart-window-v1",
+            vector=[0.0] * 48,
+        ),
+        interval=CandleInterval.FIVE_MINUTES,
+        options=SearchOptions(candidate_pool_size=2),
+    )
+
+    sql, _params = connection.calls[0]
+    assert "interval_code not in ('5m', '15m', '30m')" in sql
+    assert "upper(exchange) = 'BINANCE'" in sql
+    assert "upper(symbol) in ('BTCUSDT', 'ETHUSDT')" in sql
+    assert "upper(market_type) in ('SPOT', 'USD_M_FUTURES')" in sql
+
+
 def _candidate_row(
     market_symbol_id: int,
     symbol: str,

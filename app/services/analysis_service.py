@@ -11,6 +11,7 @@ from app.domain.enums import (
     DistanceMetric,
     ExtractionMethod,
     InstrumentTypeScope,
+    MINUTE_CANDLE_INTERVALS,
     ProductForm,
     ProductFormScope,
     QuerySourceType,
@@ -721,6 +722,9 @@ def _aligned_image_tail_points(
 
 def _interval_duration(interval) -> timedelta:
     return {
+        "5m": timedelta(minutes=5),
+        "15m": timedelta(minutes=15),
+        "30m": timedelta(minutes=30),
         "1h": timedelta(hours=1),
         "4h": timedelta(hours=4),
         "1d": timedelta(days=1),
@@ -1346,6 +1350,8 @@ def _candidate_intervals(
 
 
 def _time_unit(interval: CandleInterval) -> str:
+    if interval in MINUTE_CANDLE_INTERVALS:
+        return "minute"
     if interval in {CandleInterval.ONE_HOUR, CandleInterval.FOUR_HOURS}:
         return "hour"
     if interval in {CandleInterval.ONE_DAY, CandleInterval.THREE_DAYS}:

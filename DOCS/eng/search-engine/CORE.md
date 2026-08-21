@@ -49,12 +49,17 @@ MULTI_SCALE
 The MVP supports the following `interval` values.
 
 ```text
+5m
+15m
+30m
 1h
 4h
 1d
 3d
 1w
 ```
+
+Short intervals `5m`, `15m`, and `30m` are limited to Binance `BTCUSDT` and `ETHUSDT`, covering both `SPOT` and `USD_M_FUTURES` products.
 
 The `FIXED_WINDOW` profile supports the following `window_size` values.
 

@@ -38,6 +38,20 @@ def test_metadata_from_payload_parses_structured_output() -> None:
     assert metadata.date_range_is_inferred is False
 
 
+def test_metadata_from_payload_accepts_short_interval() -> None:
+    metadata = _metadata_from_payload(
+        {
+            "symbol": "BTCUSDT",
+            "interval": "5m",
+            "visible_start_time": None,
+            "visible_end_time": None,
+            "confidence": 0.9,
+        }
+    )
+
+    assert metadata.interval == "5m"
+
+
 def test_metadata_from_payload_does_not_guess_invalid_values() -> None:
     metadata = _metadata_from_payload(
         {

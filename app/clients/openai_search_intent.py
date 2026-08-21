@@ -41,7 +41,7 @@ Qualitative defaults:
 
 Supported MVP values:
 - search_profile: fixed_window
-- interval: 1h, 4h, 1d, 3d, 1w
+- interval: 5m, 15m, 30m, 1h, 4h, 1d, 3d, 1w
 - window_size: 12, 24, 48, 72, 96, 120, 144
 - top_k: 1..3000
 - market_types: USD_M_FUTURES, SPOT, COIN_M_FUTURES
@@ -175,7 +175,10 @@ def _search_intent_schema() -> dict[str, Any]:
                 "additionalProperties": False,
                 "properties": {
                     "symbol": nullable_string,
-                    "interval": {"type": ["string", "null"], "enum": ["1h", "4h", "1d", "3d", "1w", None]},
+                    "interval": {
+                        "type": ["string", "null"],
+                        "enum": ["5m", "15m", "30m", "1h", "4h", "1d", "3d", "1w", None],
+                    },
                     "date_range": {
                         "type": ["object", "null"],
                         "additionalProperties": False,

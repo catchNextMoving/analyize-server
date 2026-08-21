@@ -20,6 +20,18 @@ class CandleInterval(StrEnum):
     ONE_DAY = "1d"
     THREE_DAYS = "3d"
     ONE_WEEK = "1w"
+    FIVE_MINUTES = "5m"
+    FIFTEEN_MINUTES = "15m"
+    THIRTY_MINUTES = "30m"
+
+
+MINUTE_CANDLE_INTERVALS = frozenset(
+    {
+        CandleInterval.FIVE_MINUTES,
+        CandleInterval.FIFTEEN_MINUTES,
+        CandleInterval.THIRTY_MINUTES,
+    }
+)
 
 
 class DistanceMetric(StrEnum):

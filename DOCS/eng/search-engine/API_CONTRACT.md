@@ -129,6 +129,8 @@ interval         optional if metadata extraction can find it from image
 date_range       optional if metadata extraction can infer it from image ticks
 ```
 
+Intervals `5m`, `15m`, and `30m` support only Binance `BTCUSDT` and `ETHUSDT` for `SPOT` and `USD_M_FUTURES`.
+
 ## 3. Search Filters
 
 Currently supported filters:
@@ -163,7 +165,7 @@ timeframe_mode = EXACT_TIMEFRAME
   Search only candidates with the same interval as the query chart.
 
 timeframe_mode = SAME_TIME_UNIT
-  Search only candidates with the same time unit as the query chart. 1h/4h are hour, 1d/3d are day, and 1w is week.
+  Search only candidates with the same time unit as the query chart. 5m/15m/30m are minute, 1h/4h are hour, 1d/3d are day, and 1w is week.
 
 symbol_mode = SAME_SYMBOL_ONLY
   Search only candidates whose symbol matches the symbol identified from the query chart.

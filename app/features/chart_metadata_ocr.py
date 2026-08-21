@@ -13,7 +13,9 @@ from app.schemas.analysis import AnalysisSearchRequest, DateRange, WarningMessag
 _SYMBOL_SEARCH_MAX_Y_RATIO = 0.30
 _INTERVAL_SEARCH_MAX_Y_RATIO = 0.36
 _INTERVAL_TOKEN_PATTERN = re.compile(
-    r"(?<![A-Za-z0-9가-힣])(1h|4h|1d|3d|1w|1day|일봉?|주봉?)(?![A-Za-z0-9가-힣])",
+    r"(?<![A-Za-z0-9가-힣])"
+    r"(5m|15m|30m|1h|4h|1d|3d|1w|1day|5분봉?|15분봉?|30분봉?|일봉?|주봉?)"
+    r"(?![A-Za-z0-9가-힣])",
     re.IGNORECASE,
 )
 _INTERVAL_SCORE_CROP_LEFT_PADDING = 2
@@ -412,6 +414,15 @@ def _interval_candidate_score(candidate: OcrTextCandidate, image) -> float:
 def _parse_interval(text: str) -> CandleInterval | None:
     normalized = text.strip().lower().replace(" ", "")
     aliases = {
+        "5m": CandleInterval.FIVE_MINUTES,
+        "15m": CandleInterval.FIFTEEN_MINUTES,
+        "30m": CandleInterval.THIRTY_MINUTES,
+        "5분": CandleInterval.FIVE_MINUTES,
+        "5분봉": CandleInterval.FIVE_MINUTES,
+        "15분": CandleInterval.FIFTEEN_MINUTES,
+        "15분봉": CandleInterval.FIFTEEN_MINUTES,
+        "30분": CandleInterval.THIRTY_MINUTES,
+        "30분봉": CandleInterval.THIRTY_MINUTES,
         "1h": CandleInterval.ONE_HOUR,
         "4h": CandleInterval.FOUR_HOURS,
         "1d": CandleInterval.ONE_DAY,
@@ -751,6 +762,9 @@ def _infer_interval_from_date_range_and_candle_count(
         return None
     seconds_per_candle = total_seconds / candle_count
     intervals = {
+        CandleInterval.FIVE_MINUTES: timedelta(minutes=5).total_seconds(),
+        CandleInterval.FIFTEEN_MINUTES: timedelta(minutes=15).total_seconds(),
+        CandleInterval.THIRTY_MINUTES: timedelta(minutes=30).total_seconds(),
         CandleInterval.ONE_HOUR: timedelta(hours=1).total_seconds(),
         CandleInterval.FOUR_HOURS: timedelta(hours=4).total_seconds(),
         CandleInterval.ONE_DAY: timedelta(days=1).total_seconds(),
@@ -774,6 +788,9 @@ def _round_to_interval_anchor(
 
 def _interval_duration(interval: CandleInterval) -> timedelta:
     return {
+        CandleInterval.FIVE_MINUTES: timedelta(minutes=5),
+        CandleInterval.FIFTEEN_MINUTES: timedelta(minutes=15),
+        CandleInterval.THIRTY_MINUTES: timedelta(minutes=30),
         CandleInterval.ONE_HOUR: timedelta(hours=1),
         CandleInterval.FOUR_HOURS: timedelta(hours=4),
         CandleInterval.ONE_DAY: timedelta(days=1),

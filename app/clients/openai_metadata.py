@@ -22,7 +22,7 @@ Fields:
 - instrument_type: e.g. spot, perpetual, futures, common_stock, or null
 - product_form: cash, derivative, or null
 - exchange: exchange or app source, e.g. Binance, KRX, Kiwoom; null when unknown
-- interval: one of 1h, 4h, 1d, 3d, 1w
+- interval: one of 5m, 15m, 30m, 1h, 4h, 1d, 3d, 1w
 - visible_start_time: ISO 8601 timestamp for the left edge of the visible chart range
 - visible_end_time: ISO 8601 timestamp for the right edge of the visible chart range
 - visible_time_ticks: date/time tick labels visible on the x-axis
@@ -33,7 +33,8 @@ Fields:
 - uncertain_fields
 
 Do not convert a stock name into a cryptocurrency pair. Do not guess symbol or interval when unknown.
-Recognize localized timeframe labels. In Korean chart UIs, 일 means 1d and 주 means 1w.
+Recognize localized timeframe labels. In Korean chart UIs, 5분/15분/30분 mean
+5m/15m/30m, 일 means 1d, and 주 means 1w.
 For visible_start_time and visible_end_time, infer an approximate range when:
 - at least one full x-axis date/time tick is visible, and
 - the interval is visible, and
@@ -270,7 +271,10 @@ def _metadata_schema() -> dict[str, Any]:
                 "enum": ["cash", "derivative", None],
             },
             "exchange": {"type": ["string", "null"]},
-            "interval": {"type": ["string", "null"], "enum": ["1h", "4h", "1d", "3d", "1w", None]},
+            "interval": {
+                "type": ["string", "null"],
+                "enum": ["5m", "15m", "30m", "1h", "4h", "1d", "3d", "1w", None],
+            },
             "visible_start_time": {"type": ["string", "null"]},
             "visible_end_time": {"type": ["string", "null"]},
             "visible_time_ticks": {

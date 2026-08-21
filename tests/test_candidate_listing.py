@@ -71,7 +71,42 @@ def test_legacy_crypto_market_is_normalized_at_repository_boundary() -> None:
     assert perpetual.product_form == ProductForm.DERIVATIVE
 
 
-def _candidate(*, listing) -> CandidateSegment:
+def test_short_interval_candidate_scope_is_enforced() -> None:
+    supported_spot = _candidate(
+        listing=candidate_listing_from_market(
+            symbol="BTCUSDT",
+            exchange="BINANCE",
+            market_type="SPOT",
+        ),
+        interval=CandleInterval.FIVE_MINUTES,
+    )
+    unsupported_symbol = _candidate(
+        listing=candidate_listing_from_market(
+            symbol="SOLUSDT",
+            exchange="BINANCE",
+            market_type="SPOT",
+        ),
+        interval=CandleInterval.FIFTEEN_MINUTES,
+    )
+    unsupported_exchange = _candidate(
+        listing=candidate_listing_from_market(
+            symbol="ETHUSDT",
+            exchange="BYBIT",
+            market_type="USD_M_FUTURES",
+        ),
+        interval=CandleInterval.THIRTY_MINUTES,
+    )
+
+    assert _passes_filters(supported_spot, SearchOptions())
+    assert not _passes_filters(unsupported_symbol, SearchOptions())
+    assert not _passes_filters(unsupported_exchange, SearchOptions())
+
+
+def _candidate(
+    *,
+    listing,
+    interval: CandleInterval = CandleInterval.ONE_HOUR,
+) -> CandidateSegment:
     start = datetime(2024, 1, 1, tzinfo=timezone.utc)
     candle = Candle(
         open_time=start,
@@ -84,7 +119,7 @@ def _candidate(*, listing) -> CandidateSegment:
     return CandidateSegment(
         candidate_id=listing.listing_id,
         listing=listing,
-        interval=CandleInterval.ONE_HOUR,
+        interval=interval,
         search_profile=SearchProfile.FIXED_WINDOW,
         window_size=1,
         start_time=candle.open_time,

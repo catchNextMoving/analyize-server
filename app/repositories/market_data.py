@@ -55,6 +55,9 @@ def _fixture_candle_count(start_time: datetime, end_time: datetime, step: timede
 
 def _interval_step(interval: CandleInterval) -> timedelta:
     return {
+        CandleInterval.FIVE_MINUTES: timedelta(minutes=5),
+        CandleInterval.FIFTEEN_MINUTES: timedelta(minutes=15),
+        CandleInterval.THIRTY_MINUTES: timedelta(minutes=30),
         CandleInterval.ONE_HOUR: timedelta(hours=1),
         CandleInterval.FOUR_HOURS: timedelta(hours=4),
         CandleInterval.ONE_DAY: timedelta(days=1),

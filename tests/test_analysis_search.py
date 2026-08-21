@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.core.config import get_settings
-from app.domain.enums import CandleInterval
+from app.domain.enums import CandleInterval, TimeframeMode
 from app.domain.models import CandleFeaturePoint, SearchOptions, WindowFeature
 from app.features.chart_image import (
     ExtractedChartMetadata,
@@ -21,7 +21,13 @@ from app.repositories.market_symbol import InMemoryMarketSymbolRepository, Marke
 from app.schemas.analysis import AnalysisSearchRequest, DateRange, SearchResultsRequest
 from app.search.candidates import CandidateSearchRepository, FeatureTableNotFoundError, _feature_table_name
 from app.services.ranking_service import RankingService
-from app.services.analysis_service import AnalysisService, _candidate_pool_size, _spring_listing_id
+from app.services.analysis_service import (
+    AnalysisService,
+    _candidate_intervals,
+    _candidate_pool_size,
+    _interval_duration,
+    _spring_listing_id,
+)
 from app.services.market_symbol_resolver import MarketSymbolResolver
 
 
@@ -42,6 +48,46 @@ def test_analysis_search_needs_clarification_when_metadata_is_missing(monkeypatc
     body = response.json()
     assert body["status"] == "needs_clarification"
     assert body["missing_fields"] == ["symbol", "interval", "date_range"]
+
+
+def test_short_intervals_share_minute_time_unit() -> None:
+    assert _candidate_intervals(
+        TimeframeMode.SAME_TIME_UNIT,
+        CandleInterval.FIFTEEN_MINUTES,
+    ) == (
+        CandleInterval.FIVE_MINUTES,
+        CandleInterval.FIFTEEN_MINUTES,
+        CandleInterval.THIRTY_MINUTES,
+    )
+
+
+def test_short_interval_duration_is_supported() -> None:
+    assert _interval_duration(CandleInterval.FIVE_MINUTES) == timedelta(minutes=5)
+    assert _interval_duration(CandleInterval.FIFTEEN_MINUTES) == timedelta(minutes=15)
+    assert _interval_duration(CandleInterval.THIRTY_MINUTES) == timedelta(minutes=30)
+
+
+def test_window_size_above_144_is_rejected(monkeypatch) -> None:
+    monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
+    get_settings.cache_clear()
+    client = TestClient(create_app())
+
+    response = client.post(
+        "/api/v1/analysis/search",
+        json={
+            "request_id": "req-window-168",
+            "symbol": "BTCUSDT",
+            "interval": "5m",
+            "date_range": {
+                "start_time": "2024-01-01T00:00:00+00:00",
+                "end_time": "2024-01-01T12:00:00+00:00",
+            },
+            "search_options": {"window_size": 168},
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "invalid_request"
 
 
 def test_external_chart_image_search_does_not_require_crypto_metadata() -> None:
@@ -502,6 +548,37 @@ def test_analysis_search_applies_exact_timeframe_scope(monkeypatch) -> None:
     assert body["status"] == "ok"
     assert {result["interval"] for result in body["results"]} == {"1h"}
     assert body["search_options"]["filters"]["timeframe_mode"] == "EXACT_TIMEFRAME"
+
+
+def test_analysis_search_supports_short_interval_exact_scope(monkeypatch) -> None:
+    monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
+    get_settings.cache_clear()
+    client = TestClient(create_app())
+
+    response = client.post(
+        "/api/v1/analysis/search",
+        json={
+            "request_id": "req-exact-15m",
+            "symbol": "BTCUSDT",
+            "interval": "15m",
+            "date_range": {
+                "start_time": "2024-01-01T00:00:00+00:00",
+                "end_time": "2024-01-01T12:00:00+00:00",
+            },
+            "search_options": {
+                "search_profile": "fixed_window",
+                "window_size": 48,
+                "top_k": 10,
+                "filters": {"timeframe_mode": "EXACT_TIMEFRAME"},
+            },
+        },
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "ok"
+    assert {result["interval"] for result in body["results"]} == {"15m"}
+    assert {result["symbol"] for result in body["results"]} <= {"BTCUSDT", "ETHUSDT"}
 
 
 def test_analysis_search_applies_same_time_unit_scope(monkeypatch) -> None:

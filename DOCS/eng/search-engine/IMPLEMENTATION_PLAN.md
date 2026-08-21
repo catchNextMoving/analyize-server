@@ -112,6 +112,15 @@ Metadata extraction is selected with `METADATA_EXTRACTOR_BACKEND=local_ocr|hybri
 
 `SEARCH_INTENT_RESOLVER_BACKEND=heuristic` is the local/test default. `openai` uses OpenAI structured output to interpret `prompt_text` into metadata supplements, hard filters, and reranking weights.
 
+## Short-Interval Support
+
+The search-server supports the following short-interval policy:
+
+- `5m`, `15m`, and `30m` parsing in request, OCR, heuristic intent, and OpenAI structured-output paths
+- minute-level `SAME_TIME_UNIT` grouping
+- the existing fixed-window sizes up to `144`
+- candidate guards that limit short intervals to Binance `BTCUSDT` and `ETHUSDT` for `SPOT` and `USD_M_FUTURES`
+
 ## Next Implementation Order
 
 1. Expand quality validation for the local OCR metadata extractor

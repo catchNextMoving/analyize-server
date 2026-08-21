@@ -26,6 +26,20 @@ def test_heuristic_resolver_extracts_explicit_prompt_slots() -> None:
     assert resolved.request.search_options.rerank_weights.volume_pattern == 0.3
 
 
+def test_heuristic_resolver_extracts_short_interval_hint() -> None:
+    request = AnalysisSearchRequest.model_validate(
+        {
+            "request_id": "req-short-interval",
+            "prompt_text": "BTCUSDT 15분봉과 비슷한 구간",
+        }
+    )
+    metadata = ExtractedChartMetadata(symbol=None, interval=None, date_range=None, warnings=[])
+
+    resolved = HeuristicSearchIntentResolver().resolve(request, metadata)
+
+    assert resolved.metadata.interval == CandleInterval.FIFTEEN_MINUTES
+
+
 def test_heuristic_resolver_maps_qualitative_volume_spike_intent() -> None:
     request = AnalysisSearchRequest.model_validate(
         {
@@ -107,6 +121,26 @@ def test_intent_payload_merges_supported_filters_and_weights() -> None:
     assert filters.min_volume_spike_ratio == 2.0
     assert resolved.request.search_options.rerank_weights.price_shape == 0.4
     assert resolved.request.search_options.rerank_weights.volume_pattern == 0.25
+
+
+def test_intent_payload_accepts_short_interval_override() -> None:
+    request = AnalysisSearchRequest.model_validate({"request_id": "req-short-payload"})
+    metadata = ExtractedChartMetadata(symbol=None, interval=None, date_range=None, warnings=[])
+
+    resolved = resolution_from_payload(
+        request=request,
+        metadata=metadata,
+        payload={
+            "metadata_overrides": {
+                "symbol": "BTCUSDT",
+                "interval": "30m",
+                "date_range": None,
+            },
+            "confidence": 0.9,
+        },
+    )
+
+    assert resolved.metadata.interval == CandleInterval.THIRTY_MINUTES
 
 
 def test_intent_payload_low_confidence_does_not_change_request() -> None:

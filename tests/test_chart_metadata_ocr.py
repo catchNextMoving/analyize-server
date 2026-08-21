@@ -17,6 +17,7 @@ from app.features.chart_metadata_ocr import (
     _infer_visible_date_range,
     _infer_interval_from_date_range_and_candle_count,
     _interval_candidates,
+    _parse_interval as _parse_ocr_interval,
     _selected_mobile_timeframe_candidate,
     _symbol_candidates,
     _visible_time_ticks,
@@ -37,6 +38,18 @@ def test_candle_count_badge_hint_reads_chart_top_right_counter() -> None:
     count = _candle_count_badge_hint(candidates, image)
 
     assert count == 243
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("5m", CandleInterval.FIVE_MINUTES),
+        ("15분", CandleInterval.FIFTEEN_MINUTES),
+        ("30분봉", CandleInterval.THIRTY_MINUTES),
+    ],
+)
+def test_local_ocr_parser_supports_short_intervals(text, expected) -> None:
+    assert _parse_ocr_interval(text) == expected
 
 
 @pytest.mark.skipif(

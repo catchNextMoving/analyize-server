@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 from statistics import mean
 from typing import Any
 
-from app.domain.enums import CandleInterval, SearchProfile
+from app.domain.enums import CandleInterval, MINUTE_CANDLE_INTERVALS, SearchProfile
 from app.domain.listings import candidate_listing_from_market
 from app.domain.models import CandidateSegment, Candle, FEATURE_VERSION, SearchOptions, WindowFeature
 from app.features.candle_window import build_candle_window_feature
@@ -103,6 +103,8 @@ class InMemoryCandidateSearchRepository(CandidateSearchRepository):
 
 
 def _passes_filters(candidate: CandidateSegment, options: SearchOptions) -> bool:
+    if not _is_supported_short_interval_candidate(candidate):
+        return False
     if options.include_symbols and candidate.symbol not in options.include_symbols:
         return False
     if candidate.symbol in options.exclude_symbols:
@@ -130,6 +132,17 @@ def _passes_filters(candidate: CandidateSegment, options: SearchOptions) -> bool
     return True
 
 
+def _is_supported_short_interval_candidate(candidate: CandidateSegment) -> bool:
+    if candidate.interval not in MINUTE_CANDLE_INTERVALS:
+        return True
+    listing = candidate.listing
+    return (
+        (listing.exchange or "").upper() == "BINANCE"
+        and candidate.symbol.upper() in {"BTCUSDT", "ETHUSDT"}
+        and (listing.market_type or "").upper() in {"SPOT", "USD_M_FUTURES"}
+    )
+
+
 def _passes_min(value: float | None, threshold: float | None) -> bool:
     if threshold is None:
         return True
@@ -151,6 +164,10 @@ class PostgresCandidateSearchRepository(CandidateSearchRepository):
         candidate_intervals = options.candidate_intervals or (interval,)
         conditions = [
             "feature_version = %s",
+            "(interval_code not in ('5m', '15m', '30m') or "
+            "(upper(exchange) = 'BINANCE' "
+            "and upper(symbol) in ('BTCUSDT', 'ETHUSDT') "
+            "and upper(market_type) in ('SPOT', 'USD_M_FUTURES')))",
         ]
         filter_params: list[Any] = []
 
