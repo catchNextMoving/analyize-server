@@ -9,7 +9,7 @@ from threading import Event, Lock
 import pytest
 from fastapi.testclient import TestClient
 
-import app.api.analysis as analysis_api
+import app.main as main
 from app.core.concurrency import SearchTaskRunner
 from app.core.config import Settings, get_settings
 from app.core.idempotency import (
@@ -199,7 +199,11 @@ def _idempotent_client(monkeypatch, service: CountingInputPatternService, redis_
     monkeypatch.setenv("SEARCH_IDEMPOTENCY_REDIS_HOST", "redis.test")
     monkeypatch.setenv("PROGRESSIVE_RESPONSE_V2_ENABLED", "false")
     get_settings.cache_clear()
-    monkeypatch.setattr(analysis_api, "create_analysis_service", lambda: service)
+    monkeypatch.setattr(
+        main,
+        "create_analysis_service",
+        lambda *_args, **_kwargs: service,
+    )
     app = create_app()
     app.state.search_idempotency_store = _store(redis_client)
     return TestClient(app)
@@ -491,7 +495,11 @@ def test_results_endpoint_reuses_completed_search_response(monkeypatch) -> None:
     monkeypatch.setenv("PROGRESSIVE_RESPONSE_V2_ENABLED", "false")
     get_settings.cache_clear()
     service = CountingResultsService()
-    monkeypatch.setattr(analysis_api, "create_analysis_service", lambda: service)
+    monkeypatch.setattr(
+        main,
+        "create_analysis_service",
+        lambda *_args, **_kwargs: service,
+    )
     app = create_app()
     app.state.search_idempotency_store = _store()
     client = TestClient(app)

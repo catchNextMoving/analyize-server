@@ -23,7 +23,7 @@ from app.schemas.analysis import (
     SearchResultsRequest,
     SearchResultsResponse,
 )
-from app.services.analysis_service import AnalysisService, create_analysis_service
+from app.services.analysis_service import AnalysisService
 from app.services.progressive_search import ProgressiveSearchExecutor, validate_results_contract
 
 router = APIRouter(prefix="/analysis", tags=["analysis"])
@@ -37,7 +37,7 @@ async def search_analysis(
     request: AnalysisSearchRequest,
     http_request: Request,
 ) -> AnalysisSearchResponse:
-    service = _create_analysis_service(http_request)
+    service = _analysis_service(http_request)
     return await _search_task_runner(http_request).run(
         service.search,
         request,
@@ -50,7 +50,7 @@ async def create_search(
     http_request: Request,
 ) -> AnalysisSearchResponse:
     parsed_request, image_bytes, image_filename = await _read_multipart_search_request(http_request)
-    service = _create_analysis_service(http_request)
+    service = _analysis_service(http_request)
     return await _search_task_runner(http_request).run(
         service.search,
         parsed_request,
@@ -82,7 +82,7 @@ async def create_input_pattern(
         parsed_request.model_dump(mode="json", by_alias=True),
         image_bytes=image_bytes,
     )
-    service = _create_analysis_service(http_request)
+    service = _analysis_service(http_request)
     executor = ProgressiveSearchExecutor(http_request.app.state.search_idempotency_store)
     try:
         response_json = await _search_task_runner(http_request).run(
@@ -131,7 +131,7 @@ async def create_search_results(
         return key_error
 
     payload_hash, _ = canonical_payload_hash(request.model_dump(mode="json", by_alias=True))
-    service = _create_analysis_service(http_request)
+    service = _analysis_service(http_request)
     executor = ProgressiveSearchExecutor(http_request.app.state.search_idempotency_store)
     try:
         response_json = await _search_task_runner(http_request).run(
@@ -152,11 +152,8 @@ async def create_search_results(
     return Response(content=response_json, media_type="application/json")
 
 
-def _create_analysis_service(request: Request) -> AnalysisService:
-    openai_client = request.app.state.openai_client
-    if openai_client is None:
-        return create_analysis_service()
-    return create_analysis_service(openai_client=openai_client)
+def _analysis_service(request: Request) -> AnalysisService:
+    return request.app.state.analysis_service
 
 
 def _search_task_runner(request: Request) -> SearchTaskRunner:

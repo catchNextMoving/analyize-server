@@ -11,13 +11,13 @@
 | 프로젝트 | `catchnexttrading` / `analyze` |
 | 서비스 | Search Engine Server |
 | 작업 브랜치 | `refactor/search-contract-hardening` |
-| 진행 상태 | 1~3단계 완료, 4-A 완료, 4-B runtime 및 region telemetry 정확성 구현 완료 |
-| 완료 단계 | 계약·도메인, provider, 저장소·동시성 기반, 4-A 후보/랭킹 정확성, 4-B 이미지/OCR 구조화 실패 |
-| 다음 단계 | 4단계의 남은 정책·측정 항목을 결정하거나 검수 완료된 5단계 서비스 계층 구현 |
-| 최근 전체 검증 | `253 passed, 1 skipped` |
+| 진행 상태 | 1~4단계 정확성 묶음 완료, 5단계 첫 service lifecycle 묶음 구현 완료 |
+| 완료 단계 | 계약·도메인, provider, 저장소·동시성 기반, 4-A 후보/랭킹 정확성, 4-B 이미지/OCR 실패 경계, app-scoped service lifecycle |
+| 다음 단계 | 5단계 구조화 실패 및 검색 실행 통합을 계속하고, 미결 4단계 정책은 명시적으로 보류 |
+| 최근 전체 검증 | `254 passed, 1 skipped` |
 | 최종 수정일 | 2026-08-24 |
 
-4-A는 로컬 커밋 `7165cc8`에 기록했다. 4-B는 다음 응집된 로컬 커밋으로 유지하며 원격 저장소에는 푸시하지 않았다.
+4-A와 4-B는 로컬 커밋 `7165cc8`, `e9fd1ff`에 기록했다. 5단계 lifecycle 작업은 다음 응집된 로컬 커밋이며 원격 저장소에는 푸시하지 않았다.
 
 ## 2. 검수 목표와 원칙
 
@@ -274,28 +274,43 @@
 
 4-A의 남은 작업은 crypto 전용과 다중 자산 intent 문구 중 어느 계약을 채택할지에 대한 제품 결정, 그리고 의미가 실제로 동일한 helper만 대상으로 하는 낮은 우선순위 중복 정리다.
 
+## 10. 5단계 구현: App-scoped Service Lifecycle
 
-## 10. 누적 변경 파일 지도
+정책 결정이 필요 없는 첫 5단계 묶음으로 요청마다 service/provider/repository 객체 graph를 만들던 구조를 제거했다.
+
+- `create_app()`이 application lifecycle resource와 같은 검증된 `Settings` 및 공유 OpenAI client로 `AnalysisService`를 한 번 구성한다.
+- service를 `app.state`에 저장하고 integrated/progressive 모든 route가 요청마다 factory를 호출하는 대신 같은 instance를 조회한다.
+- repository/provider 구성 오류가 첫 검색 요청이 아니라 application 생성 시 드러난다.
+- repository 내부 cache와 향후 재사용 pool이 요청 간 유지될 수 있다.
+- `_backend_warnings()` 반환 타입을 실제 값과 같은 `list[WarningMessage]`로 수정했다.
+
+- lifecycle/API/progressive 집중 검증: `88 passed, 1 skipped`
+- 이번 묶음 이후 전체 suite: `254 passed, 1 skipped`
+
+5단계의 남은 작업은 예상 가능한 실패 구조화, integrated/progressive 후보 실행 통합, scope 조기 검증, tail 연속성 및 orchestration 점진 분리다.
+
+
+## 11. 누적 변경 파일 지도
 
 | 영역 | 주요 변경 |
 | --- | --- |
-| API | trace ID, multipart/image 제한 |
+| API | app-scoped service 조회, trace ID, multipart/image 제한 |
 | Schema | strict contract, 시간·범위·차원·result limit 검증 |
 | Domain | 도메인 불변식, 정확한 후보 window, quote volume 누락 구분, 공통 interval/result 정책 |
 | Core | 설정 검증, canonical hash, 동시성 및 60초 deadline |
 | Clients | OpenAI 연결 재사용, typed error, response 검증 |
 | Repositories | PostgreSQL/Redis timeout, read-only, row limit, 완전한 window 필터링, safe error/logging |
-| Services | typed failure, 공통 client 주입, 저품질 이미지 검색 중단 |
+| Services | app-scoped 객체 graph, typed failure, 공통 client 주입, 저품질 이미지 검색 중단 |
 | Features | OCR/image runtime 경계, region telemetry, image/mask/count/normalization/quality 책임 분리 |
-| App lifecycle | OpenAI/Redis lifespan resource 관리 |
+| App lifecycle | AnalysisService 구성 및 OpenAI/Redis lifespan resource 관리 |
 | Scripts | smoke script를 확정된 `top_k` 계약과 요청 형식에 동기화 |
 | Tests | 계약, provider, DB, OCR, 후보 무결성, 결정적 랭킹, 이미지 제한·품질과 normalization 회귀 추가 |
 | Documents | API, core, pipeline, progressive Spring, operations 영문·한글 동기화 |
 
-## 11. 누적 검증 및 실행 확인
+## 12. 누적 검증 및 실행 확인
 
 - 전체 suite: `.\.venv\Scripts\python.exe -m pytest -q`
-- 결과: `253 passed, 1 skipped, 1 warning`
+- 결과: `254 passed, 1 skipped, 1 warning`
 - warning은 기존 pytest cache 디렉터리 권한 경고이며 제품 코드 실패가 아니다.
 - `git diff --check`: whitespace 오류 없음. Windows 작업 트리의 CRLF→LF 안내만 존재한다.
 - 수정·신규 Python 모듈 compile 확인
@@ -305,7 +320,7 @@
 
 자동 테스트에서 OpenAI 유료 호출은 사용하지 않았고 provider는 fake/mock으로 검증했다. 실제 Redis multi-process 검증 등 환경 의존 테스트는 opt-in을 유지한다.
 
-## 12. 남은 작업
+## 13. 남은 작업
 
 ### 4-A 정책 및 낮은 우선순위 후속
 
@@ -320,15 +335,14 @@
 
 ### 5단계 서비스 계층 구현
 
-검수는 완료됐고 구현이 남아 있다.
+첫 lifecycle/type 묶음은 완료됐고 다음 구현이 남아 있다.
 
-- 요청마다 전체 객체 graph를 재생성하지 않도록 app-scoped `AnalysisService`를 재사용한다.
 - progressive DB candle 조회, metadata와 예상 가능한 ranking 오류를 일관된 구조화 실패로 변환한다.
 - integrated/progressive의 candidate 조회·오류·빈 결과·reranking 흐름을 공유한다.
 - 필수 scope를 image/DB query 준비 전에 검증한다.
 - image tail splice 접합 지점의 가격 연속성을 보장한다.
 - 실제 동작이 동일한 중복 정책 mapper를 중앙화한다.
-- warning helper type을 바로잡고 `AnalysisService`를 orchestration 책임별로 점진 분리한다.
+- `AnalysisService`를 orchestration 책임별로 점진 분리한다.
 
 ### 6단계 API와 앱 조립
 
@@ -338,7 +352,7 @@
 - 대표 production data로 응답 크기를 측정한다.
 - 영문·한글 문서와 `.env.example`을 대조하고 전체 suite, `git diff --check`, 최종 diff 검토를 수행한다.
 
-## 13. 문서 갱신 규칙
+## 14. 문서 갱신 규칙
 
 - 검수가 끝난 5단계는 구현 결과를 이어서 기록하고, 6단계는 구현 전 발견 문제와 권장안을 추가한다.
 - 정책 논의가 끝나면 결정값과 이유를 4절에 기록한다.

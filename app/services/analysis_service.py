@@ -1539,11 +1539,16 @@ def _search_intent_resolver(
 def _backend_warnings(
     market_data: MarketDataRepository,
     candidate_search: CandidateSearchRepository,
-) -> list[str]:
+) -> list[WarningMessage]:
     if isinstance(market_data, InMemoryMarketDataRepository) or isinstance(
         candidate_search, InMemoryCandidateSearchRepository
     ):
-        return [_warning(WarningCode.DEVELOPMENT_ADAPTER, "using in-memory development adapters instead of production DB/pgvector")]
+        return [
+            _warning(
+                WarningCode.DEVELOPMENT_ADAPTER,
+                "using in-memory development adapters instead of production DB/pgvector",
+            )
+        ]
     return []
 
 

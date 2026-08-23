@@ -11,6 +11,7 @@ from app.core.concurrency import SearchTaskRunner
 from app.core.config import Settings, get_settings
 from app.repositories.idempotency import RedisIdempotencyStore
 from app.repositories.redis import RedisClient
+from app.services.analysis_service import create_analysis_service
 
 
 @asynccontextmanager
@@ -59,6 +60,10 @@ def create_app() -> FastAPI:
             settings.openai_api_key,
             settings.openai_request_timeout_seconds,
         )
+    app.state.analysis_service = create_analysis_service(
+        settings,
+        openai_client=app.state.openai_client,
+    )
     app.state.search_idempotency_redis_client = None
     app.state.search_idempotency_store = None
     if settings.search_idempotency_redis_host:

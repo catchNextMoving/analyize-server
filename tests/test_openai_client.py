@@ -157,6 +157,24 @@ def test_analysis_service_shares_one_openai_client_across_adapters() -> None:
     assert service.search_intent_resolver.client is shared_client
 
 
+def test_create_app_builds_analysis_service_once(monkeypatch) -> None:
+    settings = Settings(search_repository_backend="memory")
+    service = object()
+    calls = []
+
+    def build_service(resolved_settings, *, openai_client=None):
+        calls.append((resolved_settings, openai_client))
+        return service
+
+    monkeypatch.setattr(main, "get_settings", lambda: settings)
+    monkeypatch.setattr(main, "create_analysis_service", build_service)
+
+    app = main.create_app()
+
+    assert app.state.analysis_service is service
+    assert calls == [(settings, None)]
+
+
 def test_fastapi_lifespan_opens_and_closes_shared_openai_client(monkeypatch) -> None:
     class FakeManagedClient:
         opened = False

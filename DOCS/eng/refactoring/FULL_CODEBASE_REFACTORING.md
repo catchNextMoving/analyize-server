@@ -11,13 +11,13 @@ This living document records the maintainability and code-quality audit of the e
 | Project | `catchnexttrading` / `analyze` |
 | Service | Search Engine Server |
 | Working branch | `refactor/search-contract-hardening` |
-| Progress | Phases 1-3 complete; Phase 4-A complete; Phase 4-B runtime and region-telemetry correctness implemented |
-| Completed | Contract/domain, provider, repository/concurrency foundations, 4-A candidate/ranking correctness, and 4-B structured image/OCR failures |
-| Next | Resolve the remaining Phase 4 policy/measurement items or proceed with the audited Phase 5 service-layer refactor |
-| Latest full verification | `253 passed, 1 skipped` |
+| Progress | Phases 1-4 correctness batches complete; first Phase 5 service-lifecycle batch implemented |
+| Completed | Contract/domain, provider, repository/concurrency foundations, 4-A candidate/ranking correctness, 4-B image/OCR failure boundaries, and app-scoped service lifecycle |
+| Next | Continue Phase 5 structured failures and shared search execution; keep unresolved Phase 4 policy items explicit |
+| Latest full verification | `254 passed, 1 skipped` |
 | Last updated | 2026-08-24 |
 
-Phase 4-A is recorded in local commit `7165cc8`. Phase 4-B is kept as the next cohesive local commit. Nothing has been pushed.
+Phase 4-A and 4-B are recorded in local commits `7165cc8` and `e9fd1ff`. Phase 5 lifecycle work is the next cohesive local commit. Nothing has been pushed.
 
 ## 2. Goals and Principles
 
@@ -274,28 +274,43 @@ Regression coverage includes complete and incomplete PostgreSQL candidate window
 
 Remaining Phase 4-A work is limited to the product decision on crypto-only versus multi-asset intent wording and optional low-priority helper deduplication where semantics are genuinely identical.
 
+## 10. Phase 5 Implementation: Application-Scoped Service Lifecycle
 
-## 10. Cumulative Change Map
+The first policy-independent Phase 5 batch removes per-request construction of the service/provider/repository object graph.
+
+- `create_app()` constructs one `AnalysisService` from the same validated `Settings` and shared OpenAI client used by application lifecycle resources.
+- The service is stored on `app.state`, and all integrated/progressive routes retrieve that instance instead of invoking the factory per request.
+- Repository/provider configuration errors now surface during application creation rather than on the first search request.
+- Repository-owned caches and future reusable pools can survive across requests.
+- `_backend_warnings()` now declares its actual `list[WarningMessage]` return type.
+
+- Lifecycle/API/progressive focused verification: `88 passed, 1 skipped`
+- Full suite after this batch: `254 passed, 1 skipped`
+
+Remaining Phase 5 work covers structured expected failures, shared integrated/progressive candidate execution, early scope validation, tail continuity, and incremental orchestration splitting.
+
+
+## 11. Cumulative Change Map
 
 | Area | Main changes |
 | --- | --- |
-| API | Trace ID and multipart/image limits |
+| API | App-scoped service retrieval, trace ID, and multipart/image limits |
 | Schema | Strict contracts; time, range, dimension, and result-limit validation |
 | Domain | Invariants, exact candidate windows, optional quote volume, shared interval/result policies |
 | Core | Configuration validation, canonical hashing, concurrency, 60-second deadline |
 | Clients | Reusable OpenAI connection, typed errors, response validation |
 | Repositories | PostgreSQL/Redis timeout, read-only mode, row limits, complete-window filtering, safe errors/logging |
-| Services | Typed failures, shared client injection, low-quality image stop |
+| Services | App-scoped object graph, typed failures, shared client injection, low-quality image stop |
 | Features | OCR/image runtime boundaries, region telemetry, and image/mask/count/normalization/quality responsibility split |
-| App lifecycle | OpenAI/Redis lifespan resource management |
+| App lifecycle | AnalysisService construction plus OpenAI/Redis lifespan resource management |
 | Scripts | Smoke scripts aligned with settled `top_k` contract and request format |
 | Tests | Contract, provider, database, OCR, candidate integrity, deterministic ranking, image-limit/quality, normalization regressions |
 | Documents | Synchronized API, core, pipeline, Spring progressive, and operations docs |
 
-## 11. Cumulative Verification and Runtime Check
+## 12. Cumulative Verification and Runtime Check
 
 - Full suite: `.\.venv\Scripts\python.exe -m pytest -q`
-- Result: `253 passed, 1 skipped, 1 warning`
+- Result: `254 passed, 1 skipped, 1 warning`
 - The warning is an existing pytest cache-directory permission warning, not a product-code failure.
 - `git diff --check`: no whitespace errors; only Windows working-tree CRLF-to-LF notices.
 - Modified and new Python modules compiled successfully.
@@ -305,7 +320,7 @@ Remaining Phase 4-A work is limited to the product decision on crypto-only versu
 
 Automated tests made no paid OpenAI calls; provider paths use fakes/mocks. Environment-dependent checks such as real Redis multi-process testing remain opt-in.
 
-## 12. Remaining Work
+## 13. Remaining Work
 
 ### Phase 4-A policy and low-priority follow-up
 
@@ -320,15 +335,14 @@ Automated tests made no paid OpenAI calls; provider paths use fakes/mocks. Envir
 
 ### Phase 5 service-layer implementation
 
-The audit is complete; implementation remains.
+The first lifecycle/type batch is complete; the following implementation remains.
 
-- Reuse an app-scoped `AnalysisService` object graph instead of rebuilding it for every request.
 - Convert progressive DB-candle lookup failures, metadata failures, and expected ranking errors into consistent structured failures.
 - Share candidate lookup/error/empty-result/reranking flow between integrated and progressive searches.
 - Validate required scope before image/DB query preparation.
 - Make image-tail splicing continuous at the join boundary.
 - Centralize duplicated policy mappers where behavior is genuinely identical.
-- Correct warning-helper types and split `AnalysisService` incrementally by orchestration responsibility.
+- Split `AnalysisService` incrementally by orchestration responsibility.
 
 ### Phase 6 API and application assembly
 
@@ -338,7 +352,7 @@ The audit is complete; implementation remains.
 - Measure response size with representative production data.
 - Reconcile paired documents and `.env.example`, run the full suite, `git diff --check`, and final diff review.
 
-## 13. Update Rules
+## 14. Update Rules
 
 - Add implementation results to the already-audited Phase 5 findings, then record Phase 6 findings before its implementation begins.
 - Record settled policy values and reasons in Section 4.

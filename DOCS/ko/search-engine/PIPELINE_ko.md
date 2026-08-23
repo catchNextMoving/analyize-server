@@ -27,6 +27,8 @@ HTTP 입력 adapter는 먼저 FastAPI/Starlette의 multipart form parser로 `req
 
 검색 실행 로직은 자연어를 직접 사용하지 않는다. 자연어는 먼저 검색 의도 해석 단계를 거쳐 `SearchOption`, metadata 보완값, filter, reranking weight로 정규화되고, 이후 검색은 이 구조화된 설정을 기준으로 실행한다.
 
+FastAPI application은 startup에서 검증한 설정으로 `AnalysisService` 객체 graph를 한 번 구성해 application state에 저장한다. integrated와 progressive route는 요청마다 다시 만들지 않고 repository/provider 객체와 내부 cache를 포함한 같은 instance를 재사용한다. 따라서 잘못된 backend/provider 구성은 첫 검색이 아니라 application 생성 시 실패한다.
+
 ## 2. Chart Metadata Extraction
 
 이미지에서 먼저 찾아야 하는 값:

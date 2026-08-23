@@ -27,6 +27,8 @@ If the `request` part is still missing, the server returns `400` with `missing_r
 
 Search execution logic does not use natural language directly. Natural language first goes through search-intent interpretation and is normalized into `SearchOption`, metadata supplements, filters, and reranking weights. Search then runs from those structured settings.
 
+The FastAPI application constructs one `AnalysisService` object graph from validated startup settings and stores it on application state. Integrated and progressive routes reuse that instance, including repository/provider objects and their internal caches, instead of rebuilding it per request. Invalid backend/provider configuration therefore fails during application creation.
+
 ## 2. Chart Metadata Extraction
 
 Fields to extract from the image:
