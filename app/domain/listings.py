@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from app.domain.enums import ProductForm
-from app.domain.models import CandidateListing
+from app.domain.models import CandidateListingRecord
 
 
 CRYPTO_EXCHANGES = frozenset({"BINANCE", "BYBIT", "OKX", "UPBIT", "BITHUMB", "COINBASE"})
@@ -20,7 +20,7 @@ def candidate_listing_from_market(
     product_form: ProductForm | str | None = None,
     data_provider: str | None = None,
     currency: str | None = None,
-) -> CandidateListing:
+) -> CandidateListingRecord:
     normalized_symbol = symbol.strip().upper()
     normalized_exchange = _optional_upper(exchange)
     normalized_market_type = _optional_upper(market_type)
@@ -39,7 +39,7 @@ def candidate_listing_from_market(
         symbol=normalized_symbol,
         market_symbol_id=market_symbol_id,
     )
-    return CandidateListing(
+    return CandidateListingRecord(
         listing_id=resolved_listing_id,
         symbol=normalized_symbol,
         display_name=(display_name or normalized_symbol).strip(),

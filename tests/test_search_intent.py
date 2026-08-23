@@ -1,3 +1,6 @@
+import pytest
+from pydantic import ValidationError
+
 from app.domain.enums import CandleInterval
 from app.features.chart_image import ExtractedChartMetadata
 from app.features.search_intent import HeuristicSearchIntentResolver, resolution_from_payload
@@ -86,7 +89,7 @@ def test_intent_payload_merges_supported_filters_and_weights() -> None:
             "search_options": {
                 "search_profile": "fixed_window",
                 "window_size": 24,
-                "top_k": 100,
+                "top_k": 20,
             },
             "filters": {
                 "market_types": ["USD_M_FUTURES"],
@@ -167,7 +170,7 @@ def test_intent_payload_low_confidence_does_not_change_request() -> None:
             "search_options": {
                 "search_profile": "fixed_window",
                 "window_size": 24,
-                "top_k": 100,
+                "top_k": 20,
             },
             "filters": {
                 "market_types": ["USD_M_FUTURES"],
@@ -195,3 +198,18 @@ def test_intent_payload_low_confidence_does_not_change_request() -> None:
     assert resolved.request.search_options.window_size == 48
     assert resolved.request.search_options.filters.min_avg_quote_volume is None
     assert resolved.warnings[0].code == "low_search_intent_confidence"
+
+
+def test_intent_payload_cannot_bypass_top_k_validation() -> None:
+    request = AnalysisSearchRequest.model_validate({"request_id": "req-invalid-provider-top-k"})
+    metadata = ExtractedChartMetadata(symbol=None, interval=None, date_range=None, warnings=[])
+
+    with pytest.raises(ValidationError, match="10, 20 or 30"):
+        resolution_from_payload(
+            request=request,
+            metadata=metadata,
+            payload={
+                "search_options": {"top_k": -5},
+                "confidence": 0.9,
+            },
+        )

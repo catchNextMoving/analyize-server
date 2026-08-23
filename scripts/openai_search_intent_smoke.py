@@ -20,7 +20,7 @@ def main() -> None:
     parser.add_argument("--date-end", default=None, help="Known date range end, ISO-8601.")
     parser.add_argument("--search-profile", choices=[SearchProfile.FIXED_WINDOW.value], default="fixed_window")
     parser.add_argument("--window-size", type=int, default=48)
-    parser.add_argument("--top-k", type=int, default=1500)
+    parser.add_argument("--top-k", type=int, default=20)
     parser.add_argument("--debug", action="store_true", help="Show raw OpenAI errors/payloads for smoke testing.")
     args = parser.parse_args()
 

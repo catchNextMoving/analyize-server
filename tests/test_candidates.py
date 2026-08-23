@@ -57,12 +57,12 @@ def test_postgres_candidate_search_fetches_all_candidate_candles_in_one_batch() 
     candidates = repository.search(
         query_feature=WindowFeature(
             window_size=12,
-            dimension=4,
+            dimension=48,
             feature_version="chart-window-v1",
-            vector=[0.0, 0.0, 0.0, 0.0],
+            vector=[0.0] * 48,
         ),
         interval=CandleInterval.ONE_HOUR,
-        options=SearchOptions(candidate_pool_size=2),
+        options=SearchOptions(top_k=10, candidate_pool_size=100),
     )
 
     assert len(connection.calls) == 2
@@ -90,12 +90,12 @@ def test_postgres_candidate_search_skips_batch_query_when_there_are_no_candidate
     candidates = repository.search(
         query_feature=WindowFeature(
             window_size=12,
-            dimension=4,
+            dimension=48,
             feature_version="chart-window-v1",
-            vector=[0.0, 0.0, 0.0, 0.0],
+            vector=[0.0] * 48,
         ),
         interval=CandleInterval.ONE_HOUR,
-        options=SearchOptions(candidate_pool_size=2),
+        options=SearchOptions(top_k=10, candidate_pool_size=100),
     )
 
     assert candidates == []
@@ -109,12 +109,12 @@ def test_postgres_candidate_search_pushes_product_form_into_legacy_market_filter
     repository.search(
         query_feature=WindowFeature(
             window_size=12,
-            dimension=4,
+            dimension=48,
             feature_version="chart-window-v1",
-            vector=[0.0, 0.0, 0.0, 0.0],
+            vector=[0.0] * 48,
         ),
         interval=CandleInterval.ONE_HOUR,
-        options=SearchOptions(candidate_pool_size=2, product_forms=(ProductForm.CASH,)),
+        options=SearchOptions(top_k=10, candidate_pool_size=100, product_forms=(ProductForm.CASH,)),
     )
 
     sql, params = connection.calls[0]
@@ -134,7 +134,7 @@ def test_postgres_candidate_search_applies_short_interval_corpus_guard() -> None
             vector=[0.0] * 48,
         ),
         interval=CandleInterval.FIVE_MINUTES,
-        options=SearchOptions(candidate_pool_size=2),
+        options=SearchOptions(top_k=10, candidate_pool_size=100),
     )
 
     sql, params = connection.calls[0]
