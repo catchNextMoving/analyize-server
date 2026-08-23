@@ -2,8 +2,13 @@ from math import log
 from statistics import mean, pstdev
 
 from app.domain.enums import QuerySourceType
-from app.domain.models import CandidateSegment, Candle, WindowFeature
-from app.features.candle_window import build_candle_window_feature
+from app.domain.models import (
+    PER_CANDLE_FEATURE_COUNT,
+    CandidateSegment,
+    Candle,
+    WindowFeature,
+)
+from app.features.candle_window import build_candle_window_feature, resample_series
 from app.schemas.analysis import (
     CandidateListing,
     ResultMetadata,
@@ -13,6 +18,10 @@ from app.schemas.analysis import (
     SearchResult,
 )
 from app.search.similarity import distance_to_similarity, l2_distance
+
+
+class RankingDataError(ValueError):
+    pass
 
 
 class RankingService:
@@ -35,7 +44,10 @@ class RankingService:
             )
             for candidate in candidates
         ]
-        sorted_results = sorted(scored, key=lambda result: result.score, reverse=True)
+        sorted_results = sorted(
+            scored,
+            key=lambda result: (-result.score, result.distance),
+        )
         return [
             result.model_copy(update={"rank": rank})
             for rank, result in enumerate(sorted_results, start=1)
@@ -49,8 +61,11 @@ class RankingService:
         query_source: QuerySourceType,
         query_feature: WindowFeature | None,
     ) -> SearchResult:
-        query_feature = query_feature or build_candle_window_feature(query_candles, window_size=candidate.window_size)
+        query_feature = query_feature or build_candle_window_feature(
+            query_candles, window_size=candidate.window_size
+        )
         candidate_feature = build_candle_window_feature(candidate.candles, window_size=candidate.window_size)
+        _validate_feature_pair(query_feature, candidate_feature)
 
         price_shape = _price_shape_similarity(query_feature, candidate_feature)
         candle_shape = _candle_shape_similarity(query_feature, candidate_feature)
@@ -127,6 +142,18 @@ class RankingService:
         )
 
 
+def _validate_feature_pair(
+    query_feature: WindowFeature,
+    candidate_feature: WindowFeature,
+) -> None:
+    if query_feature.feature_version != candidate_feature.feature_version:
+        raise RankingDataError("query and candidate feature versions must match")
+    if query_feature.window_size != candidate_feature.window_size:
+        raise RankingDataError("query and candidate window sizes must match")
+    if query_feature.dimension != candidate_feature.dimension:
+        raise RankingDataError("query and candidate feature dimensions must match")
+
+
 def _price_shape_similarity(query_feature: WindowFeature, candidate_feature: WindowFeature) -> float:
     query_levels = _component(query_feature, 0)
     candidate_levels = _component(candidate_feature, 0)
@@ -169,17 +196,18 @@ def _wick_similarity(query_feature: WindowFeature, candidate_feature: WindowFeat
 
 
 def _component(feature: WindowFeature, offset: int) -> list[float]:
-    return feature.vector[offset::4]
+    return feature.vector[offset::PER_CANDLE_FEATURE_COUNT]
 
 
 def _series_similarity(left: list[float], right: list[float]) -> float:
+    if len(left) != len(right):
+        raise RankingDataError("series lengths must match before similarity scoring")
     left_normalized = _normalize(left)
     right_normalized = _normalize(right)
-    target_length = min(len(left_normalized), len(right_normalized))
-    if target_length == 0:
+    if not left_normalized:
         return 0.0
     return distance_to_similarity(
-        l2_distance(left_normalized[:target_length], right_normalized[:target_length])
+        l2_distance(left_normalized, right_normalized)
     )
 
 
@@ -188,11 +216,18 @@ def _scalar_similarity(left: float, right: float) -> float:
     return 1.0 / (1.0 + abs(left - right) / scale)
 
 
-def _volume_pattern_similarity(query_candles: list[Candle], candidate_candles: list[Candle]) -> float:
-    query_volumes = _safe_log_series([candle.quote_volume or candle.volume for candle in query_candles])
-    candidate_volumes = _safe_log_series([candle.quote_volume or candle.volume for candle in candidate_candles])
-    if not query_volumes or not candidate_volumes:
+def _volume_pattern_similarity(
+    query_candles: list[Candle],
+    candidate_candles: list[Candle],
+) -> float:
+    query_quote_volumes = _quote_volume_series(query_candles)
+    candidate_quote_volumes = _quote_volume_series(candidate_candles)
+    if query_quote_volumes is None or candidate_quote_volumes is None:
         return 0.0
+    query_volumes = _safe_log_series(
+        resample_series(query_quote_volumes, len(candidate_quote_volumes))
+    )
+    candidate_volumes = _safe_log_series(candidate_quote_volumes)
     return _weighted_average(
         [
             (_series_similarity(query_volumes, candidate_volumes), 0.45),
@@ -206,6 +241,9 @@ def _volume_pattern_similarity(query_candles: list[Candle], candidate_candles: l
 def _volatility_similarity(query_candles: list[Candle], candidate_candles: list[Candle]) -> float:
     query_returns = _close_returns(query_candles)
     candidate_returns = _close_returns(candidate_candles)
+    if not query_returns or not candidate_returns:
+        return 0.0
+    query_returns = resample_series(query_returns, len(candidate_returns))
     return _weighted_average(
         [
             (_scalar_similarity(_series_std(query_returns), _series_std(candidate_returns)), 0.45),
@@ -251,14 +289,15 @@ def _deltas(values: list[float]) -> list[float]:
 
 
 def _direction_agreement(left: list[float], right: list[float]) -> float:
-    target_length = min(len(left), len(right))
-    if target_length == 0:
+    if len(left) != len(right):
+        raise RankingDataError("series lengths must match before direction scoring")
+    if not left:
         return 0.0
     matches = 0
-    for left_value, right_value in zip(left[:target_length], right[:target_length]):
+    for left_value, right_value in zip(left, right):
         if _sign(left_value) == _sign(right_value):
             matches += 1
-    return matches / target_length
+    return matches / len(left)
 
 
 def _sign(value: float) -> int:
@@ -268,6 +307,16 @@ def _sign(value: float) -> int:
         return -1
     return 0
 
+
+def _quote_volume_series(candles: list[Candle]) -> list[float] | None:
+    if not candles or any(candle.quote_volume is None for candle in candles):
+        return None
+    return [
+        float(candle.quote_volume)
+        for candle in candles
+        if candle.quote_volume is not None
+
+    ]
 
 def _safe_log_series(values: list[float]) -> list[float]:
     return [log(max(value, 0.0) + 1.0) for value in values]

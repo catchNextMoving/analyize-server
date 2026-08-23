@@ -167,5 +167,9 @@ def _row_to_candle(row: dict[str, Any]) -> Candle:
         low=float(row["low_price"]),
         close=float(row["close_price"]),
         volume=float(row["volume"] or 0.0),
-        quote_volume=float(row["quote_asset_volume"] or 0.0),
+        quote_volume=(
+            float(row["quote_asset_volume"])
+            if row["quote_asset_volume"] is not None
+            else None
+        ),
     )

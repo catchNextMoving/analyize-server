@@ -1,10 +1,12 @@
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 from app.domain.enums import CandleInterval, SearchProfile
 from app.domain.listings import candidate_listing_from_market
-from app.domain.models import CandidateSegment, Candle
+from app.domain.models import CandidateSegment, Candle, WindowFeature
 from app.schemas.analysis import RerankWeights
-from app.services.ranking_service import RankingService
+from app.services.ranking_service import RankingDataError, RankingService
 
 
 def test_reranking_prefers_matching_price_direction() -> None:
@@ -39,6 +41,122 @@ def test_reranking_uses_volume_pattern_for_db_ohlcv_source() -> None:
     assert results[0].scores.volume_pattern > results[1].scores.volume_pattern
 
 
+def test_reranking_rejects_mismatched_feature_window() -> None:
+    candles = _candles_from_closes([100 + index for index in range(12)])
+    candidate = _candidate("window-12", candles)
+    query_feature = WindowFeature(
+        window_size=24,
+        dimension=96,
+        feature_version="chart-window-v1",
+        vector=[0.0] * 96,
+    )
+
+    with pytest.raises(RankingDataError, match="window sizes"):
+        RankingService().rerank(
+            query_candles=[],
+            candidates=[candidate],
+            weights=RerankWeights(
+                price_shape=1.0,
+                candle_shape=0.0,
+                wick=0.0,
+                volume_pattern=0.0,
+                volatility=0.0,
+            ),
+            query_feature=query_feature,
+        )
+
+
+def test_reranking_rejects_mismatched_feature_version() -> None:
+    candles = _candles_from_closes([100 + index for index in range(12)])
+    candidate = _candidate("feature-v1", candles)
+    query_feature = WindowFeature(
+        window_size=12,
+        dimension=48,
+        feature_version="chart-window-v2",
+        vector=[0.0] * 48,
+    )
+
+    with pytest.raises(RankingDataError, match="feature versions"):
+        RankingService().rerank(
+            query_candles=[],
+            candidates=[candidate],
+            weights=RerankWeights(
+                price_shape=1.0,
+                candle_shape=0.0,
+                wick=0.0,
+                volume_pattern=0.0,
+                volatility=0.0,
+            ),
+            query_feature=query_feature,
+        )
+
+
+def test_reranking_preserves_candidate_order_for_exact_ties() -> None:
+    candles = _candles_from_closes([100 + index for index in range(12)])
+    results = RankingService().rerank(
+        query_candles=candles,
+        candidates=[
+            _candidate("tie-b", candles),
+            _candidate("tie-a", candles),
+        ],
+        weights=RerankWeights(
+            price_shape=1.0,
+            candle_shape=0.0,
+            wick=0.0,
+            volume_pattern=0.0,
+            volatility=0.0,
+        ),
+    )
+
+    assert "tie-b" in results[0].chart_data_ref
+    assert "tie-a" in results[1].chart_data_ref
+
+
+def test_reranking_does_not_replace_missing_quote_volume_with_base_volume() -> None:
+    closes = [100 + index for index in range(12)]
+    candles = _candles_from_closes(closes, include_quote_volume=False)
+    result = RankingService().rerank(
+        query_candles=candles,
+        candidates=[_candidate("missing-quote-volume", candles)],
+        weights=RerankWeights(
+            price_shape=0.0,
+            candle_shape=0.0,
+            wick=0.0,
+            volume_pattern=1.0,
+            volatility=0.0,
+        ),
+    )[0]
+
+    assert result.scores.volume_pattern == 0.0
+
+
+def test_reranking_preserves_zero_quote_volume() -> None:
+    closes = [100 + index for index in range(12)]
+    query_candles = _candles_from_closes(
+        closes,
+        volumes=[100 + index * 100 for index in range(12)],
+        quote_volumes=[0.0] * 12,
+    )
+    candidate_candles = _candles_from_closes(
+        closes,
+        volumes=[1200 - index * 100 for index in range(12)],
+        quote_volumes=[0.0] * 12,
+    )
+    result = RankingService().rerank(
+        query_candles=query_candles,
+        candidates=[_candidate("zero-quote-volume", candidate_candles)],
+        weights=RerankWeights(
+            price_shape=0.0,
+            candle_shape=0.0,
+            wick=0.0,
+            volume_pattern=1.0,
+            volatility=0.0,
+        ),
+    )[0]
+
+    assert result.scores.volume_pattern == 1.0
+
+
 def _candidate(candidate_id: str, candles: list[Candle]) -> CandidateSegment:
     return CandidateSegment(
         candidate_id=candidate_id,
@@ -57,9 +175,25 @@ def _candidate(candidate_id: str, candles: list[Candle]) -> CandidateSegment:
     )
 
 
-def _candles_from_closes(closes: list[float], volumes: list[float] | None = None) -> list[Candle]:
+def _candles_from_closes(
+    closes: list[float],
+    volumes: list[float] | None = None,
+    *,
+    quote_volumes: list[float | None] | None = None,
+    include_quote_volume: bool = True,
+) -> list[Candle]:
     start_time = datetime(2024, 1, 1, tzinfo=timezone.utc)
-    resolved_volumes = volumes or [1000 + index * 10 for index in range(len(closes))]
+    resolved_volumes = (
+        volumes
+        if volumes is not None
+        else [1000 + index * 10 for index in range(len(closes))]
+    )
+    if quote_volumes is not None:
+        resolved_quote_volumes = quote_volumes
+    elif include_quote_volume:
+        resolved_quote_volumes = [volume * close for volume, close in zip(resolved_volumes, closes)]
+    else:
+        resolved_quote_volumes = [None] * len(closes)
     candles: list[Candle] = []
     for index, close in enumerate(closes):
         open_price = closes[index - 1] if index else close
@@ -75,7 +209,7 @@ def _candles_from_closes(closes: list[float], volumes: list[float] | None = None
                 low=low,
                 close=close,
                 volume=volume,
-                quote_volume=volume * close,
+                quote_volume=resolved_quote_volumes[index],
             )
         )
     return candles

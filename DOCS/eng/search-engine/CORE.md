@@ -598,6 +598,8 @@ The search logic does not process natural language directly. It always runs from
 
 Load the original OHLCV for Stage 1 candidates and compare them precisely.
 
+A candidate is eligible for reranking only when its raw candle count exactly matches `window_size` and its open times form a contiguous series for the candidate interval. Incomplete or discontinuous windows are excluded and recorded in structured logs. Stage 1 ties prefer the requested interval and then stable candidate keys; exact final-score and vector-distance ties preserve that repository order.
+
 Reranking factors:
 
 ```text
@@ -612,6 +614,8 @@ volume increase/decrease trend
 ```
 
 Volume is applied at this stage.
+
+`quote_volume` preserves the distinction between missing data and a real zero. It never falls back to base-asset `volume` because the units differ. If either side lacks quote-volume data, the `volume_pattern` component is disabled for that comparison.
 
 `MULTI_SCALE` reranking additionally considers the time-axis ratio.
 

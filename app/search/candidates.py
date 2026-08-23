@@ -1,9 +1,12 @@
+import logging
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from statistics import mean
 from typing import Any
 
+from app.core.deadline import current_request_id
 from app.domain.enums import CandleInterval, SearchProfile
+from app.domain.intervals import interval_duration
 from app.domain.listings import candidate_listing_from_market
 from app.domain.models import CandidateSegment, Candle, FEATURE_VERSION, SearchOptions, WindowFeature
 from app.domain.search_policy import (
@@ -17,6 +20,8 @@ from app.features.candle_window import build_candle_window_feature
 from app.repositories.postgres import PostgresConnectionFactory
 from app.repositories.market_data import build_fixture_candles
 from app.search.similarity import l2_distance
+
+logger = logging.getLogger(__name__)
 
 
 class CandidateSearchRepository:
@@ -61,7 +66,15 @@ class InMemoryCandidateSearchRepository(CandidateSearchRepository):
             for candidate in scored_candidates
             if _passes_filters(candidate, options)
         ]
-        return sorted(filtered, key=lambda candidate: candidate.vector_distance)[: options.candidate_pool_size]
+        return sorted(
+            filtered,
+            key=lambda candidate: (
+                candidate.vector_distance,
+                candidate.interval != interval,
+                candidate.candidate_id,
+                candidate.interval.value,
+            ),
+        )[: options.candidate_pool_size]
 
     def _candidate(
         self,
@@ -75,7 +88,11 @@ class InMemoryCandidateSearchRepository(CandidateSearchRepository):
         candles = build_fixture_candles(
             symbol=symbol,
             interval=interval,
-            start_time=datetime(2023, 1, 1, tzinfo=timezone.utc) + timedelta(days=len(candidate_id)),
+            start_time=(
+                datetime(2023, 1, 1, tzinfo=timezone.utc)
+                + timedelta(days=len(candidate_id))
+            ),
+            step=interval_duration(interval),
             count=window_size,
             drift=drift,
             wave=wave,
@@ -277,7 +294,10 @@ class PostgresCandidateSearchRepository(CandidateSearchRepository):
                 join market_symbol catalog on catalog.id = feature.market_symbol_id
             ) candidate_feature
             where {" and ".join(conditions)}
-            order by embedding <-> %s::vector
+            order by
+                embedding <-> %s::vector,
+                case when interval_code = %s then 0 else 1 end,
+                market_symbol_id, interval_code, window_start_time
             limit %s
         """
         params = [
@@ -285,6 +305,7 @@ class PostgresCandidateSearchRepository(CandidateSearchRepository):
             FEATURE_VERSION,
             *filter_params,
             vector_literal,
+            interval.value,
             options.candidate_pool_size,
         ]
 
@@ -296,14 +317,27 @@ class PostgresCandidateSearchRepository(CandidateSearchRepository):
                     raise FeatureTableNotFoundError(table_name) from exc
                 raise
             candidate_candles = _fetch_candidate_candles_batch(connection, rows)
-            candidates = [
-                self._row_to_candidate(row, candidate_candles[index])
-                for index, row in enumerate(rows)
-            ]
+            candidates: list[CandidateSegment] = []
+            incomplete_candidate_count = 0
+            for index, row in enumerate(rows):
+                candles = candidate_candles[index]
+                if not _is_complete_candidate_window(row, candles):
+                    incomplete_candidate_count += 1
+                    continue
+                candidates.append(self._row_to_candidate(row, candles))
+            if incomplete_candidate_count:
+                logger.warning(
+                    "incomplete candidate candle windows excluded",
+                    extra={
+                        "request_id": current_request_id(),
+                        "failure_stage": "candidate_candle_retrieval",
+                        "excluded_candidate_count": incomplete_candidate_count,
+                    },
+                )
             return [
                 candidate
                 for candidate in candidates
-                if candidate.candles and _passes_filters(candidate, options)
+                if _passes_filters(candidate, options)
             ][: options.candidate_pool_size]
 
     def _row_to_candidate(
@@ -433,10 +467,33 @@ def _fetch_candidate_candles_batch(
                 low=float(row["low_price"]),
                 close=float(row["close_price"]),
                 volume=float(row["volume"] or 0.0),
-                quote_volume=float(row["quote_asset_volume"] or 0.0),
+                quote_volume=(
+                    float(row["quote_asset_volume"])
+                    if row["quote_asset_volume"] is not None
+                    else None
+                ),
             )
         )
     return candles_by_candidate
+
+
+def _is_complete_candidate_window(
+    row: dict[str, Any],
+    candles: list[Candle],
+) -> bool:
+    try:
+        window_size = int(row["window_size"])
+        interval = CandleInterval(row["interval_code"])
+        start_time = row["window_start_time"]
+    except (KeyError, TypeError, ValueError):
+        return False
+    if len(candles) != window_size:
+        return False
+    step = interval_duration(interval)
+    return all(
+        candle.open_time == start_time + step * index
+        for index, candle in enumerate(candles)
+    )
 
 
 def _optional_float(value: Any) -> float | None:
@@ -445,22 +502,28 @@ def _optional_float(value: Any) -> float | None:
     return float(value)
 
 
-def _quote_volume_metadata(candles: list[Candle]) -> dict[str, float]:
-    quote_volumes = [candle.quote_volume or candle.volume for candle in candles]
-    if not quote_volumes:
+def _quote_volume_metadata(candles: list[Candle]) -> dict[str, float | None]:
+    quote_volumes = [
+        float(candle.quote_volume)
+        for candle in candles
+        if candle.quote_volume is not None
+    ]
+    if len(quote_volumes) != len(candles) or not quote_volumes:
         return {
-            "avg_quote_volume": 0.0,
-            "max_quote_volume": 0.0,
-            "total_quote_volume": 0.0,
-            "volume_spike_ratio": 0.0,
-            "volume_trend_slope": 0.0,
+            "avg_quote_volume": None,
+            "max_quote_volume": None,
+            "total_quote_volume": None,
+            "volume_spike_ratio": None,
+            "volume_trend_slope": None,
         }
     avg_quote_volume = mean(quote_volumes)
     return {
         "avg_quote_volume": float(avg_quote_volume),
         "max_quote_volume": float(max(quote_volumes)),
         "total_quote_volume": float(sum(quote_volumes)),
-        "volume_spike_ratio": float(max(quote_volumes) / avg_quote_volume) if avg_quote_volume > 0 else 0.0,
+        "volume_spike_ratio": (
+            float(max(quote_volumes) / avg_quote_volume) if avg_quote_volume > 0 else 0.0
+        ),
         "volume_trend_slope": float(_linear_slope(quote_volumes)),
     }
 

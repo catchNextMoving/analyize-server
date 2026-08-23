@@ -11,13 +11,13 @@
 | 프로젝트 | `catchnexttrading` / `analyze` |
 | 서비스 | Search Engine Server |
 | 작업 브랜치 | `refactor/search-contract-hardening` |
-| 진행 상태 | 6단계 중 4단계 완료 |
-| 완료 단계 | API 계약, 기반 계층, 실행 오케스트레이션, 이미지·OCR·형상 추출 |
-| 다음 단계 | 후보 검색·유사도 계산·랭킹 품질 검수 |
-| 최근 전체 검증 | `243 passed, 1 skipped` |
+| 진행 상태 | 1~3단계 완료, 4-A 핵심 정확성 구현 완료, 4-B 부분 완료 |
+| 완료 단계 | 계약·도메인 경계, 설정·provider 경계, 저장소·동시성 기반, 첫 번째 4-A 정확성 작업 |
+| 다음 단계 | 4-B의 남은 정확성 작업을 마친 뒤 검수 완료된 5단계 서비스 계층 구현 |
+| 최근 전체 검증 | `249 passed, 1 skipped` |
 | 최종 수정일 | 2026-08-24 |
 
-현재 변경은 로컬 작업 트리에 있으며 아직 커밋하거나 원격 저장소에 푸시하지 않았다.
+`cb8786d`까지는 로컬 커밋됐다. 최신 4-A 후속 변경은 작업 트리에 있으며 원격 저장소에는 푸시하지 않았다.
 
 ## 2. 검수 목표와 원칙
 
@@ -47,10 +47,11 @@
 | --- | --- | --- | --- |
 | 1 | `app/api`, `app/schemas`, 외부 계약과 도메인 입력 불변식 | 잘못된 입력과 계약 불일치를 먼저 차단해 내부 전제를 안정화 | 완료 |
 | 2 | `app/core`, `app/clients`, `app/repositories`, 설정과 외부 I/O | 모든 서비스가 의존하는 timeout, 오류 경계, 연결 정책 정비 | 완료 |
-| 3 | `app/services`, 동시성, 요청 수명주기, progressive/idempotency 연결 | 기반 정책을 전체 검색 흐름에 일관되게 적용 | 완료 |
-| 4 | 이미지 입력, OCR, 차트 영역·캔들 형상 추출 | 비용이 크고 검색 품질을 직접 좌우하는 전처리 실패 기준 확정 | 완료 |
-| 5 | `app/search`, 후보 조회, 유사도 계산, reranking | 입력·실행 경계 안정 후 알고리즘 정확도·성능·결정성 검수 | 예정 |
-| 6 | 전체 통합, 운영성, 문서, 죽은 코드와 잔여 품질 문제 | 단계별 변경 통합 검증과 배포 전 잔여 위험 제거 | 예정 |
+| 3 | 저장소, 동시성, PostgreSQL/Redis 경계와 idempotency | 분석 판단 전에 영속성과 실행 소유권을 안정화 | 완료 |
+| 4-A | 일반 feature, 후보 조회, 유사도와 reranking | 데이터 무결성, 점수 정확성, 결정적 순서 검증 | 핵심 정확성 구현 완료; 정책·낮은 우선순위 후속 남음 |
+| 4-B | 이미지 입력, OCR, 차트 영역과 캔들 형상 추출 | 품질 gate와 유지보수 가능한 전처리 경계 확립 | 부분 완료 |
+| 5 | 서비스 계층: symbol resolution, progressive 실행, `AnalysisService` | 오케스트레이션 중복과 불일치한 실패 처리 제거 | 검수 완료; 구현 예정 |
+| 6 | API·앱 조립, lifecycle, readiness, CORS와 최종 통합 | 서비스 리팩터링 후 HTTP·배포 경계 검증 | 예정 |
 
 ## 4. 검수 중 확정한 정책 결정
 
@@ -244,27 +245,48 @@
 
 관련 테스트: [test_image_input.py](../../../tests/test_image_input.py), [test_shape_quality.py](../../../tests/test_shape_quality.py), [test_shape_normalization.py](../../../tests/test_shape_normalization.py), [test_ocr_runtime.py](../../../tests/test_ocr_runtime.py), [test_chart_metadata_ocr.py](../../../tests/test_chart_metadata_ocr.py), [test_analysis_search.py](../../../tests/test_analysis_search.py)
 
-## 9. 누적 변경 파일 지도
+## 9. 4-A 후속: 후보 무결성과 결정적 랭킹
+
+첫 번째 4-A 구현 묶음으로 현재 동작을 다음과 같이 강화했다.
+
+- `CandidateSegment`는 지원하는 fixed window만 허용하고 candle 개수가 `window_size`와 정확히 같아야 한다. candle open time은 후보 시작 경계에서 출발해 선언된 interval 간격으로 연속돼야 한다.
+- PostgreSQL 후보 candle batch 조회는 개수가 부족하거나 시간 간격이 끊긴 window를 제외하고, 요청 ID와 제외 개수를 구조화된 로그로 남긴다.
+- 후보 순서는 결정적이다. distance가 같으면 요청 interval을 먼저 두고 안정적인 identity/time 키를 사용한다. 최종 score와 distance까지 같으면 repository에서 확정한 순서를 보존한다.
+- reranking은 feature version, window size, dimension이 다르면 짧은 vector나 component에 맞춰 자르지 않고 명시적으로 거절한다.
+- candle component stride는 `PER_CANDLE_FEATURE_COUNT`를 사용하고, raw volume/volatility series는 엄격 비교 전에 의도적으로 resample한다.
+- `quote_volume`은 누락(`None`)과 실제 0을 구분한다. quote volume이 없으면 단위가 다른 base volume으로 대체하지 않고 quote-volume metadata와 점수를 비활성화한다.
+- PostgreSQL row 변환은 quote-volume `NULL`을 보존하고 development fixture는 명시적인 quote-volume 값을 제공한다.
+
+완전·불완전 PostgreSQL 후보 window, 요청 interval tie 우선순위, feature window/version 불일치, 완전 동점, quote volume 누락과 실제 0 경로의 회귀 테스트를 추가했다.
+
+- domain/candidate/ranking 집중 검증: `34 passed`
+- tie 정책 보정 후 candidate/ranking/API/progressive 검증: `84 passed, 1 skipped`
+- 이번 묶음 이후 전체 suite: `249 passed, 1 skipped`
+
+4-A의 남은 작업은 crypto 전용과 다중 자산 intent 문구 중 어느 계약을 채택할지에 대한 제품 결정, 그리고 의미가 실제로 동일한 helper만 대상으로 하는 낮은 우선순위 중복 정리다.
+
+
+## 10. 누적 변경 파일 지도
 
 | 영역 | 주요 변경 |
 | --- | --- |
-| API | app-scoped service, trace ID, multipart/image 제한 |
+| API | trace ID, multipart/image 제한 |
 | Schema | strict contract, 시간·범위·차원·result limit 검증 |
-| Domain | 도메인 불변식, listing 이름 분리, 공통 interval/result 정책 |
+| Domain | 도메인 불변식, 정확한 후보 window, quote volume 누락 구분, 공통 interval/result 정책 |
 | Core | 설정 검증, canonical hash, 동시성 및 60초 deadline |
 | Clients | OpenAI 연결 재사용, typed error, response 검증 |
-| Repositories | PostgreSQL/Redis timeout, read-only, row limit, safe error/logging |
+| Repositories | PostgreSQL/Redis timeout, read-only, row limit, 완전한 window 필터링, safe error/logging |
 | Services | typed failure, 공통 client 주입, 저품질 이미지 검색 중단 |
 | Features | OCR runtime, image input, mask/count/normalization/quality 책임 분리 |
 | App lifecycle | OpenAI/Redis lifespan resource 관리 |
 | Scripts | smoke script를 확정된 `top_k` 계약과 요청 형식에 동기화 |
-| Tests | 계약, provider, DB, OCR, 이미지 제한·품질과 normalization 회귀 추가 |
+| Tests | 계약, provider, DB, OCR, 후보 무결성, 결정적 랭킹, 이미지 제한·품질과 normalization 회귀 추가 |
 | Documents | API, core, pipeline, progressive Spring, operations 영문·한글 동기화 |
 
-## 10. 누적 검증 및 실행 확인
+## 11. 누적 검증 및 실행 확인
 
 - 전체 suite: `.\.venv\Scripts\python.exe -m pytest -q`
-- 결과: `243 passed, 1 skipped, 1 warning`
+- 결과: `249 passed, 1 skipped, 1 warning`
 - warning은 기존 pytest cache 디렉터리 권한 경고이며 제품 코드 실패가 아니다.
 - `git diff --check`: whitespace 오류 없음. Windows 작업 트리의 CRLF→LF 안내만 존재한다.
 - 수정·신규 Python 모듈 compile 확인
@@ -274,34 +296,44 @@
 
 자동 테스트에서 OpenAI 유료 호출은 사용하지 않았고 provider는 fake/mock으로 검증했다. 실제 Redis multi-process 검증 등 환경 의존 테스트는 opt-in을 유지한다.
 
-## 11. 남은 단계
+## 12. 남은 작업
 
-### 5단계: 후보 검색, 유사도, 랭킹
+### 4-A 정책 및 낮은 우선순위 후속
 
-아직 구현하지 않았다.
+- OpenAI intent 계약을 crypto 전용으로 유지할지 asset-neutral 문구로 확장할지 결정한다.
+- normalize, clamp, slope helper는 edge case 의미까지 동일함이 확인된 경우에만 중복을 제거한다.
 
-1. `app/search`, candidate repository query, similarity와 reranking 경로를 검수한다.
-2. score 범위·방향, tie 처리, 결정성, candidate deduplication을 확인한다.
-3. 모든 경로의 후보 수가 `top_k * 10`, 최종 결과가 `top_k` 이하인지 검증한다.
-4. vector 차원·feature version 불일치, 빈 후보, 비유한 점수와 부분 metadata 처리를 점검한다.
-5. 반복 계산, N+1 query, 대형 list 복사와 정렬 비용을 확인한다.
-6. 발견 문제를 위험도순으로 보고하고 필요한 정책만 논의한 후 수정·회귀 검증한다.
+### 4-B 이미지/OCR 후속
 
-### 6단계: 통합 및 최종 품질 검수
+- OCR inference와 후속 OpenCV heuristic runtime 실패를 구조화된 분석 실패로 변환한다.
+- 한 요청 안에서 decoded image, region, count 전처리를 공유할 가치가 있는지 측정한 뒤 필요하면 공유한다.
+- `bool(points)`로 탐지 성공을 추론하지 않고 실제 region detection method, confidence와 fallback 여부를 보존한다.
+- 캔들 수 추정 실패 시 문서화된 48개 추정값과 warning으로 진행할지, `needs_clarification`을 반환할지 결정한다.
+- public seam을 도입하는 과정에서 private helper 테스트 결합을 점진적으로 줄인다.
 
-아직 구현하지 않았다.
+### 5단계 서비스 계층 구현
 
-- integrated와 progressive endpoint의 동등성 및 호환성
-- idempotency, cancellation, timeout, readiness와 shutdown 조합
-- logging/observability 누락 stage와 민감정보 여부
-- 죽은 helper, 미사용 import, 중복 상수와 obsolete compatibility branch
-- 실제 응답 크기와 대표 production data 운영 측정
-- 영문·한글 문서와 `.env.example` 최종 대조
-- 전체 suite, `git diff --check`, 최종 diff 수동 검토
+검수는 완료됐고 구현이 남아 있다.
 
-## 12. 문서 갱신 규칙
+- 요청마다 전체 객체 graph를 재생성하지 않도록 app-scoped `AnalysisService`를 재사용한다.
+- progressive DB candle 조회, metadata와 예상 가능한 ranking 오류를 일관된 구조화 실패로 변환한다.
+- integrated/progressive의 candidate 조회·오류·빈 결과·reranking 흐름을 공유한다.
+- 필수 scope를 image/DB query 준비 전에 검증한다.
+- image tail splice 접합 지점의 가격 연속성을 보장한다.
+- 실제 동작이 동일한 중복 정책 mapper를 중앙화한다.
+- warning helper type을 바로잡고 `AnalysisService`를 orchestration 책임별로 점진 분리한다.
 
-- 5·6단계는 착수 전 발견 문제와 권장안을 이 문서에 추가한다.
+### 6단계 API와 앱 조립
+
+- multipart parsing, response validation, lifecycle, readiness, CORS와 service 배치를 검수한다.
+- integrated/progressive 동등성과 idempotency, cancellation, timeout, readiness, shutdown 조합을 확인한다.
+- observability stage, 민감정보 logging, dead helper, 미사용 import, 중복 상수와 obsolete compatibility branch를 점검한다.
+- 대표 production data로 응답 크기를 측정한다.
+- 영문·한글 문서와 `.env.example`을 대조하고 전체 suite, `git diff --check`, 최종 diff 검토를 수행한다.
+
+## 13. 문서 갱신 규칙
+
+- 검수가 끝난 5단계는 구현 결과를 이어서 기록하고, 6단계는 구현 전 발견 문제와 권장안을 추가한다.
 - 정책 논의가 끝나면 결정값과 이유를 4절에 기록한다.
 - 구현 후 실제 수정, 테스트 파일과 정확한 검증 결과를 해당 단계에 추가한다.
 - 실행하지 않은 작업을 완료로 표시하지 않는다.

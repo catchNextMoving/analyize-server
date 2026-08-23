@@ -1,3 +1,4 @@
+import logging
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 
@@ -46,10 +47,8 @@ def test_postgres_candidate_search_fetches_all_candidate_candles_in_one_batch() 
         _candidate_row(202, "ETHUSDT", start_time + timedelta(days=1), vector_distance=0.2),
     ]
     candle_rows = [
-        _candle_row(1, start_time, close_price=101),
-        _candle_row(1, start_time + timedelta(hours=1), close_price=102),
-        _candle_row(2, start_time + timedelta(days=1), close_price=201),
-        _candle_row(2, start_time + timedelta(days=1, hours=1), close_price=202),
+        *_candle_rows(1, start_time, first_close=101),
+        *_candle_rows(2, start_time + timedelta(days=1), first_close=201),
     ]
     connection = _FakeConnection([candidate_rows, candle_rows])
     repository = PostgresCandidateSearchRepository(_FakeConnectionFactory(connection))
@@ -66,6 +65,10 @@ def test_postgres_candidate_search_fetches_all_candidate_candles_in_one_batch() 
     )
 
     assert len(connection.calls) == 2
+    search_sql, _search_params = connection.calls[0]
+    assert "case when interval_code = %s then 0 else 1 end" in search_sql
+    assert _search_params[-2:] == ("1h", 100)
+
     batch_sql, batch_params = connection.calls[1]
     assert "from unnest(" in batch_sql
     assert "with ordinality" in batch_sql
@@ -74,13 +77,49 @@ def test_postgres_candidate_search_fetches_all_candidate_candles_in_one_batch() 
         [101, 202],
         ["1h", "1h"],
         [start_time, start_time + timedelta(days=1)],
-        [start_time + timedelta(hours=2), start_time + timedelta(days=1, hours=2)],
+        [start_time + timedelta(hours=12), start_time + timedelta(days=1, hours=12)],
     )
     assert [candidate.symbol for candidate in candidates] == ["BTCUSDT", "ETHUSDT"]
     assert [[candle.close for candle in candidate.candles] for candidate in candidates] == [
-        [101.0, 102.0],
-        [201.0, 202.0],
+        [float(value) for value in range(101, 113)],
+        [float(value) for value in range(201, 213)],
     ]
+
+
+def test_postgres_candidate_search_excludes_incomplete_candle_windows(
+    caplog,
+) -> None:
+    start_time = datetime(2024, 1, 1, tzinfo=timezone.utc)
+    candidate_rows = [
+        _candidate_row(101, "BTCUSDT", start_time, vector_distance=0.1),
+        _candidate_row(202, "ETHUSDT", start_time + timedelta(days=1), vector_distance=0.2),
+    ]
+    candle_rows = [
+        *_candle_rows(1, start_time, first_close=101),
+        *_candle_rows(2, start_time + timedelta(days=1), first_close=201, count=11),
+    ]
+    connection = _FakeConnection([candidate_rows, candle_rows])
+    repository = PostgresCandidateSearchRepository(_FakeConnectionFactory(connection))
+
+    with caplog.at_level(logging.WARNING):
+        candidates = repository.search(
+            query_feature=WindowFeature(
+                window_size=12,
+                dimension=48,
+                feature_version="chart-window-v1",
+                vector=[0.0] * 48,
+            ),
+            interval=CandleInterval.ONE_HOUR,
+            options=SearchOptions(top_k=10, candidate_pool_size=100),
+        )
+
+    assert [candidate.symbol for candidate in candidates] == ["BTCUSDT"]
+    warning_record = next(
+        record
+        for record in caplog.records
+        if record.getMessage() == "incomplete candidate candle windows excluded"
+    )
+    assert warning_record.excluded_candidate_count == 1
 
 
 def test_postgres_candidate_search_skips_batch_query_when_there_are_no_candidates() -> None:
@@ -165,10 +204,21 @@ def _candidate_row(
         "interval_code": "1h",
         "window_size": 12,
         "window_start_time": start_time,
-        "window_end_time": start_time + timedelta(hours=2),
+        "window_end_time": start_time + timedelta(hours=12),
         "vector_distance": vector_distance,
     }
 
+
+def _candle_rows(
+    candidate_index: int,
+    start_time: datetime,
+    first_close: float,
+    count: int = 12,
+) -> list[dict]:
+    return [
+        _candle_row(candidate_index, start_time + timedelta(hours=index), first_close + index)
+        for index in range(count)
+    ]
 
 def _candle_row(candidate_index: int, open_time: datetime, close_price: float) -> dict:
     return {

@@ -54,10 +54,10 @@ def build_feature_point_window_feature(
     lower_wicks = [point.lower_wick_ratio for point in points]
 
     resampled_columns = [
-        _resample(price_levels, target_window_size),
-        _resample(signed_bodies, target_window_size),
-        _resample(upper_wicks, target_window_size),
-        _resample(lower_wicks, target_window_size),
+        resample_series(price_levels, target_window_size),
+        resample_series(signed_bodies, target_window_size),
+        resample_series(upper_wicks, target_window_size),
+        resample_series(lower_wicks, target_window_size),
     ]
 
     vector: list[float] = []
@@ -108,7 +108,7 @@ def _normalize_minmax(values: list[float]) -> list[float]:
     return [(value - min_value) / (max_value - min_value) for value in values]
 
 
-def _resample(values: list[float], target_length: int) -> list[float]:
+def resample_series(values: list[float], target_length: int) -> list[float]:
     if len(values) == target_length:
         return list(values)
     if len(values) == 1:

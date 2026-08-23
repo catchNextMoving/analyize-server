@@ -599,6 +599,8 @@ MVP 현재 구현에서는 거래량/거래대금 hard filter를 `min_avg_quote_
 
 1차 후보의 원본 OHLCV를 조회해서 정밀 비교한다.
 
+후보는 원본 캔들 수가 `window_size`와 정확히 같고 open time이 후보 interval 기준으로 연속일 때만 reranking 대상이 된다. 불완전하거나 불연속인 window는 제외하고 구조화 로그에 기록한다. 1차 동점은 요청 interval을 우선한 뒤 안정적인 후보 key로 정렬하며, 최종 점수와 vector distance가 모두 같은 완전 동점은 repository 순서를 유지한다.
+
 reranking 요소:
 
 ```text
@@ -613,6 +615,8 @@ reranking 요소:
 ```
 
 거래량은 이 단계에서 반영한다.
+
+`quote_volume`은 누락과 실제 0을 구분하며 단위가 다른 base-asset `volume`으로 대체하지 않는다. 비교 양쪽 중 하나라도 quote volume이 누락되면 해당 비교의 `volume_pattern` component를 비활성화한다.
 
 `MULTI_SCALE` profile의 reranking은 시간축 비율을 추가로 고려한다.
 

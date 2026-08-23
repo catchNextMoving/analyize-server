@@ -4,6 +4,7 @@ from math import isfinite
 from typing import Literal, TypeAlias
 
 from app.domain.enums import CandleInterval, DistanceMetric, ProductForm, SearchProfile
+from app.domain.intervals import interval_duration
 
 
 SUPPORTED_WINDOW_SIZES = (12, 24, 48, 72, 96, 120, 144)
@@ -44,20 +45,22 @@ class Candle:
     low: float
     close: float
     volume: float = 0.0
-    quote_volume: float = 0.0
+    quote_volume: float | None = None
 
     def __post_init__(self) -> None:
         _require_aware_datetime(self.open_time, "open_time")
         _require_aware_datetime(self.close_time, "close_time")
         if self.close_time <= self.open_time:
             raise ValueError("close_time must be later than open_time")
-        for field_name in ("open", "high", "low", "close", "volume", "quote_volume"):
+        for field_name in ("open", "high", "low", "close", "volume"):
             _require_finite(getattr(self, field_name), field_name)
+        if self.quote_volume is not None:
+            _require_finite(self.quote_volume, "quote_volume")
         if min(self.open, self.high, self.low, self.close) <= 0:
             raise ValueError("OHLC prices must be greater than zero")
         if self.high < max(self.open, self.close) or self.low > min(self.open, self.close):
             raise ValueError("OHLC prices do not form a valid candle")
-        if self.volume < 0 or self.quote_volume < 0:
+        if self.volume < 0 or (self.quote_volume is not None and self.quote_volume < 0):
             raise ValueError("volume values must be non-negative")
 
 
@@ -202,8 +205,22 @@ class CandidateSegment:
         _require_aware_datetime(self.end_time, "end_time")
         if self.end_time <= self.start_time:
             raise ValueError("end_time must be later than start_time")
+        if self.window_size not in SUPPORTED_WINDOW_SIZES:
+            raise ValueError(f"unsupported window_size: {self.window_size}")
         _require_finite(self.vector_distance, "vector_distance")
-        object.__setattr__(self, "candles", tuple(self.candles))
+        candles = tuple(self.candles)
+        if len(candles) != self.window_size:
+            raise ValueError(
+                f"candidate candle count must match window_size={self.window_size}"
+            )
+        step = interval_duration(self.interval)
+        for index, candle in enumerate(candles):
+            expected_open_time = self.start_time + step * index
+            if candle.open_time != expected_open_time:
+                raise ValueError(
+                    "candidate candles must be contiguous and start at start_time"
+                )
+        object.__setattr__(self, "candles", candles)
 
     @property
     def symbol(self) -> str:

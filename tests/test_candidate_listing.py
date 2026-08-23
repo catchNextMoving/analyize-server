@@ -1,6 +1,7 @@
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 from app.domain.enums import CandleInterval, ProductForm, SearchProfile
+from app.domain.intervals import interval_duration
 from app.domain.listings import candidate_listing_from_market
 from app.domain.models import CandidateSegment, Candle, SearchOptions
 from app.search.candidates import _passes_filters
@@ -114,22 +115,26 @@ def _candidate(
     interval: CandleInterval = CandleInterval.ONE_HOUR,
 ) -> CandidateSegment:
     start = datetime(2024, 1, 1, tzinfo=timezone.utc)
-    candle = Candle(
-        open_time=start,
-        close_time=start + timedelta(hours=1),
-        open=100,
-        high=101,
-        low=99,
-        close=100,
-    )
+    step = interval_duration(interval)
+    candles = [
+        Candle(
+            open_time=start + step * index,
+            close_time=start + step * (index + 1),
+            open=100 + index,
+            high=101 + index,
+            low=99 + index,
+            close=100 + index,
+        )
+        for index in range(12)
+    ]
     return CandidateSegment(
         candidate_id=listing.listing_id,
         listing=listing,
         interval=interval,
         search_profile=SearchProfile.FIXED_WINDOW,
-        window_size=1,
-        start_time=candle.open_time,
-        end_time=candle.close_time,
+        window_size=12,
+        start_time=candles[0].open_time,
+        end_time=candles[-1].close_time,
         vector_distance=0.0,
-        candles=[candle],
+        candles=candles,
     )

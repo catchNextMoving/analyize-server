@@ -11,13 +11,13 @@ This living document records the maintainability and code-quality audit of the e
 | Project | `catchnexttrading` / `analyze` |
 | Service | Search Engine Server |
 | Working branch | `refactor/search-contract-hardening` |
-| Progress | 4 of 6 phases complete |
-| Completed | API contract, foundation layers, execution orchestration, image/OCR/shape extraction |
-| Next | Candidate search, similarity, and ranking quality audit |
-| Latest full verification | `243 passed, 1 skipped` |
+| Progress | Phases 1-3 complete; Phase 4-A core correctness implemented; Phase 4-B partially complete |
+| Completed | Contract/domain boundaries, configuration/provider boundaries, repository/concurrency foundations, and the first 4-A correctness batch |
+| Next | Finish remaining Phase 4-B correctness work, then implement the audited Phase 5 service-layer refactor |
+| Latest full verification | `249 passed, 1 skipped` |
 | Last updated | 2026-08-24 |
 
-The changes are in the local working tree and have not been committed or pushed.
+Changes through `cb8786d` are committed locally. The latest Phase 4-A follow-up is in the working tree. Nothing has been pushed.
 
 ## 2. Goals and Principles
 
@@ -47,10 +47,11 @@ The order follows data from the external boundary through foundation and orchest
 | --- | --- | --- | --- |
 | 1 | `app/api`, `app/schemas`, external contracts, domain input invariants | Stop invalid input and contract drift before auditing internal behavior | Complete |
 | 2 | `app/core`, `app/clients`, `app/repositories`, configuration and external I/O | Establish shared timeout, error, and connection policies | Complete |
-| 3 | `app/services`, concurrency, request lifetime, progressive/idempotency integration | Apply foundation policies consistently across the full request flow | Complete |
-| 4 | Image input, OCR, chart region and candle-shape extraction | Define failure rules for expensive preprocessing that directly affects quality | Complete |
-| 5 | `app/search`, candidate lookup, similarity, reranking | Audit algorithm correctness, performance, and determinism after boundaries stabilize | Pending |
-| 6 | Integration, operations, documents, dead code, residual quality | Integrate all phases and remove remaining pre-release risk | Pending |
+| 3 | Repositories, concurrency, PostgreSQL/Redis boundaries, and idempotency | Stabilize persistence and execution ownership before analysis decisions | Complete |
+| 4-A | General features, candidate lookup, similarity, and reranking | Verify data integrity, scoring correctness, and deterministic ordering | Core correctness implemented; policy/low-priority follow-up remains |
+| 4-B | Image input, OCR, chart region, and candle-shape extraction | Define quality gates and maintainable preprocessing boundaries | Partially complete |
+| 5 | Service layer: symbol resolution, progressive execution, and `AnalysisService` | Remove orchestration duplication and inconsistent failure handling | Audit complete; implementation pending |
+| 6 | API and application assembly, lifecycle, readiness, CORS, and final integration | Verify HTTP boundaries and deployment behavior after service refactoring | Pending |
 
 ## 4. Settled Policy Decisions
 
@@ -244,27 +245,48 @@ Verification covers encoded/pixel/side limits and 413 codes, quality 0.34 reject
 
 Tests: [test_image_input.py](../../../tests/test_image_input.py), [test_shape_quality.py](../../../tests/test_shape_quality.py), [test_shape_normalization.py](../../../tests/test_shape_normalization.py), [test_ocr_runtime.py](../../../tests/test_ocr_runtime.py), [test_chart_metadata_ocr.py](../../../tests/test_chart_metadata_ocr.py), [test_analysis_search.py](../../../tests/test_analysis_search.py)
 
-## 9. Cumulative Change Map
+## 9. Phase 4-A Follow-up: Candidate Integrity and Deterministic Ranking
+
+The first Phase 4-A implementation batch now enforces the following current behavior.
+
+- `CandidateSegment` accepts only supported fixed windows whose candle count exactly matches `window_size`; candle open times must start at the candidate boundary and remain contiguous at the declared interval.
+- PostgreSQL candidate candle batch reads exclude incomplete or gapped windows and emit a request-scoped structured log with the excluded count.
+- Candidate ordering is deterministic. The requested interval wins exact distance ties, followed by stable identity/time keys; exact final score and distance ties preserve that repository order.
+- Reranking rejects feature-version, window-size, and dimension mismatches instead of truncating to the shorter vector or component series.
+- The per-candle component stride uses `PER_CANDLE_FEATURE_COUNT`, and raw volume/volatility series are explicitly resampled before strict comparison.
+- `quote_volume` distinguishes missing data (`None`) from a real zero. Missing quote volume disables quote-volume metadata/scoring instead of substituting unit-incompatible base volume.
+- PostgreSQL row conversion preserves quote-volume `NULL`, while development fixtures continue to provide explicit quote-volume values.
+
+Regression coverage includes complete and incomplete PostgreSQL candidate windows, requested-interval tie priority, feature window/version mismatch, exact ranking ties, missing quote volume, and zero quote volume.
+
+- Focused domain/candidate/ranking verification: `34 passed`
+- Candidate/ranking/API/progressive verification after tie-policy correction: `84 passed, 1 skipped`
+- Full suite after this batch: `249 passed, 1 skipped`
+
+Remaining Phase 4-A work is limited to the product decision on crypto-only versus multi-asset intent wording and optional low-priority helper deduplication where semantics are genuinely identical.
+
+
+## 10. Cumulative Change Map
 
 | Area | Main changes |
 | --- | --- |
-| API | App-scoped service, trace ID, multipart/image limits |
+| API | Trace ID and multipart/image limits |
 | Schema | Strict contracts; time, range, dimension, and result-limit validation |
-| Domain | Invariants, listing-name separation, shared interval/result policies |
+| Domain | Invariants, exact candidate windows, optional quote volume, shared interval/result policies |
 | Core | Configuration validation, canonical hashing, concurrency, 60-second deadline |
 | Clients | Reusable OpenAI connection, typed errors, response validation |
-| Repositories | PostgreSQL/Redis timeout, read-only mode, row limits, safe errors/logging |
+| Repositories | PostgreSQL/Redis timeout, read-only mode, row limits, complete-window filtering, safe errors/logging |
 | Services | Typed failures, shared client injection, low-quality image stop |
 | Features | OCR runtime and image/mask/count/normalization/quality responsibility split |
 | App lifecycle | OpenAI/Redis lifespan resource management |
 | Scripts | Smoke scripts aligned with settled `top_k` contract and request format |
-| Tests | Contract, provider, database, OCR, image-limit/quality, normalization regressions |
+| Tests | Contract, provider, database, OCR, candidate integrity, deterministic ranking, image-limit/quality, normalization regressions |
 | Documents | Synchronized API, core, pipeline, Spring progressive, and operations docs |
 
-## 10. Cumulative Verification and Runtime Check
+## 11. Cumulative Verification and Runtime Check
 
 - Full suite: `.\.venv\Scripts\python.exe -m pytest -q`
-- Result: `243 passed, 1 skipped, 1 warning`
+- Result: `249 passed, 1 skipped, 1 warning`
 - The warning is an existing pytest cache-directory permission warning, not a product-code failure.
 - `git diff --check`: no whitespace errors; only Windows working-tree CRLF-to-LF notices.
 - Modified and new Python modules compiled successfully.
@@ -274,34 +296,44 @@ Tests: [test_image_input.py](../../../tests/test_image_input.py), [test_shape_qu
 
 Automated tests made no paid OpenAI calls; provider paths use fakes/mocks. Environment-dependent checks such as real Redis multi-process testing remain opt-in.
 
-## 11. Remaining Phases
+## 12. Remaining Work
 
-### Phase 5: Candidate Search, Similarity, and Ranking
+### Phase 4-A policy and low-priority follow-up
 
-Not yet implemented.
+- Decide whether the OpenAI intent contract remains crypto-only or uses asset-neutral wording.
+- Deduplicate normalize, clamp, and slope helpers only where their edge-case semantics are demonstrably identical.
 
-1. Audit `app/search`, candidate repository queries, similarity, and reranking paths.
-2. Check score ranges/direction, tie handling, determinism, and candidate deduplication.
-3. Verify every path uses `top_k * 10` candidates and returns no more than `top_k` results.
-4. Check vector dimension/feature-version mismatches, empty candidates, non-finite scores, and partial metadata.
-5. Review repeated calculations, N+1 queries, large list copies, and sorting cost.
-6. Report findings by risk, discuss only required policy decisions, then implement and regress.
+### Phase 4-B image/OCR follow-up
 
-### Phase 6: Integration and Final Quality Audit
+- Convert runtime failures from OCR inference and subsequent OpenCV heuristics into structured analysis failures.
+- Measure and, if justified, share decoded image/region/count preprocessing within one request.
+- Preserve actual region-detection method, confidence, and fallback state instead of deriving detection from `bool(points)`.
+- Decide whether an unknown candle count may continue with the documented 48-candle estimate and warning or must return `needs_clarification`.
+- Reduce private-helper test coupling opportunistically as public seams are introduced.
 
-Not yet implemented.
+### Phase 5 service-layer implementation
 
-- Integrated/progressive endpoint equivalence and compatibility
-- Idempotency, cancellation, timeout, readiness, and shutdown combinations
-- Missing observability stages and sensitive-data logging
-- Dead helpers, unused imports, duplicate constants, and obsolete compatibility branches
-- Operational response-size measurements on representative production data
-- Final English/Korean document and `.env.example` reconciliation
-- Full suite, `git diff --check`, and manual final-diff review
+The audit is complete; implementation remains.
 
-## 12. Update Rules
+- Reuse an app-scoped `AnalysisService` object graph instead of rebuilding it for every request.
+- Convert progressive DB-candle lookup failures, metadata failures, and expected ranking errors into consistent structured failures.
+- Share candidate lookup/error/empty-result/reranking flow between integrated and progressive searches.
+- Validate required scope before image/DB query preparation.
+- Make image-tail splicing continuous at the join boundary.
+- Centralize duplicated policy mappers where behavior is genuinely identical.
+- Correct warning-helper types and split `AnalysisService` incrementally by orchestration responsibility.
 
-- Add Phase 5 and 6 findings and recommendations before implementation begins.
+### Phase 6 API and application assembly
+
+- Audit multipart parsing, response validation, lifecycle, readiness, CORS, and service placement.
+- Verify integrated/progressive equivalence plus idempotency, cancellation, timeout, readiness, and shutdown combinations.
+- Review observability stages, sensitive-data logging, dead helpers, unused imports, duplicate constants, and obsolete compatibility branches.
+- Measure response size with representative production data.
+- Reconcile paired documents and `.env.example`, run the full suite, `git diff --check`, and final diff review.
+
+## 13. Update Rules
+
+- Add implementation results to the already-audited Phase 5 findings, then record Phase 6 findings before its implementation begins.
 - Record settled policy values and reasons in Section 4.
 - After implementation, add actual changes, test files, and exact verification results to the phase.
 - Never mark unexecuted work complete.
