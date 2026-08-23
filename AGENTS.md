@@ -121,7 +121,7 @@ Service identity: `Historical Crypto Chart Similarity Search`
 - Never work directly on the base branch. Check the current branch and worktree first, preserve unrelated user changes, and create or switch to a dedicated task branch.
 - The intended base branch for normal work is `develop` unless the user specifies another base.
 - Use an English conventional branch prefix such as `feat/`, `fix/`, `refactor/`, `docs/`, `test/`, `chore/`, `build/`, or `hotfix/`.
-- Write the branch topic after the prefix in concise Korean with words separated by hyphens. Example: `feat/점진적-검색-멱등성`.
+- Write the entire branch name in English. Use lowercase kebab-case for the topic after the prefix. Example: `feat/progressive-search-idempotency`.
 - Do not use an agent, tool, or vendor prefix such as `codex/`.
 - Keep each branch and pull request focused on one cohesive task.
 - Do not commit, push, create, reopen, update, or merge a pull request unless the user explicitly requests that action in the current conversation.

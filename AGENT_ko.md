@@ -121,7 +121,7 @@ Spring 백엔드는 인증, 권한, 사용자 대상 데이터 저장, 결제 �
 - base branch에서 직접 작업하지 않는다. 먼저 현재 브랜치와 worktree를 확인하고 관련 없는 사용자 변경을 보존한 뒤 전용 작업 브랜치를 생성하거나 전환한다.
 - 사용자가 다른 base를 지정하지 않으면 일반 작업의 base branch는 `develop`이다.
 - 브랜치 접두사는 `feat/`, `fix/`, `refactor/`, `docs/`, `test/`, `chore/`, `build/`, `hotfix/` 같은 보편적인 영문 접두사를 사용한다.
-- 접두사 뒤의 브랜치 주제는 간결한 한국어로 작성하고 단어는 하이픈으로 구분한다. 예: `feat/점진적-검색-멱등성`.
+- 브랜치명 전체를 영어로 작성한다. 접두사 뒤의 주제는 영문 소문자 kebab-case를 사용한다. 예: `feat/progressive-search-idempotency`.
 - `codex/`처럼 agent, tool, vendor 이름을 접두사로 사용하지 않는다.
 - 각 브랜치와 pull request는 하나의 응집된 작업에 집중한다.
 - 사용자가 현재 대화에서 명시적으로 요청하지 않으면 commit, push, pull request 생성·재개·갱신·merge를 하지 않는다.
