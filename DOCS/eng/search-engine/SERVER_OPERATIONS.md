@@ -210,6 +210,8 @@ If process inspection or shutdown is denied, open PowerShell as Administrator, r
 ## 10. Search Idempotency Redis Configuration
 
 Progressive `/input-pattern` and `/results` idempotency uses a dedicated Redis process, separate from Spring Session/SSE Redis. Local Docker Compose publishes it at `127.0.0.1:6380` with 4 GB, `noeviction`, and AOF enabled.
+Each Python process creates one Redis client and connection pool during the FastAPI lifespan, reuses that pool for all idempotency Lua operations, and closes it during application shutdown. Do not create and close a new Redis client for each claim, completion, or release command.
+
 
 ```dotenv
 SEARCH_IDEMPOTENCY_REDIS_HOST=127.0.0.1

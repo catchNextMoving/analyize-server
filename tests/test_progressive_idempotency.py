@@ -1,6 +1,5 @@
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
 from dataclasses import dataclass
 import json
 import multiprocessing
@@ -14,21 +13,23 @@ import app.api.analysis as analysis_api
 from app.core.concurrency import SearchTaskRunner
 from app.core.config import Settings, get_settings
 from app.core.idempotency import (
-    CLAIM_SCRIPT,
-    COMPLETE_SCRIPT,
-    RELEASE_SCRIPT,
     ClaimDecision,
     IdempotencyClaim,
     IdempotencyCoordinator,
     IdempotencyKeyReused,
     IdempotencyRequestInProgress,
     IdempotencyStoreUnavailable,
-    RedisIdempotencyStore,
 )
 from app.domain.enums import SearchStatus
 from app.domain.models import CONTEXT_SCHEMA_VERSION, FEATURE_VERSION
 from app.main import create_app
-from app.repositories.redis import RedisConnectionFactory
+from app.repositories.idempotency import (
+    CLAIM_SCRIPT,
+    COMPLETE_SCRIPT,
+    RELEASE_SCRIPT,
+    RedisIdempotencyStore,
+)
+from app.repositories.redis import RedisClient
 from app.schemas.analysis import InputPatternResponse, SearchResultsResponse
 
 
@@ -81,18 +82,10 @@ class FakeRedisClient:
         pass
 
 
-class FakeRedisConnectionFactory:
-    def __init__(self, client: FakeRedisClient) -> None:
-        self.client = client
-
-    @contextmanager
-    def connect(self):
-        yield self.client
-
 
 def _store(client: FakeRedisClient | None = None) -> RedisIdempotencyStore:
     return RedisIdempotencyStore(
-        FakeRedisConnectionFactory(client or FakeRedisClient()),
+        client or FakeRedisClient(),
         key_prefix="test:chart-search:idempotency",
         in_progress_ttl_seconds=60,
         completed_ttl_seconds=3600,
@@ -570,19 +563,23 @@ def test_v2_results_never_exceed_effective_result_limit(monkeypatch) -> None:
 
 def _real_redis_claim_worker(settings_payload: dict, idempotency_key: str, result_queue) -> None:
     settings = Settings(**settings_payload)
+    redis_client = RedisClient(settings)
     store = RedisIdempotencyStore(
-        RedisConnectionFactory(settings),
+        redis_client,
         key_prefix=settings.search_idempotency_redis_key_prefix,
         in_progress_ttl_seconds=60,
         completed_ttl_seconds=3600,
     )
-    claim = store.claim(
-        idempotency_key=idempotency_key,
-        stage="input-pattern",
-        payload_hash="same-payload",
-        image_hash="same-image",
-    )
-    result_queue.put(claim.decision.value)
+    try:
+        claim = store.claim(
+            idempotency_key=idempotency_key,
+            stage="input-pattern",
+            payload_hash="same-payload",
+            image_hash="same-image",
+        )
+        result_queue.put(claim.decision.value)
+    finally:
+        redis_client.close()
 
 
 def test_real_redis_atomic_claim_is_safe_across_processes() -> None:
@@ -618,27 +615,30 @@ def test_real_redis_atomic_claim_is_safe_across_processes() -> None:
 
     assert sorted(queue.get(timeout=2) for _ in processes) == ["ACQUIRED", "IN_PROGRESS"]
 
+    redis_client = RedisClient(settings)
     store = RedisIdempotencyStore(
-        RedisConnectionFactory(settings),
+        redis_client,
         key_prefix=settings.search_idempotency_redis_key_prefix,
         in_progress_ttl_seconds=60,
         completed_ttl_seconds=3600,
     )
-    redis_key = store._redis_key(idempotency_key, "input-pattern")
-    with RedisConnectionFactory(settings).connect() as client:
+    try:
+        redis_key = store.redis_key(idempotency_key, "input-pattern")
+        client = redis_client.raw_client
         in_progress_ttl = client.ttl(redis_key)
         record = json.loads(client.get(redis_key))
-    assert 0 < in_progress_ttl <= 60
+        assert 0 < in_progress_ttl <= 60
 
-    store.complete(
-        IdempotencyClaim(
-            decision=ClaimDecision.ACQUIRED,
-            redis_key=redis_key,
-            execution_token=record["execution_token"],
-        ),
-        '{"status":"ok"}',
-    )
-    with RedisConnectionFactory(settings).connect() as client:
+        store.complete(
+            IdempotencyClaim(
+                decision=ClaimDecision.ACQUIRED,
+                redis_key=redis_key,
+                execution_token=record["execution_token"],
+            ),
+            '{"status":"ok"}',
+        )
         completed_ttl = client.ttl(redis_key)
         client.delete(redis_key)
-    assert 3500 < completed_ttl <= 3600
+        assert 3500 < completed_ttl <= 3600
+    finally:
+        redis_client.close()

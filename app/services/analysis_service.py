@@ -3,7 +3,7 @@ from datetime import datetime, timedelta
 from math import ceil
 
 from app.core.config import Settings, get_settings
-from app.core.idempotency import canonical_json_hash
+from app.core.canonical import canonical_json_hash
 from app.clients.openai_metadata import OpenAIChartMetadataExtractor
 from app.clients.openai_search_intent import OpenAISearchIntentResolver
 from app.domain.enums import (

@@ -1,26 +1,20 @@
 import re
-from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
 from urllib.parse import unquote_to_bytes
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, ValidationError
+from pydantic import ValidationError
 from starlette.datastructures import FormData, UploadFile
-from starlette.responses import JSONResponse, Response
+from starlette.responses import Response
 
-from app.core.concurrency import SearchTaskRunner
-from app.core.idempotency import (
-    IdempotencyCompletionLost,
-    IdempotencyCoordinator,
-    IdempotencyKeyReused,
-    IdempotencyRequestInProgress,
-    IdempotencyStoreUnavailable,
-    canonical_json_hash,
-    canonical_payload_hash,
+from app.api.progressive import (
+    PROGRESSIVE_ERROR_RESPONSES,
+    progressive_exception_response,
+    resolve_idempotency_key,
 )
-from app.domain.enums import SearchStatus
-from app.domain.models import CONTEXT_SCHEMA_VERSION, FEATURE_VERSION
+from app.core.canonical import canonical_payload_hash
+from app.core.concurrency import SearchTaskRunner
 from app.schemas.analysis import (
     AnalysisSearchRequest,
     AnalysisSearchResponse,
@@ -29,6 +23,7 @@ from app.schemas.analysis import (
     SearchResultsResponse,
 )
 from app.services.analysis_service import create_analysis_service
+from app.services.progressive_search import ProgressiveSearchExecutor, validate_results_contract
 
 router = APIRouter(prefix="/analysis", tags=["analysis"])
 searches_router = APIRouter(tags=["analysis"])
@@ -57,216 +52,94 @@ async def create_search(
     )
 
 
-@searches_router.post("/searches/input-pattern", response_model=InputPatternResponse)
+@searches_router.post(
+    "/searches/input-pattern",
+    response_model=InputPatternResponse,
+    responses=PROGRESSIVE_ERROR_RESPONSES,
+)
 async def create_input_pattern(
     http_request: Request,
 ) -> Response:
     parsed_request, image_bytes, image_filename = await _read_multipart_search_request(http_request)
-    service = create_analysis_service()
     settings = http_request.app.state.settings
-    idempotency_key, key_error = _idempotency_key(http_request, parsed_request.request_id, "input-pattern")
+    idempotency_key, key_error = resolve_idempotency_key(
+        http_request,
+        parsed_request.request_id,
+        "input-pattern",
+    )
     if key_error is not None:
         return key_error
+
     payload_hash, image_hash = canonical_payload_hash(
         parsed_request.model_dump(mode="json", by_alias=True),
         image_bytes=image_bytes,
     )
+    service = create_analysis_service()
+    executor = ProgressiveSearchExecutor(http_request.app.state.search_idempotency_store)
     try:
         response_json = await _search_task_runner(http_request).run(
-            _execute_progressive,
-            http_request.app.state.search_idempotency_store,
-            idempotency_key,
-            "input-pattern",
-            payload_hash,
-            image_hash,
-            partial(
+            executor.execute,
+            idempotency_key=idempotency_key,
+            stage="input-pattern",
+            payload_hash=payload_hash,
+            image_hash=image_hash,
+            operation=partial(
                 service.extract_input_pattern,
                 parsed_request,
                 image_bytes=image_bytes,
                 image_filename=image_filename,
             ),
-            settings.progressive_response_v2_enabled,
+            include_v2_fields=settings.progressive_response_v2_enabled,
         )
     except Exception as exc:
-        error_response = _idempotency_error_response(exc, settings.search_idempotency_retry_after_seconds)
+        error_response = progressive_exception_response(exc, settings.search_idempotency_retry_after_seconds)
         if error_response is None:
             raise
         return error_response
     return Response(content=response_json, media_type="application/json")
 
 
-@searches_router.post("/searches/results", response_model=SearchResultsResponse)
+@searches_router.post(
+    "/searches/results",
+    response_model=SearchResultsResponse,
+    responses=PROGRESSIVE_ERROR_RESPONSES,
+)
 async def create_search_results(
     request: SearchResultsRequest,
     http_request: Request,
 ) -> Response:
     settings = http_request.app.state.settings
-    contract_error = _results_contract_error(request, settings.progressive_response_v2_enabled)
-    if contract_error is not None:
-        return contract_error
-    idempotency_key, key_error = _idempotency_key(http_request, request.request_id, "results")
+    try:
+        validate_results_contract(request, settings.progressive_response_v2_enabled)
+    except Exception as exc:
+        error_response = progressive_exception_response(exc, settings.search_idempotency_retry_after_seconds)
+        if error_response is None:
+            raise
+        return error_response
+
+    idempotency_key, key_error = resolve_idempotency_key(http_request, request.request_id, "results")
     if key_error is not None:
         return key_error
-    service = create_analysis_service()
+
     payload_hash, _ = canonical_payload_hash(request.model_dump(mode="json", by_alias=True))
+    service = create_analysis_service()
+    executor = ProgressiveSearchExecutor(http_request.app.state.search_idempotency_store)
     try:
         response_json = await _search_task_runner(http_request).run(
-            _execute_progressive,
-            http_request.app.state.search_idempotency_store,
-            idempotency_key,
-            "results",
-            payload_hash,
-            None,
-            partial(service.search_results, request),
-            settings.progressive_response_v2_enabled,
+            executor.execute,
+            idempotency_key=idempotency_key,
+            stage="results",
+            payload_hash=payload_hash,
+            image_hash=None,
+            operation=partial(service.search_results, request),
+            include_v2_fields=settings.progressive_response_v2_enabled,
         )
     except Exception as exc:
-        error_response = _idempotency_error_response(exc, settings.search_idempotency_retry_after_seconds)
+        error_response = progressive_exception_response(exc, settings.search_idempotency_retry_after_seconds)
         if error_response is None:
             raise
         return error_response
     return Response(content=response_json, media_type="application/json")
-
-
-def _execute_progressive(
-    store,
-    idempotency_key: str | None,
-    stage: str,
-    payload_hash: str,
-    image_hash: str | None,
-    operation: Callable[[], BaseModel],
-    include_v2_fields: bool,
-) -> str:
-    serialize = lambda value: _serialize_progressive_response(value, include_v2_fields)
-    if idempotency_key is None:
-        return serialize(operation())
-    if store is None:
-        raise IdempotencyStoreUnavailable("search idempotency Redis is not configured")
-    execution = IdempotencyCoordinator(store).execute(
-        idempotency_key=idempotency_key,
-        stage=stage,
-        payload_hash=payload_hash,
-        image_hash=image_hash,
-        operation=operation,
-        serialize=serialize,
-        cacheable=_cacheable_progressive_response,
-    )
-    if execution.response_json is None:
-        raise IdempotencyStoreUnavailable("idempotency execution returned no serialized response")
-    return execution.response_json
-
-
-def _serialize_progressive_response(response: BaseModel, include_v2_fields: bool) -> str:
-    exclude = None
-    if isinstance(response, InputPatternResponse) and not include_v2_fields:
-        exclude = {
-            "effective_search_options": True,
-            "effective_search_options_hash": True,
-            "search_context": {"context_schema_version", "effective_search_options_hash"},
-        }
-    return response.model_dump_json(by_alias=True, exclude=exclude)
-
-
-def _cacheable_progressive_response(response: BaseModel) -> bool:
-    return getattr(response, "status", None) in {
-        SearchStatus.OK,
-        SearchStatus.NOT_FOUND,
-        SearchStatus.NEEDS_CLARIFICATION,
-        SearchStatus.INVALID_REQUEST,
-    }
-
-
-def _idempotency_key(
-    request: Request,
-    request_id: str,
-    stage: str,
-) -> tuple[str | None, JSONResponse | None]:
-    value = request.headers.get("Idempotency-Key")
-    settings = request.app.state.settings
-    if not value:
-        if settings.search_idempotency_required:
-            return None, _error_response(
-                400,
-                "IDEMPOTENCY_KEY_REQUIRED",
-                "Idempotency-Key is required for progressive search requests.",
-            )
-        return None, None
-    expected = f"chart-search:{request_id}:{stage}"
-    if value != expected:
-        return None, _error_response(
-            400,
-            "INVALID_IDEMPOTENCY_KEY",
-            "Idempotency-Key does not match request_id and search stage.",
-        )
-    return value, None
-
-
-def _results_contract_error(request: SearchResultsRequest, enabled: bool) -> JSONResponse | None:
-    if not enabled:
-        return None
-    context = request.search_context
-    if context.feature_version != FEATURE_VERSION:
-        return _error_response(
-            409,
-            "FEATURE_VERSION_MISMATCH",
-            f"Unsupported feature version: expected={FEATURE_VERSION}, actual={context.feature_version}",
-        )
-    if context.context_schema_version != CONTEXT_SCHEMA_VERSION:
-        return _error_response(
-            409,
-            "CONTEXT_SCHEMA_VERSION_MISMATCH",
-            (
-                "Unsupported context schema version: "
-                f"expected={CONTEXT_SCHEMA_VERSION}, actual={context.context_schema_version}"
-            ),
-        )
-    actual_hash = canonical_json_hash(request.search_options.model_dump(mode="json", by_alias=True))
-    if not context.effective_search_options_hash or context.effective_search_options_hash != actual_hash:
-        return _error_response(
-            409,
-            "SEARCH_OPTIONS_MISMATCH",
-            "search_options do not match the effective options stored in search_context.",
-        )
-    return None
-
-
-def _idempotency_error_response(exc: Exception, retry_after_seconds: int) -> JSONResponse | None:
-    if isinstance(exc, IdempotencyRequestInProgress):
-        return _error_response(
-            409,
-            "REQUEST_IN_PROGRESS",
-            "The same search stage is already running.",
-            retry_after=retry_after_seconds,
-        )
-    if isinstance(exc, IdempotencyKeyReused):
-        return _error_response(
-            409,
-            "IDEMPOTENCY_KEY_REUSED",
-            "Idempotency-Key was already used with a different request payload.",
-        )
-    if isinstance(exc, (IdempotencyStoreUnavailable, IdempotencyCompletionLost)):
-        return _error_response(
-            503,
-            "IDEMPOTENCY_STORE_UNAVAILABLE",
-            "The search idempotency store is unavailable.",
-            retry_after=retry_after_seconds,
-        )
-    return None
-
-
-def _error_response(
-    status_code: int,
-    code: str,
-    message: str,
-    *,
-    retry_after: int | None = None,
-) -> JSONResponse:
-    headers = {"Retry-After": str(retry_after)} if retry_after is not None else None
-    return JSONResponse(
-        status_code=status_code,
-        content={"status": "error", "error": {"code": code, "message": message}},
-        headers=headers,
-    )
 
 
 def _search_task_runner(request: Request) -> SearchTaskRunner:

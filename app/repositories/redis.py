@@ -1,24 +1,45 @@
-from collections.abc import Iterator
-from contextlib import contextmanager
+from threading import Lock
 from typing import Any
 
 from app.core.config import Settings
 
 
-class RedisConnectionFactory:
+class RedisClient:
     def __init__(self, settings: Settings) -> None:
         if not settings.search_idempotency_redis_host:
             raise ValueError("search_idempotency_redis_host is required for Redis connections")
         self.settings = settings
+        self._client: Any | None = None
+        self._lock = Lock()
 
-    @contextmanager
-    def connect(self) -> Iterator[Any]:
+    def open(self) -> Any:
+        if self._client is not None:
+            return self._client
+        with self._lock:
+            if self._client is None:
+                self._client = self._create_client()
+        return self._client
+
+    def close(self) -> None:
+        with self._lock:
+            client, self._client = self._client, None
+        if client is not None:
+            client.close()
+
+    def eval(self, script: str, key_count: int, key: str, *args: str) -> Any:
+        return self.open().eval(script, key_count, key, *args)
+
+    @property
+    def raw_client(self) -> Any:
+        return self.open()
+
+    def _create_client(self) -> Any:
         try:
             from redis import Redis
         except ImportError as exc:
             raise RuntimeError("redis is required for Redis connections") from exc
 
-        client = Redis(
+        return Redis(
             host=self.settings.search_idempotency_redis_host,
             port=self.settings.search_idempotency_redis_port,
             password=self.settings.search_idempotency_redis_password,
@@ -28,7 +49,3 @@ class RedisConnectionFactory:
             ssl=self.settings.search_idempotency_redis_ssl_enabled,
             decode_responses=True,
         )
-        try:
-            yield client
-        finally:
-            client.close()

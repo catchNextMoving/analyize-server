@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -365,6 +366,16 @@ class ResultSet(BaseModel):
         ge=0,
     )
     results: list[ProgressiveSearchResult] = Field(default_factory=list)
+
+
+class ProgressiveErrorDetail(BaseModel):
+    code: str
+    message: str
+
+
+class ProgressiveErrorResponse(BaseModel):
+    status: Literal["error"] = "error"
+    error: ProgressiveErrorDetail
 
 
 class InputPatternResponse(BaseModel):

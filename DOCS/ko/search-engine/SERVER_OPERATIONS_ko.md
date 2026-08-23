@@ -218,6 +218,8 @@ http://127.0.0.1:8000/api/v1/health
 ## 10. 검색 멱등성 Redis 설정
 
 Progressive `/input-pattern`, `/results`의 멱등성은 Spring Session/SSE Redis와 분리된 검색 전용 Redis를 사용한다. 로컬 Docker Compose는 `127.0.0.1:6380`으로 게시하며 4GB `noeviction`, AOF 설정을 사용한다.
+각 Python 프로세스는 FastAPI lifespan 동안 하나의 Redis client와 connection pool을 생성하고 모든 멱등성 Lua 연산에서 재사용하며, 애플리케이션 종료 시 닫는다. claim, complete, release 명령마다 새 Redis client를 생성하고 닫지 않는다.
+
 
 ```dotenv
 SEARCH_IDEMPOTENCY_REDIS_HOST=127.0.0.1
