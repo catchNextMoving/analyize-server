@@ -196,6 +196,7 @@ class CountingInputPatternService:
 def _idempotent_client(monkeypatch, service: CountingInputPatternService, redis_client=None) -> TestClient:
     monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
     monkeypatch.setenv("SEARCH_IDEMPOTENCY_REQUIRED", "true")
+    monkeypatch.setenv("SEARCH_IDEMPOTENCY_REDIS_HOST", "redis.test")
     monkeypatch.setenv("PROGRESSIVE_RESPONSE_V2_ENABLED", "false")
     get_settings.cache_clear()
     monkeypatch.setattr(analysis_api, "create_analysis_service", lambda: service)
@@ -486,6 +487,7 @@ class CountingResultsService:
 def test_results_endpoint_reuses_completed_search_response(monkeypatch) -> None:
     monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
     monkeypatch.setenv("SEARCH_IDEMPOTENCY_REQUIRED", "true")
+    monkeypatch.setenv("SEARCH_IDEMPOTENCY_REDIS_HOST", "redis.test")
     monkeypatch.setenv("PROGRESSIVE_RESPONSE_V2_ENABLED", "false")
     get_settings.cache_clear()
     service = CountingResultsService()

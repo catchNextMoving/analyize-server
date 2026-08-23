@@ -2,7 +2,9 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from app.domain.enums import CandleInterval
+from app.domain.intervals import interval_duration
 from app.domain.models import Candle
+from app.external_io import RepositoryResultLimitExceeded
 from app.repositories.postgres import PostgresConnectionFactory
 
 
@@ -32,7 +34,7 @@ class InMemoryMarketDataRepository(MarketDataRepository):
         if end_time <= start_time:
             return []
 
-        step = _interval_step(interval)
+        step = interval_duration(interval)
         candle_count = _fixture_candle_count(start_time, end_time, step)
         return build_fixture_candles(
             symbol=symbol.upper(),
@@ -51,19 +53,6 @@ def _fixture_candle_count(start_time: datetime, end_time: datetime, step: timede
     if total_seconds <= 0 or step_seconds <= 0:
         return 0
     return max(1, min(1000, int(total_seconds // step_seconds)))
-
-
-def _interval_step(interval: CandleInterval) -> timedelta:
-    return {
-        CandleInterval.FIVE_MINUTES: timedelta(minutes=5),
-        CandleInterval.FIFTEEN_MINUTES: timedelta(minutes=15),
-        CandleInterval.THIRTY_MINUTES: timedelta(minutes=30),
-        CandleInterval.ONE_HOUR: timedelta(hours=1),
-        CandleInterval.FOUR_HOURS: timedelta(hours=4),
-        CandleInterval.ONE_DAY: timedelta(days=1),
-        CandleInterval.THREE_DAYS: timedelta(days=3),
-        CandleInterval.ONE_WEEK: timedelta(weeks=1),
-    }[interval]
 
 
 def build_fixture_candles(
@@ -152,9 +141,20 @@ class PostgresMarketDataRepository(MarketDataRepository):
                   and c.open_time >= %s
                   and c.open_time < %s
                 order by c.open_time
+                limit %s
                 """,
-                (symbol, interval.value, start_time, end_time),
+                (
+                    symbol,
+                    interval.value,
+                    start_time,
+                    end_time,
+                    self.connection_factory.settings.database_max_source_candles + 1,
+                ),
             ).fetchall()
+        if len(rows) > self.connection_factory.settings.database_max_source_candles:
+            raise RepositoryResultLimitExceeded(
+                "source candle query exceeded DATABASE_MAX_SOURCE_CANDLES"
+            )
         return [_row_to_candle(row) for row in rows]
 
 
