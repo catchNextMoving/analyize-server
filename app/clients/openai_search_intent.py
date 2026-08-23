@@ -1,9 +1,15 @@
 import json
+import logging
 from datetime import datetime
+from time import perf_counter
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from pydantic import ValidationError
+
+from app.clients.openai_client import OpenAIClient
 from app.domain.enums import WarningCode
+from app.external_io import ProviderError, ProviderInvalidResponse
 from app.features.chart_metadata import ExtractedChartMetadata
 from app.features.search_intent import (
     HeuristicSearchIntentResolver,
@@ -12,6 +18,9 @@ from app.features.search_intent import (
     resolution_from_payload,
 )
 from app.schemas.analysis import AnalysisSearchRequest, WarningMessage
+
+
+logger = logging.getLogger(__name__)
 
 
 SEARCH_INTENT_PROMPT = """\
@@ -63,6 +72,7 @@ class OpenAISearchIntentResolver(SearchIntentResolver):
         confidence_threshold: float = 0.65,
         default_timezone: str = "Asia/Seoul",
         fallback_resolver: SearchIntentResolver | None = None,
+        client: OpenAIClient | None = None,
     ) -> None:
         self.api_key = api_key
         self.model = model
@@ -70,6 +80,7 @@ class OpenAISearchIntentResolver(SearchIntentResolver):
         self.confidence_threshold = confidence_threshold
         self.default_timezone = _zoneinfo(default_timezone)
         self.fallback_resolver = fallback_resolver or HeuristicSearchIntentResolver()
+        self.client = client or OpenAIClient(api_key, timeout_seconds)
 
     def resolve(
         self,
@@ -79,9 +90,30 @@ class OpenAISearchIntentResolver(SearchIntentResolver):
         fallback = self.fallback_resolver.resolve(request, metadata)
         if not request.prompt_text:
             return fallback
+        started_at = perf_counter()
         try:
             payload = self._request_intent(fallback.request, fallback.metadata)
-        except Exception:
+            try:
+                resolved = resolution_from_payload(
+                    request=fallback.request,
+                    metadata=fallback.metadata,
+                    payload=payload,
+                    confidence_threshold=self.confidence_threshold,
+                )
+            except (ValidationError, ValueError, TypeError) as exc:
+                raise ProviderInvalidResponse(
+                    "OpenAI search intent response was invalid"
+                ) from exc
+        except ProviderError as exc:
+            logger.warning(
+                "OpenAI search intent interpretation failed",
+                extra={
+                    "request_id": request.request_id,
+                    "failure_stage": "openai_search_intent",
+                    "error_type": type(exc).__name__,
+                    "elapsed_ms": round((perf_counter() - started_at) * 1000),
+                },
+            )
             return SearchIntentResolution(
                 request=fallback.request,
                 metadata=fallback.metadata,
@@ -94,27 +126,18 @@ class OpenAISearchIntentResolver(SearchIntentResolver):
                 ],
             )
 
-        resolved = resolution_from_payload(
-            request=fallback.request,
-            metadata=fallback.metadata,
-            payload=payload,
-            confidence_threshold=self.confidence_threshold,
-        )
         return SearchIntentResolution(
             request=resolved.request,
             metadata=resolved.metadata,
             warnings=[*fallback.warnings, *resolved.warnings],
         )
-
     def _request_intent(
         self,
         request: AnalysisSearchRequest,
         metadata: ExtractedChartMetadata,
     ) -> dict[str, Any]:
-        from openai import OpenAI
-
-        client = OpenAI(api_key=self.api_key, timeout=self.timeout_seconds)
-        response = client.responses.create(
+        response = self.client.create_response(
+            timeout_seconds=self.timeout_seconds,
             model=self.model,
             input=[
                 {
@@ -125,22 +148,34 @@ class OpenAISearchIntentResolver(SearchIntentResolver):
                             "type": "input_text",
                             "text": json.dumps(
                                 {
-                                    "current_date": datetime.now(self.default_timezone).date().isoformat(),
+                                    "current_date": datetime.now(
+                                        self.default_timezone
+                                    ).date().isoformat(),
                                     "default_timezone": self.default_timezone.key,
                                     "prompt_text": request.prompt_text,
                                     "known_metadata": {
                                         "symbol": metadata.symbol,
-                                        "interval": metadata.interval.value if metadata.interval else None,
+                                        "interval": (
+                                            metadata.interval.value
+                                            if metadata.interval
+                                            else None
+                                        ),
                                         "date_range": (
                                             {
-                                                "start_time": metadata.date_range.start_time.isoformat(),
-                                                "end_time": metadata.date_range.end_time.isoformat(),
+                                                "start_time": (
+                                                    metadata.date_range.start_time.isoformat()
+                                                ),
+                                                "end_time": (
+                                                    metadata.date_range.end_time.isoformat()
+                                                ),
                                             }
                                             if metadata.date_range
                                             else None
                                         ),
                                     },
-                                    "current_search_options": request.search_options.model_dump(mode="json"),
+                                    "current_search_options": request.search_options.model_dump(
+                                        mode="json"
+                                    ),
                                 },
                                 ensure_ascii=False,
                             ),
@@ -159,8 +194,14 @@ class OpenAISearchIntentResolver(SearchIntentResolver):
         )
         output_text = getattr(response, "output_text", None)
         if not output_text:
-            raise ValueError("OpenAI response did not include output_text")
-        return json.loads(output_text)
+            raise ProviderInvalidResponse("OpenAI response did not include output_text")
+        try:
+            payload = json.loads(output_text)
+        except json.JSONDecodeError as exc:
+            raise ProviderInvalidResponse("OpenAI response was not valid JSON") from exc
+        if not isinstance(payload, dict):
+            raise ProviderInvalidResponse("OpenAI response must be a JSON object")
+        return payload
 
 
 def _search_intent_schema() -> dict[str, Any]:

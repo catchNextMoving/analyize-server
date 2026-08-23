@@ -29,8 +29,8 @@ def test_metadata_from_payload_parses_structured_output() -> None:
     assert metadata.exchange == "Binance"
     assert metadata.interval == "1h"
     assert metadata.date_range is not None
-    assert metadata.date_range.start_time.isoformat() == "2024-01-01T09:00:00+09:00"
-    assert metadata.date_range.end_time.isoformat() == "2024-01-03T09:00:00+09:00"
+    assert metadata.date_range.start_time.isoformat() == "2024-01-01T00:00:00+00:00"
+    assert metadata.date_range.end_time.isoformat() == "2024-01-03T00:00:00+00:00"
     assert metadata.chart_type == "candlestick"
     assert metadata.confidence == 0.92
     assert metadata.uncertain_fields == ("exchange",)

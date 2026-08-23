@@ -6,8 +6,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.analysis import router as analysis_router
 from app.api.analysis import searches_router
 from app.api.health import router as health_router
+from app.clients.openai_client import OpenAIClient
 from app.core.concurrency import SearchTaskRunner
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
 from app.repositories.idempotency import RedisIdempotencyStore
 from app.repositories.redis import RedisClient
 
@@ -15,13 +16,28 @@ from app.repositories.redis import RedisClient
 @asynccontextmanager
 async def _lifespan(app: FastAPI):
     redis_client = app.state.search_idempotency_redis_client
+    openai_client = app.state.openai_client
     if redis_client is not None:
         redis_client.open()
+    if openai_client is not None:
+        openai_client.open()
     try:
         yield
     finally:
+        if openai_client is not None:
+            openai_client.close()
         if redis_client is not None:
             redis_client.close()
+
+
+def _uses_openai(settings: Settings) -> bool:
+    return bool(
+        settings.openai_api_key
+        and (
+            settings.metadata_extractor_backend in {"hybrid", "openai"}
+            or settings.search_intent_resolver_backend == "openai"
+        )
+    )
 
 
 def create_app() -> FastAPI:
@@ -36,6 +52,13 @@ def create_app() -> FastAPI:
     )
     app.state.search_task_runner = SearchTaskRunner(settings.search_max_concurrency)
     app.state.settings = settings
+    app.state.openai_client = None
+    if _uses_openai(settings):
+        assert settings.openai_api_key is not None
+        app.state.openai_client = OpenAIClient(
+            settings.openai_api_key,
+            settings.openai_request_timeout_seconds,
+        )
     app.state.search_idempotency_redis_client = None
     app.state.search_idempotency_store = None
     if settings.search_idempotency_redis_host:

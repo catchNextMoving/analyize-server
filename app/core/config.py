@@ -2,9 +2,21 @@ import os
 import re
 from dataclasses import dataclass, field
 from functools import lru_cache
+from math import isfinite
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from dotenv import dotenv_values
+
+
+SEARCH_OPERATION_SLA_SECONDS = 60
+MAX_SOURCE_CANDLES = 3000
+MAX_IMAGE_BYTES = 8 * 1024 * 1024
+MAX_IMAGE_PIXELS = 12_000_000
+MAX_IMAGE_DIMENSION = 4096
+_SEARCH_REPOSITORY_BACKENDS = frozenset({"auto", "memory", "postgres"})
+_METADATA_EXTRACTOR_BACKENDS = frozenset({"heuristic", "local_ocr", "hybrid", "openai"})
+_SEARCH_INTENT_RESOLVER_BACKENDS = frozenset({"heuristic", "openai"})
 
 
 @dataclass(frozen=True)
@@ -12,20 +24,25 @@ class Settings:
     app_name: str = "Catch Next Moving API"
     app_env: str = "local"
     api_prefix: str = "/api/v1"
-    cors_origins: list[str] = field(default_factory=lambda: ["http://localhost:3000"])
-    database_url: str | None = None
-    database_username: str | None = None
-    database_password: str | None = None
+    cors_origins: tuple[str, ...] = ("http://localhost:3000",)
+    database_url: str | None = field(default=None, repr=False)
+    database_username: str | None = field(default=None, repr=False)
+    database_password: str | None = field(default=None, repr=False)
     database_connect_timeout_seconds: int = 5
+    database_statement_timeout_seconds: int = 20
+    database_max_source_candles: int = MAX_SOURCE_CANDLES
+    search_max_image_bytes: int = MAX_IMAGE_BYTES
+    search_max_image_pixels: int = MAX_IMAGE_PIXELS
+    search_max_image_dimension: int = MAX_IMAGE_DIMENSION
     search_idempotency_redis_host: str | None = None
     search_idempotency_redis_port: int = 6380
-    search_idempotency_redis_password: str | None = None
+    search_idempotency_redis_password: str | None = field(default=None, repr=False)
     search_idempotency_redis_database: int = 0
     search_idempotency_redis_connect_timeout_seconds: float = 2.0
     search_idempotency_redis_command_timeout_seconds: float = 2.0
     search_idempotency_redis_ssl_enabled: bool = False
     search_idempotency_redis_key_prefix: str = "weasel:chart-search:idempotency"
-    search_idempotency_in_progress_ttl_seconds: int = 60
+    search_idempotency_in_progress_ttl_seconds: int = SEARCH_OPERATION_SLA_SECONDS
     search_idempotency_completed_ttl_seconds: int = 3600
     search_idempotency_retry_after_seconds: int = 5
     search_idempotency_required: bool = False
@@ -34,7 +51,7 @@ class Settings:
     search_max_concurrency: int = 4
     metadata_extractor_backend: str = "local_ocr"
     search_intent_resolver_backend: str = "heuristic"
-    openai_api_key: str | None = None
+    openai_api_key: str | None = field(default=None, repr=False)
     openai_metadata_model: str = "gpt-5.5"
     openai_intent_model: str = "gpt-5.5"
     openai_request_timeout_seconds: int = 20
@@ -42,22 +59,289 @@ class Settings:
     db_min_coverage_ratio: float = 0.7
     db_start_tolerance_intervals: int = 2
 
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "app_name", self.app_name.strip())
+        object.__setattr__(self, "app_env", self.app_env.strip().lower())
+        object.__setattr__(self, "api_prefix", self.api_prefix.strip())
+        object.__setattr__(
+            self,
+            "cors_origins",
+            tuple(origin.strip() for origin in self.cors_origins),
+        )
+        object.__setattr__(self, "database_url", _optional_text(self.database_url))
+        object.__setattr__(self, "database_username", _optional_text(self.database_username))
+        object.__setattr__(self, "database_password", _optional_text(self.database_password))
+        object.__setattr__(
+            self,
+            "search_idempotency_redis_host",
+            _optional_text(self.search_idempotency_redis_host),
+        )
+        object.__setattr__(
+            self,
+            "search_idempotency_redis_password",
+            _optional_text(self.search_idempotency_redis_password),
+        )
+        object.__setattr__(self, "openai_api_key", _optional_text(self.openai_api_key))
+        object.__setattr__(self, "openai_metadata_model", self.openai_metadata_model.strip())
+        object.__setattr__(self, "openai_intent_model", self.openai_intent_model.strip())
+        object.__setattr__(
+            self,
+            "search_idempotency_redis_key_prefix",
+            self.search_idempotency_redis_key_prefix.strip(),
+        )
+        object.__setattr__(
+            self,
+            "search_repository_backend",
+            self.search_repository_backend.strip().lower(),
+        )
+        object.__setattr__(
+            self,
+            "metadata_extractor_backend",
+            self.metadata_extractor_backend.strip().lower(),
+        )
+        object.__setattr__(
+            self,
+            "search_intent_resolver_backend",
+            self.search_intent_resolver_backend.strip().lower(),
+        )
+        object.__setattr__(
+            self,
+            "openai_metadata_timezone",
+            self.openai_metadata_timezone.strip(),
+        )
 
-def _csv_env(name: str, default: list[str]) -> list[str]:
+        if not self.app_name:
+            raise ValueError("APP_NAME must not be empty")
+        if not self.app_env:
+            raise ValueError("APP_ENV must not be empty")
+        if (
+            not self.api_prefix.startswith("/")
+            or self.api_prefix == "/"
+            or self.api_prefix.endswith("/")
+            or "//" in self.api_prefix
+        ):
+            raise ValueError("API_PREFIX must start with '/' and must not end with '/'")
+        if any(not origin.strip() for origin in self.cors_origins):
+            raise ValueError("CORS_ORIGINS must not contain empty origins")
+
+        _validate_choice(
+            "SEARCH_REPOSITORY_BACKEND",
+            self.search_repository_backend,
+            _SEARCH_REPOSITORY_BACKENDS,
+        )
+        _validate_choice(
+            "METADATA_EXTRACTOR_BACKEND",
+            self.metadata_extractor_backend,
+            _METADATA_EXTRACTOR_BACKENDS,
+        )
+        _validate_choice(
+            "SEARCH_INTENT_RESOLVER_BACKEND",
+            self.search_intent_resolver_backend,
+            _SEARCH_INTENT_RESOLVER_BACKENDS,
+        )
+
+        if self.search_repository_backend == "postgres" and not self.database_url:
+            raise ValueError(
+                "SEARCH_DATABASE_URL or DATABASE_URL is required for the postgres backend"
+            )
+        if (
+            self.app_env in {"prod", "production"}
+            and self.search_repository_backend == "auto"
+            and not self.database_url
+        ):
+            raise ValueError(
+                "SEARCH_DATABASE_URL or DATABASE_URL is required when "
+                "SEARCH_REPOSITORY_BACKEND=auto in production"
+            )
+        if self.search_idempotency_redis_host and not self.search_idempotency_redis_key_prefix:
+            raise ValueError(
+                "SEARCH_IDEMPOTENCY_REDIS_KEY_PREFIX must not be empty when Redis is configured"
+            )
+        if self.search_idempotency_required and not self.search_idempotency_redis_host:
+            raise ValueError(
+                "SEARCH_IDEMPOTENCY_REDIS_HOST is required when SEARCH_IDEMPOTENCY_REQUIRED=true"
+            )
+        if self.metadata_extractor_backend == "openai" and not self.openai_api_key:
+            raise ValueError("OPENAI_API_KEY is required when METADATA_EXTRACTOR_BACKEND=openai")
+        if self.search_intent_resolver_backend == "openai" and not self.openai_api_key:
+            raise ValueError(
+                "OPENAI_API_KEY is required when SEARCH_INTENT_RESOLVER_BACKEND=openai"
+            )
+        if (
+            self.metadata_extractor_backend == "openai"
+            or (self.metadata_extractor_backend == "hybrid" and self.openai_api_key)
+        ) and not self.openai_metadata_model.strip():
+            raise ValueError(
+                "OPENAI_METADATA_MODEL must not be empty for the active metadata backend"
+            )
+        if self.search_intent_resolver_backend == "openai" and not self.openai_intent_model.strip():
+            raise ValueError("OPENAI_INTENT_MODEL must not be empty for the active intent backend")
+
+        try:
+            ZoneInfo(self.openai_metadata_timezone)
+        except ZoneInfoNotFoundError as exc:
+            raise ValueError(
+                "OPENAI_METADATA_TIMEZONE must be a valid IANA timezone: "
+                f"{self.openai_metadata_timezone}"
+            ) from exc
+
+        _require_int_between(
+            "DATABASE_CONNECT_TIMEOUT_SECONDS",
+            self.database_connect_timeout_seconds,
+            1,
+            SEARCH_OPERATION_SLA_SECONDS - 1,
+        )
+        _require_int_between(
+            "DATABASE_STATEMENT_TIMEOUT_SECONDS",
+            self.database_statement_timeout_seconds,
+            1,
+            SEARCH_OPERATION_SLA_SECONDS - 1,
+        )
+        _require_int_between(
+            "DATABASE_MAX_SOURCE_CANDLES",
+            self.database_max_source_candles,
+            144,
+            MAX_SOURCE_CANDLES,
+        )
+        _require_int_between(
+            "SEARCH_MAX_IMAGE_BYTES",
+            self.search_max_image_bytes,
+            1,
+            MAX_IMAGE_BYTES,
+        )
+        _require_int_between(
+            "SEARCH_MAX_IMAGE_PIXELS",
+            self.search_max_image_pixels,
+            1,
+            MAX_IMAGE_PIXELS,
+        )
+        _require_int_between(
+            "SEARCH_MAX_IMAGE_DIMENSION",
+            self.search_max_image_dimension,
+            1,
+            MAX_IMAGE_DIMENSION,
+        )
+        _require_int_between(
+            "SEARCH_IDEMPOTENCY_REDIS_PORT",
+            self.search_idempotency_redis_port,
+            1,
+            65535,
+        )
+        _require_int_at_least(
+            "SEARCH_IDEMPOTENCY_REDIS_DATABASE",
+            self.search_idempotency_redis_database,
+            0,
+        )
+        _require_finite_range(
+            "SEARCH_IDEMPOTENCY_REDIS_CONNECT_TIMEOUT",
+            self.search_idempotency_redis_connect_timeout_seconds,
+            0.001,
+            SEARCH_OPERATION_SLA_SECONDS - 1,
+        )
+        _require_finite_range(
+            "SEARCH_IDEMPOTENCY_REDIS_COMMAND_TIMEOUT",
+            self.search_idempotency_redis_command_timeout_seconds,
+            0.001,
+            SEARCH_OPERATION_SLA_SECONDS - 1,
+        )
+        _require_int_at_least(
+            "SEARCH_IDEMPOTENCY_IN_PROGRESS_TTL_SECONDS",
+            self.search_idempotency_in_progress_ttl_seconds,
+            SEARCH_OPERATION_SLA_SECONDS,
+        )
+        _require_int_at_least(
+            "SEARCH_IDEMPOTENCY_COMPLETED_TTL_SECONDS",
+            self.search_idempotency_completed_ttl_seconds,
+            1,
+        )
+        _require_int_at_least(
+            "SEARCH_IDEMPOTENCY_RETRY_AFTER_SECONDS",
+            self.search_idempotency_retry_after_seconds,
+            1,
+        )
+        if (
+            self.search_idempotency_retry_after_seconds
+            >= self.search_idempotency_in_progress_ttl_seconds
+        ):
+            raise ValueError(
+                "SEARCH_IDEMPOTENCY_RETRY_AFTER_SECONDS must be less than "
+                "SEARCH_IDEMPOTENCY_IN_PROGRESS_TTL_SECONDS"
+            )
+        _require_int_at_least("SEARCH_MAX_CONCURRENCY", self.search_max_concurrency, 1)
+        _require_int_between(
+            "OPENAI_REQUEST_TIMEOUT_SECONDS",
+            self.openai_request_timeout_seconds,
+            1,
+            SEARCH_OPERATION_SLA_SECONDS - 1,
+        )
+        _require_finite_range(
+            "DB_MIN_COVERAGE_RATIO",
+            self.db_min_coverage_ratio,
+            0.0,
+            1.0,
+        )
+        _require_int_at_least(
+            "DB_START_TOLERANCE_INTERVALS",
+            self.db_start_tolerance_intervals,
+            0,
+        )
+
+
+def _optional_text(value: str | None) -> str | None:
+    if value is None:
+        return None
+    normalized = value.strip()
+    return normalized or None
+
+
+def _validate_choice(name: str, value: str, allowed: frozenset[str]) -> None:
+    if value not in allowed:
+        choices = ", ".join(sorted(allowed))
+        raise ValueError(f"{name} must be one of: {choices}")
+
+
+def _require_int_at_least(name: str, value: int, minimum: int) -> None:
+    if value < minimum:
+        raise ValueError(f"{name} must be greater than or equal to {minimum}")
+
+
+def _require_int_between(name: str, value: int, minimum: int, maximum: int) -> None:
+    if not minimum <= value <= maximum:
+        raise ValueError(f"{name} must be between {minimum} and {maximum}")
+
+
+
+def _require_finite_range(name: str, value: float, minimum: float, maximum: float) -> None:
+    if not isfinite(value):
+        raise ValueError(f"{name} must be finite")
+    if value < minimum:
+        raise ValueError(f"{name} must be greater than or equal to {minimum}")
+    if value > maximum:
+        raise ValueError(f"{name} must be less than or equal to {maximum}")
+
+
+def _csv_env(name: str, default: tuple[str, ...]) -> tuple[str, ...]:
     value = _env(name)
-    if not value:
+    if value is None:
         return default
-    return [item.strip() for item in value.split(",") if item.strip()]
+    return tuple(item.strip() for item in value.split(",") if item.strip())
 
 
-def _int_env(name: str, default: str, min_value: int | None = None) -> int:
+def _int_env(
+    name: str,
+    default: str,
+    min_value: int | None = None,
+    max_value: int | None = None,
+) -> int:
     raw_value = _env(name, default)
     try:
-        value = int(raw_value or default)
-    except ValueError as exc:
+        value = int(raw_value)
+    except (TypeError, ValueError) as exc:
         raise ValueError(f"{name} must be an integer") from exc
     if min_value is not None and value < min_value:
         raise ValueError(f"{name} must be greater than or equal to {min_value}")
+    if max_value is not None and value > max_value:
+        raise ValueError(f"{name} must be less than or equal to {max_value}")
     return value
 
 
@@ -69,9 +353,11 @@ def _float_env(
 ) -> float:
     raw_value = _env(name, default)
     try:
-        value = float(raw_value or default)
-    except ValueError as exc:
+        value = float(raw_value)
+    except (TypeError, ValueError) as exc:
         raise ValueError(f"{name} must be a number") from exc
+    if not isfinite(value):
+        raise ValueError(f"{name} must be finite")
     if min_value is not None and value < min_value:
         raise ValueError(f"{name} must be greater than or equal to {min_value}")
     if max_value is not None and value > max_value:
@@ -80,17 +366,19 @@ def _float_env(
 
 
 def _bool_env(name: str, default: str = "false") -> bool:
-    raw_value = (_env(name, default) or default).strip().lower()
-    if raw_value in {"true", "1", "yes", "on"}:
+    raw_value = _env(name, default)
+    normalized = raw_value.strip().lower() if raw_value is not None else ""
+    if normalized in {"true", "1", "yes", "on"}:
         return True
-    if raw_value in {"false", "0", "no", "off"}:
+    if normalized in {"false", "0", "no", "off"}:
         return False
     raise ValueError(f"{name} must be a boolean")
 
 
 def _duration_seconds_env(name: str, default: str, min_value: float = 0.0) -> float:
-    raw_value = (_env(name, default) or default).strip().lower()
-    match = re.fullmatch(r"(\d+(?:\.\d+)?)(ms|s|m)?", raw_value)
+    raw_value = _env(name, default)
+    normalized = raw_value.strip().lower() if raw_value is not None else ""
+    match = re.fullmatch(r"(\d+(?:\.\d+)?)(ms|s|m)?", normalized)
     if not match:
         raise ValueError(f"{name} must be a duration such as 500ms, 2s, or 1m")
     value = float(match.group(1))
@@ -104,32 +392,79 @@ def _duration_seconds_env(name: str, default: str, min_value: float = 0.0) -> fl
 @lru_cache
 def get_settings() -> Settings:
     app_env = _env("APP_ENV", "local")
+    metadata_model = _env("OPENAI_METADATA_MODEL", "gpt-5.5")
     return Settings(
         app_name=_env("APP_NAME", "Catch Next Moving API"),
         app_env=app_env,
         api_prefix=_env("API_PREFIX", "/api/v1"),
-        cors_origins=_csv_env("CORS_ORIGINS", ["http://localhost:3000"]),
+        cors_origins=_csv_env("CORS_ORIGINS", ("http://localhost:3000",)),
         database_url=_database_url(app_env),
         database_username=_database_username(app_env),
         database_password=_database_password(app_env),
-        database_connect_timeout_seconds=_int_env("DATABASE_CONNECT_TIMEOUT_SECONDS", "5", min_value=1),
-        search_idempotency_redis_host=_env("SEARCH_IDEMPOTENCY_REDIS_HOST"),
-        search_idempotency_redis_port=_int_env("SEARCH_IDEMPOTENCY_REDIS_PORT", "6380", min_value=1),
-        search_idempotency_redis_password=_env("SEARCH_IDEMPOTENCY_REDIS_PASSWORD"),
-        search_idempotency_redis_database=_int_env("SEARCH_IDEMPOTENCY_REDIS_DATABASE", "0", min_value=0),
+        database_connect_timeout_seconds=_int_env(
+            "DATABASE_CONNECT_TIMEOUT_SECONDS",
+            "5",
+            min_value=1,
+            max_value=SEARCH_OPERATION_SLA_SECONDS - 1
+        ),
+        database_statement_timeout_seconds=_int_env(
+            "DATABASE_STATEMENT_TIMEOUT_SECONDS",
+            "20",
+            min_value=1,
+            max_value=SEARCH_OPERATION_SLA_SECONDS - 1,
+        ),
+        database_max_source_candles=_int_env(
+            "DATABASE_MAX_SOURCE_CANDLES",
+            str(MAX_SOURCE_CANDLES),
+            min_value=144,
+            max_value=MAX_SOURCE_CANDLES
+        ),
+        search_max_image_bytes=_int_env(
+            "SEARCH_MAX_IMAGE_BYTES",
+            str(MAX_IMAGE_BYTES),
+            min_value=1,
+            max_value=MAX_IMAGE_BYTES,
+        ),
+        search_max_image_pixels=_int_env(
+            "SEARCH_MAX_IMAGE_PIXELS",
+            str(MAX_IMAGE_PIXELS),
+            min_value=1,
+            max_value=MAX_IMAGE_PIXELS,
+        ),
+        search_max_image_dimension=_int_env(
+            "SEARCH_MAX_IMAGE_DIMENSION",
+            str(MAX_IMAGE_DIMENSION),
+            min_value=1,
+            max_value=MAX_IMAGE_DIMENSION,
+        ),
+        search_idempotency_redis_host=_optional_env("SEARCH_IDEMPOTENCY_REDIS_HOST"),
+        search_idempotency_redis_port=_int_env(
+            "SEARCH_IDEMPOTENCY_REDIS_PORT",
+            "6380",
+            min_value=1,
+            max_value=65535,
+        ),
+        search_idempotency_redis_password=_optional_env("SEARCH_IDEMPOTENCY_REDIS_PASSWORD"),
+        search_idempotency_redis_database=_int_env(
+            "SEARCH_IDEMPOTENCY_REDIS_DATABASE", "0", min_value=0
+        ),
         search_idempotency_redis_connect_timeout_seconds=_duration_seconds_env(
             "SEARCH_IDEMPOTENCY_REDIS_CONNECT_TIMEOUT", "2s", min_value=0.001
         ),
         search_idempotency_redis_command_timeout_seconds=_duration_seconds_env(
             "SEARCH_IDEMPOTENCY_REDIS_COMMAND_TIMEOUT", "2s", min_value=0.001
         ),
-        search_idempotency_redis_ssl_enabled=_bool_env("SEARCH_IDEMPOTENCY_REDIS_SSL_ENABLED", "false"),
+        search_idempotency_redis_ssl_enabled=_bool_env(
+            "SEARCH_IDEMPOTENCY_REDIS_SSL_ENABLED", "false"
+        ),
         search_idempotency_redis_key_prefix=_env(
             "SEARCH_IDEMPOTENCY_REDIS_KEY_PREFIX",
             "weasel:chart-search:idempotency",
         ),
         search_idempotency_in_progress_ttl_seconds=_int_env(
-            "SEARCH_IDEMPOTENCY_IN_PROGRESS_TTL_SECONDS", "60", min_value=1
+            "SEARCH_IDEMPOTENCY_IN_PROGRESS_TTL_SECONDS",
+            str(SEARCH_OPERATION_SLA_SECONDS),
+            min_value=SEARCH_OPERATION_SLA_SECONDS,
         ),
         search_idempotency_completed_ttl_seconds=_int_env(
             "SEARCH_IDEMPOTENCY_COMPLETED_TTL_SECONDS", "3600", min_value=1
@@ -143,57 +478,102 @@ def get_settings() -> Settings:
         search_max_concurrency=_int_env("SEARCH_MAX_CONCURRENCY", "4", min_value=1),
         metadata_extractor_backend=_env("METADATA_EXTRACTOR_BACKEND", "local_ocr"),
         search_intent_resolver_backend=_env("SEARCH_INTENT_RESOLVER_BACKEND", "heuristic"),
-        openai_api_key=_env("OPENAI_API_KEY"),
-        openai_metadata_model=_env("OPENAI_METADATA_MODEL", "gpt-5.5"),
-        openai_intent_model=_env("OPENAI_INTENT_MODEL", _env("OPENAI_METADATA_MODEL", "gpt-5.5") or "gpt-5.5"),
-        openai_request_timeout_seconds=_int_env("OPENAI_REQUEST_TIMEOUT_SECONDS", "20", min_value=1),
+        openai_api_key=_optional_env("OPENAI_API_KEY"),
+        openai_metadata_model=metadata_model,
+        openai_intent_model=_env("OPENAI_INTENT_MODEL", metadata_model),
+        openai_request_timeout_seconds=_int_env(
+            "OPENAI_REQUEST_TIMEOUT_SECONDS",
+            "20",
+            min_value=1,
+            max_value=SEARCH_OPERATION_SLA_SECONDS - 1,
+        ),
         openai_metadata_timezone=_env("OPENAI_METADATA_TIMEZONE", "Asia/Seoul"),
-        db_min_coverage_ratio=_float_env("DB_MIN_COVERAGE_RATIO", "0.7", min_value=0.0, max_value=1.0),
+        db_min_coverage_ratio=_float_env(
+            "DB_MIN_COVERAGE_RATIO", "0.7", min_value=0.0, max_value=1.0
+        ),
         db_start_tolerance_intervals=_int_env("DB_START_TOLERANCE_INTERVALS", "2", min_value=0),
     )
 
 
+_clear_cached_settings = get_settings.cache_clear
+
+
+def clear_settings_cache() -> None:
+    _clear_cached_settings()
+    file_cache_clear = getattr(_file_env_values, "cache_clear", None)
+    if file_cache_clear is not None:
+        file_cache_clear()
+
+
+get_settings.cache_clear = clear_settings_cache  # type: ignore[attr-defined]
+
+
 def _database_url(app_env: str) -> str | None:
-    explicit = _env("SEARCH_DATABASE_URL") or _env("DATABASE_URL")
-    if explicit:
-        return _normalize_database_url(explicit)
-    if app_env == "prod":
-        value = _env("DB_PROD_URL")
-    else:
-        value = _env("DB_LOCAL_URL") or _env("TEST_DB_URL")
+    names = (
+        ("SEARCH_DATABASE_URL", "DATABASE_URL", "DB_PROD_URL")
+        if app_env.strip().lower() in {"prod", "production"}
+        else ("SEARCH_DATABASE_URL", "DATABASE_URL", "DB_LOCAL_URL", "TEST_DB_URL")
+    )
+    value = _first_env(*names)
     return _normalize_database_url(value) if value else None
 
 
 def _database_username(app_env: str) -> str | None:
-    return (
-        _env("SEARCH_DATABASE_USERNAME")
-        or _env("DATABASE_USERNAME")
-        or (_env("DB_PROD_USERNAME") if app_env == "prod" else _env("DB_LOCAL_USERNAME"))
-        or _env("TEST_DB_USERNAME")
+    names = (
+        ("SEARCH_DATABASE_USERNAME", "DATABASE_USERNAME", "DB_PROD_USERNAME", "TEST_DB_USERNAME")
+        if app_env.strip().lower() in {"prod", "production"}
+        else (
+            "SEARCH_DATABASE_USERNAME",
+            "DATABASE_USERNAME",
+            "DB_LOCAL_USERNAME",
+            "TEST_DB_USERNAME",
+        )
     )
+    return _first_env(*names)
 
 
 def _database_password(app_env: str) -> str | None:
-    return (
-        _env("SEARCH_DATABASE_PASSWORD")
-        or _env("DATABASE_PASSWORD")
-        or (_env("DB_PROD_PASSWORD") if app_env == "prod" else _env("DB_LOCAL_PASSWORD"))
-        or _env("TEST_DB_PASSWORD")
+    names = (
+        ("SEARCH_DATABASE_PASSWORD", "DATABASE_PASSWORD", "DB_PROD_PASSWORD", "TEST_DB_PASSWORD")
+        if app_env.strip().lower() in {"prod", "production"}
+        else (
+            "SEARCH_DATABASE_PASSWORD",
+            "DATABASE_PASSWORD",
+            "DB_LOCAL_PASSWORD",
+            "TEST_DB_PASSWORD",
+        )
     )
+    return _first_env(*names)
+
+
+def _first_env(*names: str) -> str | None:
+    for name in names:
+        value = _env(name)
+        if value is not None:
+            return _optional_text(value)
+    return None
+
+
+def _optional_env(name: str) -> str | None:
+    return _optional_text(_env(name))
 
 
 def _normalize_database_url(value: str) -> str:
-    if value.startswith("jdbc:"):
-        return value.removeprefix("jdbc:")
-    return value
+    normalized = value.strip()
+    if normalized.startswith("jdbc:"):
+        return normalized.removeprefix("jdbc:")
+    return normalized
 
 
 @lru_cache
 def _file_env_values() -> dict[str, str]:
     root = Path(__file__).resolve().parents[2]
     base_values = _read_env_file(root / ".env")
-    app_env = os.getenv("APP_ENV") or base_values.get("APP_ENV") or "local"
-    profile_values = _read_env_file(root / f".env.{app_env}")
+    if "APP_ENV" in os.environ:
+        app_env = os.environ["APP_ENV"]
+    else:
+        app_env = base_values.get("APP_ENV") or "local"
+    profile_values = _read_env_file(root / f".env.{app_env}") if app_env else {}
     return {**base_values, **profile_values}
 
 
@@ -208,4 +588,6 @@ def _read_env_file(path: Path) -> dict[str, str]:
 
 
 def _env(name: str, default: str | None = None) -> str | None:
-    return os.getenv(name) or _file_env_values().get(name) or default
+    if name in os.environ:
+        return os.environ[name]
+    return _file_env_values().get(name, default)
