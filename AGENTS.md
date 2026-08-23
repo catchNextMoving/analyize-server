@@ -1,5 +1,12 @@
 # Repository Working Agreement
 
+## Branches
+
+1. Before changing files, create or switch to a dedicated branch for the work unless the current branch is already appropriately scoped.
+2. Use a conventional development prefix that describes the change, such as `feat/`, `fix/`, `refactor/`, `docs/`, `test/`, or `chore/`.
+3. Do not use an agent, tool, or vendor name such as `codex/` as the branch prefix.
+4. Keep the remainder of the branch name concise, descriptive, and kebab-cased.
+
 ## Pull Requests
 
 When a user requests a pull request:
