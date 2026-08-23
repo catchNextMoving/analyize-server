@@ -1,18 +1,18 @@
-# Repository Working Agreement
+# 저장소 작업 규칙
 
-## Branches
+## 브랜치
 
-1. Before changing files, create or switch to a dedicated branch for the work unless the current branch is already appropriately scoped.
-2. Use a conventional development prefix that describes the change, such as `feat/`, `fix/`, `refactor/`, `docs/`, `test/`, or `chore/`.
-3. Do not use an agent, tool, or vendor name such as `codex/` as the branch prefix.
-4. Keep the remainder of the branch name concise, descriptive, and kebab-cased.
+1. 파일을 변경하기 전에 현재 브랜치가 작업 범위에 적합한 경우를 제외하고, 해당 작업을 위한 전용 브랜치를 생성하거나 전환한다.
+2. 브랜치 접두사는 변경 성격을 나타내는 `feat/`, `fix/`, `refactor/`, `docs/`, `test/`, `chore/` 등의 보편적인 영문 접두사를 사용한다.
+3. `codex/`처럼 에이전트, 도구 또는 공급자 이름을 브랜치 접두사로 사용하지 않는다.
+4. 영문 접두사 뒤의 브랜치 주제는 간결하고 구체적인 한국어로 작성하며, 단어는 하이픈으로 구분한다. 예: `feat/점진적-검색-멱등성`.
 
-## Pull Requests
+## 풀 리퀘스트
 
-When a user requests a pull request:
+사용자가 풀 리퀘스트 생성을 요청하면 다음 절차를 따른다.
 
-1. Review all in-scope branch changes and identify every related document, including API contracts, architecture or pipeline descriptions, implementation plans, and operational guides.
-2. Verify that those documents describe the current behavior and public contract. Do not assume documentation is current merely because documentation was changed earlier on the branch.
-3. If code and documentation are out of sync, update the affected documents before committing. Keep equivalent Korean and English documents synchronized when both exist.
-4. Run the relevant tests and final diff checks after the documentation update.
-5. Commit the completed code, tests, and documentation, then push the branch and create the pull request. Do not create the pull request while a known documentation mismatch remains.
+1. 브랜치의 작업 범위에 포함되는 모든 변경을 검토하고 API 계약, 아키텍처 또는 파이프라인 설명, 구현 계획, 운영 가이드 등 관련 문서를 모두 확인한다.
+2. 해당 문서가 현재 동작과 공개 계약을 정확히 설명하는지 검증한다. 같은 브랜치에서 문서가 이미 변경됐다는 이유만으로 최신 상태라고 가정하지 않는다.
+3. 코드와 문서가 일치하지 않으면 커밋 전에 관련 문서를 갱신한다. 동일한 한국어·영어 문서가 모두 존재하면 두 문서를 서로 동기화한다.
+4. 문서 갱신 후 관련 테스트와 최종 diff 검사를 실행한다.
+5. 완성된 코드, 테스트, 문서를 커밋하고 브랜치를 푸시한 다음 풀 리퀘스트를 생성한다. 알려진 문서 불일치가 남아 있는 상태에서는 풀 리퀘스트를 생성하지 않는다.
