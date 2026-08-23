@@ -268,6 +268,16 @@ class SearchContext(BaseModel):
     window_size: int = Field(serialization_alias="windowSize", validation_alias="windowSize")
     distance_metric: DistanceMetric = Field(serialization_alias="distanceMetric", validation_alias="distanceMetric")
     feature_version: str = Field(serialization_alias="featureVersion", validation_alias="featureVersion")
+    context_schema_version: str | None = Field(
+        default=None,
+        serialization_alias="contextSchemaVersion",
+        validation_alias="contextSchemaVersion",
+    )
+    effective_search_options_hash: str | None = Field(
+        default=None,
+        serialization_alias="effectiveSearchOptionsHash",
+        validation_alias="effectiveSearchOptionsHash",
+    )
     feature_vector: list[float] = Field(serialization_alias="featureVector", validation_alias="featureVector")
     source_chart: SourceChart | None = Field(
         default=None,
@@ -362,6 +372,8 @@ class InputPatternResponse(BaseModel):
     request_id: str
     input_pattern: InputPattern | None = None
     search_context: SearchContext | None = None
+    effective_search_options: SearchOptionRequest | None = None
+    effective_search_options_hash: str | None = None
     warnings: list[WarningMessage] = Field(default_factory=list)
     missing_fields: list[str] = Field(default_factory=list)
 

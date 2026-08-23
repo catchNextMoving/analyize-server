@@ -206,3 +206,25 @@ http://127.0.0.1:8000/api/v1/health
 ### Process access is denied
 
 If process inspection or shutdown is denied, open PowerShell as Administrator, resolve the target PID again, and then run the command.
+
+## 10. Search Idempotency Redis Configuration
+
+Progressive `/input-pattern` and `/results` idempotency uses a dedicated Redis process, separate from Spring Session/SSE Redis. Local Docker Compose publishes it at `127.0.0.1:6380` with 4 GB, `noeviction`, and AOF enabled.
+
+```dotenv
+SEARCH_IDEMPOTENCY_REDIS_HOST=127.0.0.1
+SEARCH_IDEMPOTENCY_REDIS_PORT=6380
+SEARCH_IDEMPOTENCY_REDIS_PASSWORD=
+SEARCH_IDEMPOTENCY_REDIS_DATABASE=0
+SEARCH_IDEMPOTENCY_REDIS_CONNECT_TIMEOUT=2s
+SEARCH_IDEMPOTENCY_REDIS_COMMAND_TIMEOUT=2s
+SEARCH_IDEMPOTENCY_REDIS_SSL_ENABLED=false
+SEARCH_IDEMPOTENCY_REDIS_KEY_PREFIX=weasel:chart-search:idempotency
+SEARCH_IDEMPOTENCY_IN_PROGRESS_TTL_SECONDS=60
+SEARCH_IDEMPOTENCY_COMPLETED_TTL_SECONDS=3600
+SEARCH_IDEMPOTENCY_RETRY_AFTER_SECONDS=5
+SEARCH_IDEMPOTENCY_REQUIRED=false
+PROGRESSIVE_RESPONSE_V2_ENABLED=false
+```
+
+Requests carrying an Idempotency-Key fail closed with HTTP 503 when Redis is unconfigured or a connection/write/`noeviction` error occurs. Keep both rollout flags `false` until the Spring DTO and header integration is ready. Enable the V2 response first and required-header mode last.

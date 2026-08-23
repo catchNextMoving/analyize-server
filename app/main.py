@@ -6,6 +6,8 @@ from app.api.analysis import searches_router
 from app.api.health import router as health_router
 from app.core.concurrency import SearchTaskRunner
 from app.core.config import get_settings
+from app.core.idempotency import RedisIdempotencyStore
+from app.repositories.redis import RedisConnectionFactory
 
 
 def create_app() -> FastAPI:
@@ -18,6 +20,15 @@ def create_app() -> FastAPI:
         redoc_url="/redoc",
     )
     app.state.search_task_runner = SearchTaskRunner(settings.search_max_concurrency)
+    app.state.settings = settings
+    app.state.search_idempotency_store = None
+    if settings.search_idempotency_redis_host:
+        app.state.search_idempotency_store = RedisIdempotencyStore(
+            RedisConnectionFactory(settings),
+            key_prefix=settings.search_idempotency_redis_key_prefix,
+            in_progress_ttl_seconds=settings.search_idempotency_in_progress_ttl_seconds,
+            completed_ttl_seconds=settings.search_idempotency_completed_ttl_seconds,
+        )
 
     app.add_middleware(
         CORSMiddleware,

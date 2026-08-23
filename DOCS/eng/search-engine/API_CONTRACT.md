@@ -32,7 +32,7 @@ parts:
 - image: optional chart image file, image/jpeg or image/png
 ```
 
-This endpoint creates display-oriented `input_pattern` and search-resume `search_context` from the submitted image and request. Spring stores `input_pattern` as `contentJson.inputPattern` on the ASSISTANT message and uses it for SSE/polling snapshots. `search_context` is not display data; it is an internal payload to persist and send back to `/searches/results`.
+This endpoint creates display-oriented `input_pattern`, search-resume `search_context`, and the applied `effective_search_options` plus hash from the submitted image and request. Spring stores `input_pattern` as `contentJson.inputPattern` on the ASSISTANT message and uses it for SSE/polling snapshots. `search_context` is not display data; it is an internal payload to persist and send back to `/searches/results`.
 
 ```text
 POST /api/v1/searches/results
@@ -254,14 +254,45 @@ Input pattern response:
     "windowSize": 48,
     "distanceMetric": "l2",
     "featureVersion": "chart-window-v1",
+    "contextSchemaVersion": "chart-search-context-v1",
+    "effectiveSearchOptionsHash": "sha256...",
     "featureVector": [0.0, 0.12, 0.04, 0.05]
   },
+  "effective_search_options": {
+    "search_profile": "fixed_window",
+    "window_size": 48,
+    "distance_metric": "l2",
+    "top_k": 20,
+    "filters": {
+      "market_types": ["USD_M_FUTURES"],
+      "timeframe_mode": "any_timeframe",
+      "symbol_mode": "any_symbol",
+      "asset_scope": "any_asset_class",
+      "instrument_type_scope": "any",
+      "product_form_scope": "any",
+      "start_time_from": null,
+      "end_time_to": null,
+      "exclude_symbols": [],
+      "min_avg_quote_volume": null,
+      "min_max_quote_volume": null,
+      "min_total_quote_volume": null,
+      "min_volume_spike_ratio": null
+    },
+    "rerank_weights": {
+      "price_shape": 0.3,
+      "candle_shape": 0.3,
+      "wick": 0.2,
+      "volume_pattern": 0.15,
+      "volatility": 0.05
+    }
+  },
+  "effective_search_options_hash": "sha256...",
   "warnings": [],
   "missing_fields": []
 }
 ```
 
-`input_pattern.points` are for frontend display. `search_context` is required for `/searches/results`; the Search Engine Server uses `search_context.featureVector` and does not reconstruct search features from `input_pattern.points`. `request_id`, `searchProfile`, `distanceMetric`, and `windowSize` must match between `search_context` and the request `search_options`. `search_context.featureVersion` must also match the current Search Engine Server feature version.
+`input_pattern.points` are frontend display data. `search_context` is required for `/searches/results`; the server uses `search_context.featureVector`. Spring passes the `/input-pattern` `effective_search_options` back as `search_options` unchanged. V2 returns HTTP 409 `SEARCH_OPTIONS_MISMATCH` for canonical options-hash mismatch and `FEATURE_VERSION_MISMATCH` or `CONTEXT_SCHEMA_VERSION_MISMATCH` for unsupported versions.
 
 `input_pattern.extractionMethod` is the frontend-facing data provenance field. New clients should use it to show whether the pattern came from stored DB candles or image fallback. The existing internal search contract, `search_context.querySource`, remains unchanged.
 
@@ -331,12 +362,17 @@ Zero-result progressive responses are not treated as failures:
 }
 ```
 
-`feature_version` must match the DB feature table version. For progressive requests, `/searches/results` rejects a stale or incompatible `search_context.featureVersion` with `status=invalid_request` before candidate search. The current version is:
+`feature_version` must match the DB feature table version. V2 progressive requests reject a stale or incompatible `search_context.featureVersion` with HTTP 409 `FEATURE_VERSION_MISMATCH` before candidate search. The current version is:
 
 ```text
 chart-window-v1
 ```
 
+## Progressive V2 Idempotency Contract
+
+The two stages use `chart-search:{requestId}:input-pattern` and `chart-search:{requestId}:results` Idempotency-Key values. Redis atomically claims `IN_PROGRESS` before work and keeps completed HTTP 200 JSON for one hour. Concurrent duplicates return HTTP 409 `REQUEST_IN_PROGRESS`, key/payload collisions return HTTP 409 `IDEMPOTENCY_KEY_REUSED`, and Redis failures return HTTP 503 `IDEMPOTENCY_STORE_UNAVAILABLE`. The execution TTL is 60 seconds; `REQUEST_IN_PROGRESS` and 503 responses include `Retry-After`. See `PROGRESSIVE_ENDPOINTS_FOR_SPRING.md` for the key structure, cache policy, and rollout flags.
+
+With `PROGRESSIVE_RESPONSE_V2_ENABLED=false`, new fields remain hidden for the strict existing Spring DTO. With `SEARCH_IDEMPOTENCY_REQUIRED=false`, legacy headerless calls remain allowed while valid supplied headers already use Redis idempotency.
 ## 5. Status Handling
 
 ```text

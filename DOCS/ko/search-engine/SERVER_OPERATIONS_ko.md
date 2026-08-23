@@ -214,3 +214,25 @@ http://127.0.0.1:8000/api/v1/health
 ### 명령 실행 권한이 거부되는 경우
 
 일반 PowerShell에서 프로세스 조회나 종료가 거부되면 PowerShell을 관리자 권한으로 실행한 뒤, 종료 대상 PID를 다시 확인하고 명령을 실행한다.
+
+## 10. 검색 멱등성 Redis 설정
+
+Progressive `/input-pattern`, `/results`의 멱등성은 Spring Session/SSE Redis와 분리된 검색 전용 Redis를 사용한다. 로컬 Docker Compose는 `127.0.0.1:6380`으로 게시하며 4GB `noeviction`, AOF 설정을 사용한다.
+
+```dotenv
+SEARCH_IDEMPOTENCY_REDIS_HOST=127.0.0.1
+SEARCH_IDEMPOTENCY_REDIS_PORT=6380
+SEARCH_IDEMPOTENCY_REDIS_PASSWORD=
+SEARCH_IDEMPOTENCY_REDIS_DATABASE=0
+SEARCH_IDEMPOTENCY_REDIS_CONNECT_TIMEOUT=2s
+SEARCH_IDEMPOTENCY_REDIS_COMMAND_TIMEOUT=2s
+SEARCH_IDEMPOTENCY_REDIS_SSL_ENABLED=false
+SEARCH_IDEMPOTENCY_REDIS_KEY_PREFIX=weasel:chart-search:idempotency
+SEARCH_IDEMPOTENCY_IN_PROGRESS_TTL_SECONDS=60
+SEARCH_IDEMPOTENCY_COMPLETED_TTL_SECONDS=3600
+SEARCH_IDEMPOTENCY_RETRY_AFTER_SECONDS=5
+SEARCH_IDEMPOTENCY_REQUIRED=false
+PROGRESSIVE_RESPONSE_V2_ENABLED=false
+```
+
+Redis가 설정되지 않았거나 연결·쓰기·`noeviction` 오류가 발생하면 Idempotency-Key가 있는 요청은 HTTP 503으로 fail-closed된다. Spring DTO와 header 연동이 완료되기 전에는 두 rollout flag를 `false`로 유지하고, V2 응답을 먼저 활성화한 뒤 header 필수 모드를 활성화한다.

@@ -1,4 +1,5 @@
 import os
+import re
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -16,6 +17,19 @@ class Settings:
     database_username: str | None = None
     database_password: str | None = None
     database_connect_timeout_seconds: int = 5
+    search_idempotency_redis_host: str | None = None
+    search_idempotency_redis_port: int = 6380
+    search_idempotency_redis_password: str | None = None
+    search_idempotency_redis_database: int = 0
+    search_idempotency_redis_connect_timeout_seconds: float = 2.0
+    search_idempotency_redis_command_timeout_seconds: float = 2.0
+    search_idempotency_redis_ssl_enabled: bool = False
+    search_idempotency_redis_key_prefix: str = "weasel:chart-search:idempotency"
+    search_idempotency_in_progress_ttl_seconds: int = 60
+    search_idempotency_completed_ttl_seconds: int = 3600
+    search_idempotency_retry_after_seconds: int = 5
+    search_idempotency_required: bool = False
+    progressive_response_v2_enabled: bool = False
     search_repository_backend: str = "auto"
     search_max_concurrency: int = 4
     metadata_extractor_backend: str = "local_ocr"
@@ -65,6 +79,28 @@ def _float_env(
     return value
 
 
+def _bool_env(name: str, default: str = "false") -> bool:
+    raw_value = (_env(name, default) or default).strip().lower()
+    if raw_value in {"true", "1", "yes", "on"}:
+        return True
+    if raw_value in {"false", "0", "no", "off"}:
+        return False
+    raise ValueError(f"{name} must be a boolean")
+
+
+def _duration_seconds_env(name: str, default: str, min_value: float = 0.0) -> float:
+    raw_value = (_env(name, default) or default).strip().lower()
+    match = re.fullmatch(r"(\d+(?:\.\d+)?)(ms|s|m)?", raw_value)
+    if not match:
+        raise ValueError(f"{name} must be a duration such as 500ms, 2s, or 1m")
+    value = float(match.group(1))
+    unit = match.group(2) or "s"
+    seconds = value * {"ms": 0.001, "s": 1.0, "m": 60.0}[unit]
+    if seconds < min_value:
+        raise ValueError(f"{name} must be greater than or equal to {min_value} seconds")
+    return seconds
+
+
 @lru_cache
 def get_settings() -> Settings:
     app_env = _env("APP_ENV", "local")
@@ -77,6 +113,32 @@ def get_settings() -> Settings:
         database_username=_database_username(app_env),
         database_password=_database_password(app_env),
         database_connect_timeout_seconds=_int_env("DATABASE_CONNECT_TIMEOUT_SECONDS", "5", min_value=1),
+        search_idempotency_redis_host=_env("SEARCH_IDEMPOTENCY_REDIS_HOST"),
+        search_idempotency_redis_port=_int_env("SEARCH_IDEMPOTENCY_REDIS_PORT", "6380", min_value=1),
+        search_idempotency_redis_password=_env("SEARCH_IDEMPOTENCY_REDIS_PASSWORD"),
+        search_idempotency_redis_database=_int_env("SEARCH_IDEMPOTENCY_REDIS_DATABASE", "0", min_value=0),
+        search_idempotency_redis_connect_timeout_seconds=_duration_seconds_env(
+            "SEARCH_IDEMPOTENCY_REDIS_CONNECT_TIMEOUT", "2s", min_value=0.001
+        ),
+        search_idempotency_redis_command_timeout_seconds=_duration_seconds_env(
+            "SEARCH_IDEMPOTENCY_REDIS_COMMAND_TIMEOUT", "2s", min_value=0.001
+        ),
+        search_idempotency_redis_ssl_enabled=_bool_env("SEARCH_IDEMPOTENCY_REDIS_SSL_ENABLED", "false"),
+        search_idempotency_redis_key_prefix=_env(
+            "SEARCH_IDEMPOTENCY_REDIS_KEY_PREFIX",
+            "weasel:chart-search:idempotency",
+        ),
+        search_idempotency_in_progress_ttl_seconds=_int_env(
+            "SEARCH_IDEMPOTENCY_IN_PROGRESS_TTL_SECONDS", "60", min_value=1
+        ),
+        search_idempotency_completed_ttl_seconds=_int_env(
+            "SEARCH_IDEMPOTENCY_COMPLETED_TTL_SECONDS", "3600", min_value=1
+        ),
+        search_idempotency_retry_after_seconds=_int_env(
+            "SEARCH_IDEMPOTENCY_RETRY_AFTER_SECONDS", "5", min_value=1
+        ),
+        search_idempotency_required=_bool_env("SEARCH_IDEMPOTENCY_REQUIRED", "false"),
+        progressive_response_v2_enabled=_bool_env("PROGRESSIVE_RESPONSE_V2_ENABLED", "false"),
         search_repository_backend=_env("SEARCH_REPOSITORY_BACKEND", "auto"),
         search_max_concurrency=_int_env("SEARCH_MAX_CONCURRENCY", "4", min_value=1),
         metadata_extractor_backend=_env("METADATA_EXTRACTOR_BACKEND", "local_ocr"),

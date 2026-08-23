@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 from math import ceil
 
 from app.core.config import Settings, get_settings
+from app.core.idempotency import canonical_json_hash
 from app.clients.openai_metadata import OpenAIChartMetadataExtractor
 from app.clients.openai_search_intent import OpenAISearchIntentResolver
 from app.domain.enums import (
@@ -25,6 +26,7 @@ from app.domain.enums import (
 from app.domain.listings import listing_id_for_market, product_form_for_instrument_type
 from app.domain.models import (
     CANDIDATE_POOL_MULTIPLIER,
+    CONTEXT_SCHEMA_VERSION,
     FEATURE_VERSION,
     PER_CANDLE_FEATURE_COUNT,
     SUPPORTED_WINDOW_SIZES,
@@ -247,9 +249,21 @@ class AnalysisService:
             return _input_pattern_response_from_search_response(prepared)
 
         input_pattern, search_context = _progressive_payload(prepared, request, metadata, market_symbol)
+        effective_options = request.search_options
+        effective_options_hash = canonical_json_hash(
+            effective_options.model_dump(mode="json", by_alias=True)
+        )
+        search_context = search_context.model_copy(
+            update={
+                "context_schema_version": CONTEXT_SCHEMA_VERSION,
+                "effective_search_options_hash": effective_options_hash,
+            }
+        )
         return InputPatternResponse(
             status=SearchStatus.OK,
             request_id=request.request_id,
+            effective_search_options=effective_options,
+            effective_search_options_hash=effective_options_hash,
             input_pattern=input_pattern,
             search_context=search_context,
             warnings=prepared.warnings,

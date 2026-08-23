@@ -8,8 +8,8 @@ Spring remains the frontend-facing server. The Search Engine Server does not own
 
 ```text
 1. Spring -> Search Engine: POST /api/v1/searches/input-pattern
-2. Search Engine -> Spring: returns input_pattern + search_context
-3. Spring: stores input_pattern, updates ASSISTANT contentJson.inputPattern, emits SSE
+2. Search Engine -> Spring: returns input_pattern + search_context + effective_search_options
+3. Spring: stores input_pattern, search_context, effective options and hash, then emits SSE
 4. Spring -> Search Engine: POST /api/v1/searches/results
 5. Search Engine -> Spring: returns result_set
 6. Spring: keeps inputPattern, appends contentJson.resultSet, emits SSE
@@ -19,6 +19,7 @@ Spring remains the frontend-facing server. The Search Engine Server does not own
 
 ```http
 POST /api/v1/searches/input-pattern
+Idempotency-Key: chart-search:{requestId}:input-pattern
 Content-Type: multipart/form-data
 ```
 
@@ -40,7 +41,18 @@ Response shape:
   "input_pattern": {
     "extractionMethod": "database"
   },
-  "search_context": {},
+  "search_context": {
+    "featureVersion": "chart-window-v1",
+    "contextSchemaVersion": "chart-search-context-v1",
+    "effectiveSearchOptionsHash": "sha256..."
+  },
+  "effective_search_options": {
+    "search_profile": "fixed_window",
+    "window_size": 48,
+    "distance_metric": "l2",
+    "top_k": 20
+  },
+  "effective_search_options_hash": "sha256...",
   "warnings": [],
   "missing_fields": []
 }
@@ -51,6 +63,8 @@ Spring handling:
 ```text
 chart_search_request.input_pattern_json = input_pattern
 chart_search_request.search_context_json = search_context
+chart_search_request.effective_search_options_json = effective_search_options
+chart_search_request.effective_search_options_hash = effective_search_options_hash
 chart_search_request.stage = INPUT_PATTERN_READY
 assistant.contentJson.inputPattern = input_pattern
 emit SSE chart-search
@@ -87,6 +101,7 @@ An external source chart, such as a stock that is absent from the cryptocurrency
 
 ```http
 POST /api/v1/searches/results
+Idempotency-Key: chart-search:{requestId}:results
 Content-Type: application/json
 ```
 
@@ -96,7 +111,12 @@ Request body:
 {
   "request_id": "123",
   "input_pattern": {},
-  "search_context": {},
+  "search_context": {
+    "featureVersion": "chart-window-v1",
+    "contextSchemaVersion": "chart-search-context-v1",
+    "effectiveSearchOptionsHash": "sha256..."
+  },
+
   "search_options": {
     "search_profile": "fixed_window",
     "window_size": 48,
@@ -106,7 +126,7 @@ Request body:
 }
 ```
 
-Spring must pass through the `search_context` returned by `/input-pattern`. `search_context` is required. The Search Engine Server uses `search_context.featureVector` and does not reconstruct search features from `input_pattern.points`. `request_id`, `searchProfile`, `distanceMetric`, and `windowSize` must match between `search_context` and the request `search_options`. `featureVersion` must match the currently deployed Search Engine Server feature version; stale or incompatible contexts return `status=invalid_request` before search. When `querySource` is `db_ohlcv`, `rangeStart` and `rangeEnd` let `/results` reload query candles for reranking.
+Spring must pass through the `search_context` returned by `/input-pattern`. Spring persists and passes through `search_context`, `effective_search_options`, and `effective_search_options_hash` exactly as returned by `/input-pattern`; Spring does not recompute the hash. `/results` recomputes the canonical-JSON SHA-256 of the submitted options and compares it with `search_context.effectiveSearchOptionsHash`. A mismatch returns HTTP 409 `SEARCH_OPTIONS_MISMATCH`. Unsupported `featureVersion` and `contextSchemaVersion` values return HTTP 409 `FEATURE_VERSION_MISMATCH` and `CONTEXT_SCHEMA_VERSION_MISMATCH`; Spring marks the search FAILED. For `querySource=db_ohlcv`, `/results` reloads current DB candles, so an uncached retry may differ from its first execution. Once the success response is recorded as COMPLETED in Redis, the same key reuses that response.
 
 Response shape:
 
@@ -231,3 +251,42 @@ Content-Type: multipart/form-data
 This endpoint performs input-pattern analysis and final search in one request. Its response may include the existing `query`, `results` fields and the progressive compatibility fields `input_pattern`, `search_context`, and `result_set`.
 
 For progressive UX, Spring should use `/input-pattern` and `/results`.
+
+## 7. Idempotency and Error Contract
+
+Both progressive endpoints use `Idempotency-Key` for technical retries of the same `request_id`. The physical Redis key consists of the configured key prefix, stage, current feature/context versions, and the SHA-256 of `Idempotency-Key`. The canonical payload hash and `/input-pattern` image-bytes hash are stored in the Redis value. The payload hash is intentionally not part of the physical key so a different payload under the same key can be reported as `IDEMPOTENCY_KEY_REUSED`.
+
+- The first request atomically claims `IN_PROGRESS` through a Lua script before OpenAI or search work starts.
+- A concurrent request with the same key and payload receives HTTP 409 `REQUEST_IN_PROGRESS` and `Retry-After: 5`.
+- A completed request returns the stored HTTP 200 JSON response without re-execution.
+- A different payload under the same key receives HTTP 409 `IDEMPOTENCY_KEY_REUSED`.
+- Redis read/write failure prevents work and success delivery, returning HTTP 503 `IDEMPOTENCY_STORE_UNAVAILABLE` with `Retry-After`.
+- Only `ok`, `not_found`, `needs_clarification`, and deterministic `invalid_request` responses become COMPLETED. Internal 5xx, OpenAI/DB timeout, and `failed` responses are not completed-cache entries.
+
+Error bodies use `{"status":"error","error":{"code":"...","message":"..."}}`. When required mode is enabled, a missing header returns HTTP 400 `IDEMPOTENCY_KEY_REQUIRED`; a requestId/stage mismatch returns HTTP 400 `INVALID_IDEMPOTENCY_KEY`.
+
+`IN_PROGRESS` has a 60-second TTL, `COMPLETED` has a one-hour TTL, and there is no heartbeat. Completion and release require a matching execution token. The official [OpenAI Responses create contract](https://developers.openai.com/api/reference/cli/resources/responses/methods/create) does not expose a provider idempotency key, so Redis cannot guarantee exactly-once across the narrow crash window after the provider accepted a request but before the COMPLETED record was written.
+
+## 8. Result Count and Measured Response Sizes
+
+For progressive calls, `search_options.top_k` is Spring's final `resultLimit` and its allowed values are 10, 20, and 30. The Search Engine Server derives its internal candidate pool as `top_k * 5`. `/results` truncates final results to `top_k`.
+
+Compact UTF-8 JSON measured on the in-memory fixture on 2026-08-23:
+
+| Response | Serialized size | Actual results |
+|---|---:|---:|
+| `/input-pattern` average/max | 7,270 / 7,270 bytes | - |
+| `/results`, limit 10 | 5,695 bytes | 10 |
+| `/results`, limit 20 | 11,123 bytes | 20 |
+| `/results`, limit 30 | 13,293 bytes | 24 |
+
+These are fixture measurements, not universal production maxima. No arbitrary response-size cap is set yet; operational measurements should precede that decision.
+
+## 9. Compatibility Rollout Flags
+
+- `PROGRESSIVE_RESPONSE_V2_ENABLED=false`: omit effective-options and context schema/hash fields unknown to the current Spring DTO, preserving legacy version/options behavior.
+- `PROGRESSIVE_RESPONSE_V2_ENABLED=true`: enable the additive response fields and HTTP 409 version/options contract.
+- `SEARCH_IDEMPOTENCY_REQUIRED=false`: missing headers use legacy execution; supplied valid headers use Redis idempotency.
+- `SEARCH_IDEMPOTENCY_REQUIRED=true`: require a valid header on both progressive endpoints.
+
+Deployment order: update the Spring DTO and error parser, add and integration-test header transmission, enable `PROGRESSIVE_RESPONSE_V2_ENABLED`, and finally enable `SEARCH_IDEMPOTENCY_REQUIRED`. The existing integrated `/api/v1/searches` endpoint is outside this idempotency/V2 response change.
