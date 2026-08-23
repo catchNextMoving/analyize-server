@@ -11,6 +11,9 @@ LOW_IMAGE_QUALITY_MESSAGE = "이미지 품질이 저조합니다. 다른 이미�
 @dataclass(frozen=True)
 class ImageExtractionQuality:
     chart_region_detected: bool = False
+    chart_region_method: str | None = None
+    chart_region_confidence: float = 0.0
+    chart_region_fallback_used: bool = False
     candle_count_estimate: int | None = None
     body_detection_ratio: float = 0.0
     wick_detection_ratio: float = 0.0
@@ -18,7 +21,11 @@ class ImageExtractionQuality:
 
     @property
     def is_usable(self) -> bool:
-        return self.chart_region_detected and self.quality_score >= MIN_SHAPE_EXTRACTION_QUALITY
+        region_available = (
+            self.chart_region_detected
+            or self.chart_region_fallback_used
+        )
+        return region_available and self.quality_score >= MIN_SHAPE_EXTRACTION_QUALITY
 
 
 @dataclass(frozen=True)

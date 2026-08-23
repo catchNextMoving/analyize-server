@@ -11,13 +11,13 @@ This living document records the maintainability and code-quality audit of the e
 | Project | `catchnexttrading` / `analyze` |
 | Service | Search Engine Server |
 | Working branch | `refactor/search-contract-hardening` |
-| Progress | Phases 1-3 complete; Phase 4-A core correctness implemented; Phase 4-B partially complete |
-| Completed | Contract/domain boundaries, configuration/provider boundaries, repository/concurrency foundations, and the first 4-A correctness batch |
-| Next | Finish remaining Phase 4-B correctness work, then implement the audited Phase 5 service-layer refactor |
-| Latest full verification | `249 passed, 1 skipped` |
+| Progress | Phases 1-3 complete; Phase 4-A complete; Phase 4-B runtime and region-telemetry correctness implemented |
+| Completed | Contract/domain, provider, repository/concurrency foundations, 4-A candidate/ranking correctness, and 4-B structured image/OCR failures |
+| Next | Resolve the remaining Phase 4 policy/measurement items or proceed with the audited Phase 5 service-layer refactor |
+| Latest full verification | `253 passed, 1 skipped` |
 | Last updated | 2026-08-24 |
 
-Changes through `cb8786d` are committed locally. The latest Phase 4-A follow-up is in the working tree. Nothing has been pushed.
+Phase 4-A is recorded in local commit `7165cc8`. Phase 4-B is kept as the next cohesive local commit. Nothing has been pushed.
 
 ## 2. Goals and Principles
 
@@ -202,7 +202,7 @@ Phase 3 cumulative suite: `228 passed, 1 skipped`.
 #### Low-Quality Search Stop
 
 - Centralized the policy in [shape_quality.py](../../../app/features/shape_quality.py).
-- `quality_score < 0.35` or a missing chart region makes the result unusable.
+- `quality_score < 0.35` or the absence of both an actual region detection and an explicit layout fallback makes the result unusable. A fallback remains separately identified and is usable only when its extraction evidence passes the same quality threshold.
 - Full image fallback stops before candidate search and returns `needs_clarification`, `missing_fields=["image"]`, `low_image_quality`, and `이미지 품질이 저조합니다. 다른 이미지를 선택해 주세요.`
 - Low-quality tail patches are skipped while usable database input is preserved.
 
@@ -213,15 +213,22 @@ Phase 3 cumulative suite: `228 passed, 1 skipped`.
 - Reuse a lazy singleton RapidOCR engine with separate initialization and inference locks.
 - Bound inference-lock waiting by the overall remaining search budget.
 - Translate dependency and execution failures to `OcrRuntimeError` and expose only safe fixed warning text.
+
+#### Runtime Failure Boundaries and Region Telemetry
+
+- The public local-OCR and image-shape extraction boundaries convert unexpected post-inference/OpenCV failures into safe fixed warnings instead of leaking raw exceptions or producing an unclassified HTTP 500.
+- Failure logs retain only request ID, failure stage, exception type, and elapsed time at this boundary.
+- Shape extraction now carries region method, confidence, and layout-fallback state through binned, colored, monochrome, and normalization paths.
+- `chart_region_detected` means an actual grid/color region detector succeeded; `chart_region_fallback_used` separately records layout fallback. High-quality fallback evidence remains usable without falsifying detection telemetry.
 - Write debug crops into request-unique `ocr-{uuid}` directories and verify write success.
 
 #### Responsibility Split and Calculation Consistency
 
-The first split still left roughly 1194 lines and several responsibilities, so a structural follow-up was completed on 2026-08-24. `chart_shape.py` is now a 218-line public facade and orchestration module, down from roughly 1715 lines.
+The first split still left roughly 1194 lines and several responsibilities, so a structural follow-up was completed on 2026-08-24. After adding the explicit runtime boundary, `chart_shape.py` is a 260-line public facade and orchestration module, down from roughly 1715 lines.
 
 | Module | Responsibility | Size |
 | --- | --- | --- |
-| [chart_shape.py](../../../app/features/chart_shape.py) | Image decode, strategy order, window selection, quality calculation, public API | ~218 lines |
+| [chart_shape.py](../../../app/features/chart_shape.py) | Safe runtime boundary, image decode, strategy order, window selection, quality calculation, public API | 260 lines |
 | [candle_detection.py](../../../app/features/candle_detection.py) | Shared color preparation, mask sufficiency, monochrome foreground | ~109 lines |
 | [image_candle_count.py](../../../app/features/image_candle_count.py) | Colored, monochrome, x-profile, periodic counts and visible x-range | ~366 lines |
 | [shape_sampling.py](../../../app/features/shape_sampling.py) | Binned sampling, point models, buckets, outliers, interpolation, normalization | ~582 lines |
@@ -229,16 +236,18 @@ The first split still left roughly 1194 lines and several responsibilities, so a
 | [candle_masks.py](../../../app/features/candle_masks.py) | Color candidates, polarity, component/overlay cleanup, explicit package API | ~422 lines |
 | [candle_count.py](../../../app/features/candle_count.py) | Merge pixel, badge, and temporal count evidence | ~101 lines |
 | [shape_normalization.py](../../../app/features/shape_normalization.py) | Feature-point interpolation and the shared image price curve | ~110 lines |
-| [shape_quality.py](../../../app/features/shape_quality.py) | Quality threshold, usability, and user message | ~32 lines |
+| [shape_quality.py](../../../app/features/shape_quality.py) | Quality threshold, region telemetry, usability, and user message | 39 lines |
 
 - Removed re-export of more than 20 mask-private helpers from `chart_shape.py` and added a small explicit package API to `candle_masks.py`.
 - Updated OCR and unit tests to depend on the module that owns each behavior instead of facade-private implementation details.
 - Changed shape-point interpolation to linear neighbor traversal, matching feature-point interpolation.
+- Phase 4-B image/OCR/service focused verification: `119 passed`
+- Full suite after this batch: `253 passed, 1 skipped`
 - Unified colored, monochrome, and fallback paths on the same image price curve.
 - Extracted bucket decisions into helpers; no new-module function retains estimated branch complexity of 15 or higher.
 - Removed duplicate candle-count and interval-duration implementations.
 
-Verification covers encoded/pixel/side limits and 413 codes, quality 0.34 rejection and 0.35 acceptance, tail-source preservation, low-confidence OCR behavior, engine reuse/error translation, unique debug paths, and normalization equivalence.
+Verification covers encoded/pixel/side limits and 413 codes, quality 0.34 rejection and 0.35 acceptance, tail-source preservation, low-confidence OCR behavior, engine reuse/error translation, unexpected runtime failure conversion, actual-region versus fallback telemetry, unique debug paths, and normalization equivalence.
 
 - Structural follow-up focused tests: `25 passed`
 - Phase 4 cumulative full suite: `243 passed, 1 skipped`
@@ -277,7 +286,7 @@ Remaining Phase 4-A work is limited to the product decision on crypto-only versu
 | Clients | Reusable OpenAI connection, typed errors, response validation |
 | Repositories | PostgreSQL/Redis timeout, read-only mode, row limits, complete-window filtering, safe errors/logging |
 | Services | Typed failures, shared client injection, low-quality image stop |
-| Features | OCR runtime and image/mask/count/normalization/quality responsibility split |
+| Features | OCR/image runtime boundaries, region telemetry, and image/mask/count/normalization/quality responsibility split |
 | App lifecycle | OpenAI/Redis lifespan resource management |
 | Scripts | Smoke scripts aligned with settled `top_k` contract and request format |
 | Tests | Contract, provider, database, OCR, candidate integrity, deterministic ranking, image-limit/quality, normalization regressions |
@@ -286,7 +295,7 @@ Remaining Phase 4-A work is limited to the product decision on crypto-only versu
 ## 11. Cumulative Verification and Runtime Check
 
 - Full suite: `.\.venv\Scripts\python.exe -m pytest -q`
-- Result: `249 passed, 1 skipped, 1 warning`
+- Result: `253 passed, 1 skipped, 1 warning`
 - The warning is an existing pytest cache-directory permission warning, not a product-code failure.
 - `git diff --check`: no whitespace errors; only Windows working-tree CRLF-to-LF notices.
 - Modified and new Python modules compiled successfully.
@@ -305,9 +314,7 @@ Automated tests made no paid OpenAI calls; provider paths use fakes/mocks. Envir
 
 ### Phase 4-B image/OCR follow-up
 
-- Convert runtime failures from OCR inference and subsequent OpenCV heuristics into structured analysis failures.
 - Measure and, if justified, share decoded image/region/count preprocessing within one request.
-- Preserve actual region-detection method, confidence, and fallback state instead of deriving detection from `bool(points)`.
 - Decide whether an unknown candle count may continue with the documented 48-candle estimate and warning or must return `needs_clarification`.
 - Reduce private-helper test coupling opportunistically as public seams are introduced.
 

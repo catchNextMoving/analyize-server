@@ -37,6 +37,9 @@ def test_image_shape_extractor_detects_colored_chart_region() -> None:
 
     assert len(result.points) == 24
     assert result.quality.chart_region_detected is True
+    assert result.quality.chart_region_method == "colored_content"
+    assert result.quality.chart_region_confidence == pytest.approx(0.82)
+    assert result.quality.chart_region_fallback_used is False
     assert result.quality.quality_score >= 0.9
 
 
@@ -215,7 +218,11 @@ def test_image_shape_extractor_falls_back_to_monochrome_candles() -> None:
     )
 
     assert len(result.points) == 24
-    assert result.quality.chart_region_detected is True
+    assert result.quality.chart_region_detected is False
+    assert result.quality.chart_region_method == "layout_fallback"
+    assert result.quality.chart_region_confidence == pytest.approx(0.55)
+    assert result.quality.chart_region_fallback_used is True
+    assert result.is_usable is True
     assert result.quality.quality_score >= 0.9
 
 
@@ -467,6 +474,34 @@ def _draw_mobile_stock_chart():
         bar_height = 12 + (index % 8) * 5
         cv2.line(image, (x, 1_150), (x, 1_150 - bar_height), (60, 60, 220), 2)
     return image
+
+
+def test_image_shape_extractor_structures_runtime_failures(
+    monkeypatch,
+    caplog,
+) -> None:
+    extractor = ImageShapeExtractor()
+
+    def fail_extraction(**_kwargs):
+        raise RuntimeError("private OpenCV details")
+
+    monkeypatch.setattr(extractor, "_extract_shape_points", fail_extraction)
+
+    result = extractor.extract_shape_points(
+        metadata=_metadata(),
+        image_bytes=b"image",
+        target_window_size=24,
+    )
+
+    assert result.points == []
+    assert result.warnings[0].code == "image_candle_extraction_failed"
+    assert result.warnings[0].message == "image candle structure extraction failed"
+    record = next(
+        item for item in caplog.records
+        if getattr(item, "failure_stage", None) == "image_shape_extraction"
+    )
+    assert record.error_type == "RuntimeError"
+    assert "private OpenCV details" not in result.warnings[0].message
 
 
 def _encode_jpeg(image) -> bytes:

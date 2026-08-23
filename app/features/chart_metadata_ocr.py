@@ -198,6 +198,33 @@ def extract_local_chart_metadata(
     default_timezone: str = "Asia/Seoul",
     debug_dir: str | Path | None = None,
 ) -> LocalMetadataExtraction:
+    started_at = perf_counter()
+    try:
+        return _extract_local_chart_metadata(
+            image_bytes=image_bytes,
+            default_timezone=default_timezone,
+            debug_dir=debug_dir,
+        )
+    except Exception as exc:
+        logger.warning(
+            "Local OCR metadata processing failed",
+            extra={
+                "request_id": current_request_id(),
+                "failure_stage": "local_ocr_metadata_processing",
+                "error_type": type(exc).__name__,
+                "elapsed_ms": round(
+                    (perf_counter() - started_at) * 1000
+                ),
+            },
+        )
+        return _failed_local_metadata("local OCR metadata extraction failed")
+
+
+def _extract_local_chart_metadata(
+    image_bytes: bytes,
+    default_timezone: str = "Asia/Seoul",
+    debug_dir: str | Path | None = None,
+) -> LocalMetadataExtraction:
     try:
         import cv2
         import numpy as np

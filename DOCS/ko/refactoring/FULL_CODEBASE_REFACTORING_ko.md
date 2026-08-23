@@ -11,13 +11,13 @@
 | 프로젝트 | `catchnexttrading` / `analyze` |
 | 서비스 | Search Engine Server |
 | 작업 브랜치 | `refactor/search-contract-hardening` |
-| 진행 상태 | 1~3단계 완료, 4-A 핵심 정확성 구현 완료, 4-B 부분 완료 |
-| 완료 단계 | 계약·도메인 경계, 설정·provider 경계, 저장소·동시성 기반, 첫 번째 4-A 정확성 작업 |
-| 다음 단계 | 4-B의 남은 정확성 작업을 마친 뒤 검수 완료된 5단계 서비스 계층 구현 |
-| 최근 전체 검증 | `249 passed, 1 skipped` |
+| 진행 상태 | 1~3단계 완료, 4-A 완료, 4-B runtime 및 region telemetry 정확성 구현 완료 |
+| 완료 단계 | 계약·도메인, provider, 저장소·동시성 기반, 4-A 후보/랭킹 정확성, 4-B 이미지/OCR 구조화 실패 |
+| 다음 단계 | 4단계의 남은 정책·측정 항목을 결정하거나 검수 완료된 5단계 서비스 계층 구현 |
+| 최근 전체 검증 | `253 passed, 1 skipped` |
 | 최종 수정일 | 2026-08-24 |
 
-`cb8786d`까지는 로컬 커밋됐다. 최신 4-A 후속 변경은 작업 트리에 있으며 원격 저장소에는 푸시하지 않았다.
+4-A는 로컬 커밋 `7165cc8`에 기록했다. 4-B는 다음 응집된 로컬 커밋으로 유지하며 원격 저장소에는 푸시하지 않았다.
 
 ## 2. 검수 목표와 원칙
 
@@ -202,7 +202,7 @@
 #### 저품질 이미지 중단
 
 - 품질 정책을 [shape_quality.py](../../../app/features/shape_quality.py)에 단일 정의했다.
-- `quality_score < 0.35` 또는 chart region 미검출이면 `is_usable=False`다.
+- `quality_score < 0.35`이거나 실제 region detection과 명시적 layout fallback이 모두 없으면 `is_usable=False`다. fallback은 별도 표시하며 동일한 품질 임계값을 통과한 추출 근거가 있을 때만 사용할 수 있다.
 - 전체 image fallback은 후보 검색을 하지 않고 `needs_clarification`, `missing_fields=["image"]`, `low_image_quality`와 `이미지 품질이 저조합니다. 다른 이미지를 선택해 주세요.`를 반환한다.
 - tail patch가 저품질이면 patch만 건너뛰고 사용 가능한 DB source를 유지한다.
 
@@ -213,15 +213,22 @@
 - RapidOCR engine은 lazy singleton으로 재사용하고 초기화 lock과 inference lock을 분리했다.
 - inference lock 대기는 전체 검색 잔여 예산으로 제한한다.
 - dependency/실행 실패를 `OcrRuntimeError`로 변환하고 사용자 warning은 안전한 고정 문구만 사용한다.
+
+#### Runtime 실패 경계와 region telemetry
+
+- public local OCR 및 image shape extraction 경계는 inference 이후/OpenCV의 예상 밖 실패를 raw exception이나 분류되지 않은 HTTP 500으로 노출하지 않고 안전한 고정 warning으로 변환한다.
+- 이 경계의 실패 로그에는 request ID, failure stage, exception type과 elapsed time만 남긴다.
+- binned, colored, monochrome 및 normalization 전체 경로가 region method, confidence와 layout fallback 상태를 전달한다.
+- `chart_region_detected`는 실제 grid/color region detector 성공만 뜻하고, `chart_region_fallback_used`가 layout fallback을 별도 기록한다. 품질이 충분한 fallback 근거는 탐지 telemetry를 왜곡하지 않으면서 계속 사용할 수 있다.
 - debug crop은 요청별 `ocr-{uuid}` 디렉터리에 쓰고 파일 쓰기 성공 여부를 확인한다.
 
 #### 책임 분리와 계산 일관성
 
-1차 분리 후에도 약 1194줄과 여러 책임이 남아 있어 2026-08-24에 구조 보강을 수행했다. 최종적으로 `chart_shape.py`는 약 1715줄에서 218줄의 공개 facade 및 orchestration 모듈로 축소했다.
+1차 분리 후에도 약 1194줄과 여러 책임이 남아 있어 2026-08-24에 구조 보강을 수행했다. 명시적 runtime 경계를 추가한 현재 `chart_shape.py`는 약 1715줄에서 260줄의 공개 facade 및 orchestration 모듈로 축소됐다.
 
 | 모듈 | 책임 | 규모 |
 | --- | --- | --- |
-| [chart_shape.py](../../../app/features/chart_shape.py) | image decode, 전략 순서, window 선택, 품질 계산과 공개 API | 약 218줄 |
+| [chart_shape.py](../../../app/features/chart_shape.py) | 안전한 runtime 경계, image decode, 전략 순서, window 선택, 품질 계산과 공개 API | 260줄 |
 | [candle_detection.py](../../../app/features/candle_detection.py) | 공통 color detection 준비, mask 충분성, monochrome foreground | 약 109줄 |
 | [image_candle_count.py](../../../app/features/image_candle_count.py) | colored·monochrome·x-profile·periodic candle 수와 visible x-range | 약 366줄 |
 | [shape_sampling.py](../../../app/features/shape_sampling.py) | binned sampling, point model, bucket·outlier·보간·정규화 | 약 582줄 |
@@ -229,16 +236,18 @@
 | [candle_masks.py](../../../app/features/candle_masks.py) | 색상 후보, polarity, component·overlay 정리와 명시적 package API | 약 422줄 |
 | [candle_count.py](../../../app/features/candle_count.py) | pixel·badge·시간축 candle 수 evidence 병합 정책 | 약 101줄 |
 | [shape_normalization.py](../../../app/features/shape_normalization.py) | feature point 보간과 공통 image 가격 곡선 | 약 110줄 |
-| [shape_quality.py](../../../app/features/shape_quality.py) | 품질 임계값, 결과 사용 가능 여부, 안내문 | 약 32줄 |
+| [shape_quality.py](../../../app/features/shape_quality.py) | 품질 임계값, region telemetry, 결과 사용 가능 여부와 안내문 | 39줄 |
 
 - `chart_shape.py`의 mask private helper 20여 개 재노출을 제거하고 `candle_masks.py`에 작은 명시적 package API를 만들었다.
 - OCR과 단위 테스트는 facade의 private 구현이 아니라 실제 소유 모듈을 직접 사용하도록 변경했다.
 - shape point 보간도 feature point 보간과 같이 선형 이웃 순회로 바꿨다.
+- 4-B image/OCR/service 집중 검증: `119 passed`
+- 이번 묶음 이후 전체 suite: `253 passed, 1 skipped`
 - colored/monochrome/fallback 경로가 같은 가격 곡선을 사용하도록 통합했다.
 - 큰 조건문을 bucket 선택 helper로 분리해 새 모듈 전체에서 추정 분기 복잡도 15 이상 함수가 남지 않도록 했다.
 - candle count와 interval duration 중복 구현을 제거했다.
 
-검증: 8MiB·pixel·한 변 제한과 413 code, 품질 0.34 중단/0.35 허용, tail patch 보존, 저신뢰 OCR 미확정, engine 재사용과 오류 변환, debug 경로 고유성, 추출 경로별 normalization 동등성을 추가했다.
+검증: 8MiB·pixel·한 변 제한과 413 code, 품질 0.34 중단/0.35 허용, tail patch 보존, 저신뢰 OCR 미확정, engine 재사용과 오류 변환, 예상 밖 runtime 실패 변환, 실제 region과 fallback telemetry 구분, debug 경로 고유성, 추출 경로별 normalization 동등성을 확인했다.
 
 - 구조 보강 집중 테스트: `25 passed`
 - 4단계 누적 전체 테스트: `243 passed, 1 skipped`
@@ -277,7 +286,7 @@
 | Clients | OpenAI 연결 재사용, typed error, response 검증 |
 | Repositories | PostgreSQL/Redis timeout, read-only, row limit, 완전한 window 필터링, safe error/logging |
 | Services | typed failure, 공통 client 주입, 저품질 이미지 검색 중단 |
-| Features | OCR runtime, image input, mask/count/normalization/quality 책임 분리 |
+| Features | OCR/image runtime 경계, region telemetry, image/mask/count/normalization/quality 책임 분리 |
 | App lifecycle | OpenAI/Redis lifespan resource 관리 |
 | Scripts | smoke script를 확정된 `top_k` 계약과 요청 형식에 동기화 |
 | Tests | 계약, provider, DB, OCR, 후보 무결성, 결정적 랭킹, 이미지 제한·품질과 normalization 회귀 추가 |
@@ -286,7 +295,7 @@
 ## 11. 누적 검증 및 실행 확인
 
 - 전체 suite: `.\.venv\Scripts\python.exe -m pytest -q`
-- 결과: `249 passed, 1 skipped, 1 warning`
+- 결과: `253 passed, 1 skipped, 1 warning`
 - warning은 기존 pytest cache 디렉터리 권한 경고이며 제품 코드 실패가 아니다.
 - `git diff --check`: whitespace 오류 없음. Windows 작업 트리의 CRLF→LF 안내만 존재한다.
 - 수정·신규 Python 모듈 compile 확인
@@ -305,9 +314,7 @@
 
 ### 4-B 이미지/OCR 후속
 
-- OCR inference와 후속 OpenCV heuristic runtime 실패를 구조화된 분석 실패로 변환한다.
 - 한 요청 안에서 decoded image, region, count 전처리를 공유할 가치가 있는지 측정한 뒤 필요하면 공유한다.
-- `bool(points)`로 탐지 성공을 추론하지 않고 실제 region detection method, confidence와 fallback 여부를 보존한다.
 - 캔들 수 추정 실패 시 문서화된 48개 추정값과 warning으로 진행할지, `needs_clarification`을 반환할지 결정한다.
 - public seam을 도입하는 과정에서 private helper 테스트 결합을 점진적으로 줄인다.
 

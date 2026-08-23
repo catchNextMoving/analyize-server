@@ -194,6 +194,8 @@ warning = image_extracted_fallback
 
 이때 OpenCV 기반 image shape extractor를 실행한다. fallback은 절대 OHLC 가격을 조작하지 않고 normalized 구조 feature를 만든다.
 
+
+local OCR 후처리 또는 OpenCV shape heuristic의 예상 밖 실패는 public extraction 경계에서 안전한 고정 warning으로 변환한다. 구조화 로그에는 request ID, failure stage, exception type과 elapsed time을 기록하고 raw exception 문구는 API 응답에 넣지 않는다.
 OpenCV는 optional dependency다. 설치되지 않은 환경에서는 extractor가 실패 warning을 반환하고, 서버는 기존 candle fallback adapter 또는 `not_found` 응답으로 내려간다.
 
 ## 5. Image Fallback Shape Extraction
@@ -213,6 +215,9 @@ CandleFeaturePoint
 
 품질 정보:
 
+- chart_region_method
+- chart_region_confidence
+- chart_region_fallback_used
 ```text
 ImageExtractionQuality
 - chart_region_detected
@@ -224,7 +229,7 @@ ImageExtractionQuality
 
 포인트가 전혀 없으면 `image_candle_extraction_failed`로 종료한다. 보간 후 target point 수가 모두 채워졌더라도 직접 검출 coverage가 낮으면 낮은 품질로 판정한다. shape `quality_score`가 `0.35` 미만이면 전체 검색과 최근 tail patch에 사용하지 않는다. 전체 image fallback은 `needs_clarification`, `missing_fields=["image"]`, `low_image_quality`와 `이미지 품질이 저조합니다. 다른 이미지를 선택해 주세요.` 메시지를 반환한다. 저품질 tail patch는 건너뛰고 사용 가능한 DB 원본은 그대로 유지한다.
 
-`ChartRegionDetector`는 candle 추출 전에 가격 panel 경계를 먼저 결정한다. 세로형 모바일 화면에서는 반복되는 긴 세로 grid line을 이용해 가격 panel의 상·하단과 우측 가격축 경계를 찾고, 구조적 검출이 실패할 때만 화면 비율 및 색상 전경 기반 fallback을 사용한다. 이 단계에서 거래량 panel을 가격 chart에서 분리하므로 저점 candle이 crop 하단에서 잘리는 것을 방지한다.
+`ChartRegionDetector`는 candle 추출 전에 가격 panel 경계를 결정한다. 세로형 모바일 화면에서는 반복되는 긴 세로 grid line을 먼저 사용하고 colored foreground를 두 번째 실제 탐지 방식으로 사용한다. 둘 다 실패할 때만 `layout_fallback`을 적용한다. `chart_region_detected`는 실제 detector가 성공했을 때만 true이며, `chart_region_fallback_used`가 layout 추정을 별도로 기록한다. fallback도 직접 candle 근거가 동일한 품질 임계값을 통과하면 사용할 수 있다. 이 단계에서 거래량 panel을 가격 chart에서 분리하므로 저점 candle이 crop 하단에서 잘리는 것을 방지한다.
 
 `ImageShapeExtractor`는 검출된 가격 panel 안에서 candle 색상 mask를 target window bin으로 나눠 normalized 구조 point를 만든다. chart 상단 지표 범례 band, 가로 overlay, 우측 가격축을 제거하고, monochrome fallback에서는 같은 x 위치에 세로로 반복되는 고밀도 사각형 UI를 floating control로 판단해 제외한다. 빈 bin은 주변 feature point로 보간하되, 품질 점수는 최종 point 수가 아니라 직접 검출된 bin 비율, wick 증거 비율, chart region confidence, 출력 coverage를 함께 사용한다. contour 기반 candle 분리는 보조 fallback으로 유지한다.
 

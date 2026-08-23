@@ -195,6 +195,8 @@ warning = image_extracted_fallback
 
 Then the OpenCV-based image shape extractor runs. The fallback must create normalized structural features, not fabricated absolute OHLC prices.
 
+
+Unexpected local-OCR postprocessing or OpenCV shape-heuristic failures are converted at the public extraction boundary into safe fixed warnings. Structured logs record the request ID, failure stage, exception type, and elapsed time without putting raw exception text in the API response.
 OpenCV is an optional dependency. When it is not installed, the extractor returns a failure warning and the server falls back to the legacy candle adapter or a structured `not_found` response.
 
 ## 5. Image Fallback Shape Extraction
@@ -214,6 +216,9 @@ CandleFeaturePoint
 
 Quality fields:
 
+- chart_region_method
+- chart_region_confidence
+- chart_region_fallback_used
 ```text
 ImageExtractionQuality
 - chart_region_detected
@@ -225,7 +230,7 @@ ImageExtractionQuality
 
 If no points are detected, the server stops with `image_candle_extraction_failed`. A fully populated target vector can still be low quality when direct detection coverage is poor and interpolation supplied most points. A shape `quality_score` below `0.35` is never used for a full search or a recent-tail patch. Full image fallback returns `needs_clarification`, `missing_fields=["image"]`, and `low_image_quality` with the message `이미지 품질이 저조합니다. 다른 이미지를 선택해 주세요.` A low-quality tail patch is skipped and the usable DB source remains unchanged.
 
-`ChartRegionDetector` resolves the price-panel boundary before candle extraction. On portrait mobile screenshots it uses repeated long vertical grid lines to locate the top, bottom, and right price-axis boundary of the price panel. It uses screen-ratio and colored-foreground fallbacks only when structural detection fails. Separating the volume panel at this stage prevents low-price candles from being clipped by the crop.
+`ChartRegionDetector` resolves the price-panel boundary before candle extraction. On portrait mobile screenshots it first uses repeated long vertical grid lines; colored foreground is the second actual detection method. Only when both fail does it use `layout_fallback`. `chart_region_detected` is true only for an actual detector, while `chart_region_fallback_used` records the layout estimate separately. A fallback can still be usable when direct candle evidence passes the same quality threshold. Separating the volume panel at this stage prevents low-price candles from being clipped by the crop.
 
 `ImageShapeExtractor` splits candle color masks inside the detected price panel into target-window bins and creates normalized structure points. It removes the indicator legend band, horizontal overlays, and the right price axis. In the monochrome fallback, vertically repeated dense square components at the same x position are treated as floating controls and excluded. Empty bins are interpolated from nearby feature points, but quality is based on directly detected bin coverage, wick evidence, chart-region confidence, and output coverage rather than final point count alone. Contour-based candle separation remains as a secondary fallback.
 

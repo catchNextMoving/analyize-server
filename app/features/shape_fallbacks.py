@@ -22,6 +22,8 @@ def extract_colored_candle_points(
         return ShapePointExtraction(
             points=[],
             region_confidence=region_detection.confidence,
+            region_method=region_detection.method,
+            region_fallback_used=region_detection.is_fallback,
         )
     height, width = crop.shape[:2]
     hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
@@ -96,6 +98,8 @@ def extract_colored_candle_points(
         return ShapePointExtraction(
             points=[],
             region_confidence=region_detection.confidence,
+            region_method=region_detection.method,
+            region_fallback_used=region_detection.is_fallback,
         )
 
     merged_bodies = _merge_nearby_bodies(body_candidates)
@@ -120,6 +124,8 @@ def extract_colored_candle_points(
             or point.lower_wick_ratio > 0.02
         ),
         region_confidence=region_detection.confidence,
+        region_method=region_detection.method,
+        region_fallback_used=region_detection.is_fallback,
     )
 
 
@@ -176,6 +182,8 @@ def extract_monochrome_candle_points(
         return ShapePointExtraction(
             points=[],
             region_confidence=region_detection.confidence,
+            region_method=region_detection.method,
+            region_fallback_used=region_detection.is_fallback,
         )
 
     crop_height, crop_width = crop.shape[:2]
@@ -216,6 +224,8 @@ def extract_monochrome_candle_points(
             direct_detection_count=valid_count,
             evidence_count=valid_count,
             region_confidence=region_detection.confidence,
+            region_method=region_detection.method,
+            region_fallback_used=region_detection.is_fallback,
         )
     filled_points = fill_missing_feature_points(raw_points)
     return ShapePointExtraction(
@@ -232,6 +242,8 @@ def extract_monochrome_candle_points(
             )
         ),
         region_confidence=region_detection.confidence,
+        region_method=region_detection.method,
+        region_fallback_used=region_detection.is_fallback,
     )
 
 

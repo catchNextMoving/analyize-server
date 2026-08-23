@@ -60,6 +60,8 @@ class ShapePointExtraction:
     evidence_count: int = 0
     wick_detection_count: int = 0
     region_confidence: float = 0.0
+    region_method: str | None = None
+    region_fallback_used: bool = False
 
 
 def extract_binned_candle_points(
@@ -143,6 +145,8 @@ def extract_binned_candle_points(
             points=[],
             evidence_count=len(raw_points),
             region_confidence=detection.region_detection.confidence,
+            region_method=detection.region_detection.method,
+            region_fallback_used=detection.region_detection.is_fallback,
         )
 
     color_polarities = infer_color_polarities(
@@ -186,6 +190,8 @@ def extract_binned_candle_points(
         evidence_count=len(detected_points),
         wick_detection_count=wick_detection_count,
         region_confidence=detection.region_detection.confidence,
+        region_method=detection.region_detection.method,
+        region_fallback_used=detection.region_detection.is_fallback,
     )
 
 
@@ -255,6 +261,8 @@ def with_normalized_feature_points(
         evidence_count=extraction.evidence_count,
         wick_detection_count=extraction.wick_detection_count,
         region_confidence=extraction.region_confidence,
+        region_method=extraction.region_method,
+        region_fallback_used=extraction.region_fallback_used,
     )
 
 

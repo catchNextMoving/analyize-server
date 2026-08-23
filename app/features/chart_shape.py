@@ -1,3 +1,8 @@
+import logging
+from time import perf_counter
+
+from app.core.deadline import current_request_id
+
 from app.domain.enums import WarningCode
 from app.domain.models import Candle
 from app.features.candle_count import (
@@ -28,6 +33,8 @@ from app.features.shape_sampling import (
 from app.schemas.analysis import WarningMessage
 
 
+logger = logging.getLogger(__name__)
+
 _PROBE_WINDOW_SIZE = 48
 
 
@@ -52,6 +59,35 @@ class ImageShapeExtractor:
     """Orchestrate normalized candle-shape extraction from chart pixels."""
 
     def extract_shape_points(
+        self,
+        metadata: ExtractedChartMetadata,
+        image_bytes: bytes | None,
+        target_window_size: int | None,
+    ) -> ImageShapeExtractionResult:
+        started_at = perf_counter()
+        try:
+            return self._extract_shape_points(
+                metadata=metadata,
+                image_bytes=image_bytes,
+                target_window_size=target_window_size,
+            )
+        except Exception as exc:
+            logger.warning(
+                "Image shape extraction failed",
+                extra={
+                    "request_id": current_request_id(),
+                    "failure_stage": "image_shape_extraction",
+                    "error_type": type(exc).__name__,
+                    "elapsed_ms": round(
+                        (perf_counter() - started_at) * 1000
+                    ),
+                },
+            )
+            return _failed_shape_extraction(
+                "image candle structure extraction failed"
+            )
+
+    def _extract_shape_points(
         self,
         metadata: ExtractedChartMetadata,
         image_bytes: bytes | None,
@@ -185,7 +221,13 @@ def _extraction_quality(
         1.0,
     )
     return ImageExtractionQuality(
-        chart_region_detected=bool(extraction.points),
+        chart_region_detected=(
+            extraction.region_method is not None
+            and not extraction.region_fallback_used
+        ),
+        chart_region_method=extraction.region_method,
+        chart_region_confidence=extraction.region_confidence,
+        chart_region_fallback_used=extraction.region_fallback_used,
         candle_count_estimate=candle_count or len(extraction.points) or None,
         body_detection_ratio=body_detection_ratio,
         wick_detection_ratio=wick_detection_ratio,

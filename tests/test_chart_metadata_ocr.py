@@ -417,6 +417,33 @@ def test_low_confidence_local_ocr_does_not_confirm_required_metadata(monkeypatch
     assert metadata.candle_count_hint is None
     assert metadata.warnings[-1].code == "low_metadata_confidence"
 
+
+
+def test_local_ocr_structures_postprocessing_runtime_failure(
+    monkeypatch,
+    caplog,
+) -> None:
+    def fail_processing(**_kwargs):
+        raise ValueError("private OCR details")
+
+    monkeypatch.setattr(
+        chart_metadata_ocr,
+        "_extract_local_chart_metadata",
+        fail_processing,
+    )
+
+    result = chart_metadata_ocr.extract_local_chart_metadata(b"image")
+
+    assert result.confidence == 0.0
+    assert result.warnings[0].code == "metadata_extraction_failed"
+    assert result.warnings[0].message == "local OCR metadata extraction failed"
+    record = next(
+        item for item in caplog.records
+        if getattr(item, "failure_stage", None)
+        == "local_ocr_metadata_processing"
+    )
+    assert record.error_type == "ValueError"
+    assert "private OCR details" not in result.warnings[0].message
 def test_ocr_debug_images_use_unique_request_directories(tmp_path) -> None:
     cv2 = pytest.importorskip("cv2")
     np = pytest.importorskip("numpy")
