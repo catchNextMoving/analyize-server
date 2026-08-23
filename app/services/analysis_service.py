@@ -4,8 +4,10 @@ from math import ceil
 
 from app.core.config import Settings, get_settings
 from app.core.canonical import canonical_json_hash
+from app.clients.openai_client import OpenAIClient
 from app.clients.openai_metadata import OpenAIChartMetadataExtractor
 from app.clients.openai_search_intent import OpenAISearchIntentResolver
+from app.external_io import RepositoryError
 from app.domain.enums import (
     AssetScope,
     CandleInterval,
@@ -23,6 +25,7 @@ from app.domain.enums import (
     TimeframeMode,
     WarningCode,
 )
+from app.domain.intervals import interval_duration as _interval_duration
 from app.domain.listings import listing_id_for_market, product_form_for_instrument_type
 from app.domain.models import (
     CANDIDATE_POOL_MULTIPLIER,
@@ -35,7 +38,11 @@ from app.domain.models import (
     WindowFeature,
 )
 from app.features.chart_metadata import ChartMetadataExtractor, ExtractedChartMetadata
-from app.features.chart_shape import ImageCandleExtractor, ImageShapeExtractionResult, ImageShapeExtractor
+from app.features.chart_shape import ImageCandleExtractor, ImageShapeExtractor
+from app.features.shape_quality import (
+    LOW_IMAGE_QUALITY_MESSAGE,
+    ImageShapeExtractionResult,
+)
 from app.features.chart_metadata_ocr import LocalChartMetadataExtractor
 from app.features.search_intent import HeuristicSearchIntentResolver, SearchIntentResolver
 from app.features.candle_window import (
@@ -170,7 +177,7 @@ class AnalysisService:
                     _warning(WarningCode.FEATURE_TABLE_NOT_FOUND, "fixed_window feature table is not available yet"),
                 ],
             )
-        except Exception:
+        except RepositoryError:
             return AnalysisSearchResponse(
                 status=SearchStatus.FAILED,
                 request_id=request.request_id,
@@ -365,7 +372,7 @@ class AnalysisService:
                 result_set=_result_set_from_results([]),
                 warnings=[_warning(WarningCode.FEATURE_TABLE_NOT_FOUND, "fixed_window feature table is not available yet")],
             )
-        except Exception:
+        except RepositoryError:
             return SearchResultsResponse(
                 status=SearchStatus.FAILED,
                 request_id=request.request_id,
@@ -411,7 +418,7 @@ class AnalysisService:
                 start_time=search_context.range_start,
                 end_time=search_context.range_end,
             )
-        except Exception:
+        except RepositoryError:
             return []
 
     def _prepare_query(
@@ -437,7 +444,7 @@ class AnalysisService:
                     start_time=metadata.date_range.start_time,
                     end_time=metadata.date_range.end_time,
                 )
-            except Exception:
+            except RepositoryError:
                 return AnalysisSearchResponse(
                     status=SearchStatus.FAILED,
                     request_id=request.request_id,
@@ -555,6 +562,20 @@ class AnalysisService:
             target_window_size=requested_window_size,
         )
         source_warnings.extend(shape_result.warnings)
+        if shape_result.points and not shape_result.is_usable:
+            if not any(warning.code == WarningCode.LOW_IMAGE_QUALITY for warning in source_warnings):
+                source_warnings.append(
+                    _warning(WarningCode.LOW_IMAGE_QUALITY, LOW_IMAGE_QUALITY_MESSAGE)
+                )
+            return AnalysisSearchResponse(
+                status=SearchStatus.NEEDS_CLARIFICATION,
+                request_id=request.request_id,
+                search_profile=request.search_options.search_profile,
+                query_source=QuerySourceType.IMAGE_EXTRACTED,
+                search_options=request.search_options,
+                missing_fields=["image"],
+                warnings=source_warnings,
+            )
         if shape_result.points:
             detected_candle_count = shape_result.quality.candle_count_estimate or len(shape_result.points)
             # The image extractor has already selected a supported fixed-window
@@ -610,6 +631,14 @@ class AnalysisService:
         )
         if shape_result.warnings:
             source_warnings.extend(shape_result.warnings)
+        if shape_result.points and not shape_result.is_usable:
+            source_warnings.append(
+                _warning(
+                    WarningCode.IMAGE_TAIL_PATCH_FAILED,
+                    "image tail patch skipped because image quality is too low",
+                )
+            )
+            return None
         if len(shape_result.points) < missing_tail_intervals:
             source_warnings.append(
                 _warning(
@@ -733,19 +762,6 @@ def _aligned_image_tail_points(
             )
         )
     return aligned
-
-
-def _interval_duration(interval) -> timedelta:
-    return {
-        "5m": timedelta(minutes=5),
-        "15m": timedelta(minutes=15),
-        "30m": timedelta(minutes=30),
-        "1h": timedelta(hours=1),
-        "4h": timedelta(hours=4),
-        "1d": timedelta(days=1),
-        "3d": timedelta(days=3),
-        "1w": timedelta(days=7),
-    }[interval.value]
 
 
 def _validate_window_size(
@@ -1443,7 +1459,11 @@ def _product_form_scope_values(
     return (value,)
 
 
-def create_analysis_service(settings: Settings | None = None) -> AnalysisService:
+def create_analysis_service(
+    settings: Settings | None = None,
+    *,
+    openai_client: OpenAIClient | None = None,
+) -> AnalysisService:
     resolved_settings = settings or get_settings()
     backend = resolved_settings.search_repository_backend.lower()
     if backend not in {"auto", "memory", "postgres"}:
@@ -1458,21 +1478,24 @@ def create_analysis_service(settings: Settings | None = None) -> AnalysisService
             market_data=PostgresMarketDataRepository(connection_factory),
             candidate_search=PostgresCandidateSearchRepository(connection_factory),
             market_symbol_repository=PostgresMarketSymbolRepository(connection_factory),
-            metadata_extractor=_metadata_extractor(resolved_settings),
-            search_intent_resolver=_search_intent_resolver(resolved_settings),
+            metadata_extractor=_metadata_extractor(resolved_settings, openai_client),
+            search_intent_resolver=_search_intent_resolver(resolved_settings, openai_client),
             db_min_coverage_ratio=resolved_settings.db_min_coverage_ratio,
             db_start_tolerance_intervals=resolved_settings.db_start_tolerance_intervals,
         )
 
     return AnalysisService(
-        metadata_extractor=_metadata_extractor(resolved_settings),
-        search_intent_resolver=_search_intent_resolver(resolved_settings),
+        metadata_extractor=_metadata_extractor(resolved_settings, openai_client),
+        search_intent_resolver=_search_intent_resolver(resolved_settings, openai_client),
         db_min_coverage_ratio=resolved_settings.db_min_coverage_ratio,
         db_start_tolerance_intervals=resolved_settings.db_start_tolerance_intervals,
     )
 
 
-def _metadata_extractor(settings: Settings) -> ChartMetadataExtractor:
+def _metadata_extractor(
+    settings: Settings,
+    openai_client: OpenAIClient | None = None,
+) -> ChartMetadataExtractor:
     backend = settings.metadata_extractor_backend.lower()
     local_extractor = LocalChartMetadataExtractor(default_timezone=settings.openai_metadata_timezone)
     if backend in {"local_ocr", "heuristic"}:
@@ -1489,10 +1512,14 @@ def _metadata_extractor(settings: Settings) -> ChartMetadataExtractor:
         timeout_seconds=settings.openai_request_timeout_seconds,
         default_timezone=settings.openai_metadata_timezone,
         fallback_extractor=local_extractor,
+        client=openai_client,
     )
 
 
-def _search_intent_resolver(settings: Settings) -> SearchIntentResolver:
+def _search_intent_resolver(
+    settings: Settings,
+    openai_client: OpenAIClient | None = None,
+) -> SearchIntentResolver:
     backend = settings.search_intent_resolver_backend.lower()
     if backend == "heuristic":
         return HeuristicSearchIntentResolver()
@@ -1504,6 +1531,7 @@ def _search_intent_resolver(settings: Settings) -> SearchIntentResolver:
             model=settings.openai_intent_model,
             timeout_seconds=settings.openai_request_timeout_seconds,
             default_timezone=settings.openai_metadata_timezone,
+            client=openai_client,
         )
     raise ValueError(f"unsupported SEARCH_INTENT_RESOLVER_BACKEND: {backend}")
 

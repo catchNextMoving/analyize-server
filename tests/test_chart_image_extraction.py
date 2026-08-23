@@ -4,7 +4,7 @@ import pytest
 
 from app.domain.enums import CandleInterval
 from app.features.chart_image import ExtractedChartMetadata, ImageShapeExtractor
-from app.features import chart_shape
+from app.features import candle_masks, image_candle_count, shape_sampling
 from app.features.chart_region import detect_chart_region
 from app.schemas.analysis import DateRange
 
@@ -14,7 +14,7 @@ np = pytest.importorskip("numpy")
 
 
 def test_wide_connected_candle_run_uses_right_edge_for_last_candle() -> None:
-    center = chart_shape._edge_candle_run_center(
+    center = image_candle_count._edge_candle_run_center(
         311,
         829,
         typical_run_width=8,
@@ -107,11 +107,11 @@ def test_image_shape_extractor_prefers_valid_candle_count_badge() -> None:
 
 
 def test_candle_count_estimate_uses_larger_valid_detector(monkeypatch) -> None:
-    monkeypatch.setattr(chart_shape, "_estimate_colored_candle_count", lambda cv2, np, image: 4)
-    monkeypatch.setattr(chart_shape, "_estimate_monochrome_candle_count", lambda cv2, np, image: 41)
-    monkeypatch.setattr(chart_shape, "_estimate_x_profile_candle_count", lambda cv2, np, image: 24)
+    monkeypatch.setattr(image_candle_count, "_estimate_colored_candle_count", lambda cv2, np, image: 4)
+    monkeypatch.setattr(image_candle_count, "_estimate_monochrome_candle_count", lambda cv2, np, image: 41)
+    monkeypatch.setattr(image_candle_count, "_estimate_x_profile_candle_count", lambda cv2, np, image: 24)
 
-    assert chart_shape.estimate_candle_count(cv2, np, object()) == 41
+    assert image_candle_count.estimate_candle_count(cv2, np, object()) == 41
 
 
 def test_candle_count_estimate_uses_x_profile_for_dense_connected_candles() -> None:
@@ -119,15 +119,15 @@ def test_candle_count_estimate_uses_x_profile_for_dense_connected_candles() -> N
     image[:] = (18, 18, 18)
     _draw_colored_candles(image, count=48)
 
-    assert chart_shape._estimate_x_profile_candle_count(cv2, np, image) in {47, 48}
-    assert chart_shape.estimate_candle_count(cv2, np, image) in {47, 48}
+    assert image_candle_count._estimate_x_profile_candle_count(cv2, np, image) in {47, 48}
+    assert image_candle_count.estimate_candle_count(cv2, np, image) in {47, 48}
 
 
 def test_periodic_edge_profile_estimates_dense_candle_count() -> None:
     x_values = np.arange(561, dtype=float)
     profile = 100.0 + 60.0 * np.cos((2.0 * np.pi * x_values) / 2.25)
 
-    count = chart_shape._periodic_count_from_edge_profile(
+    count = image_candle_count._periodic_count_from_edge_profile(
         np,
         profile,
         visible_width=537.0,
@@ -139,8 +139,8 @@ def test_periodic_edge_profile_estimates_dense_candle_count() -> None:
 
 
 def test_candle_count_merge_preserves_dense_mobile_candles() -> None:
-    assert chart_shape._merged_x_position_count([10.0, 14.0, 18.0, 22.0], 1000, merge_gap_ratio=0.002) == 4
-    assert chart_shape._merged_x_position_count([10.0, 11.0, 30.0, 31.0], 1000, merge_gap_ratio=0.002) == 2
+    assert image_candle_count._merged_x_position_count([10.0, 14.0, 18.0, 22.0], 1000, merge_gap_ratio=0.002) == 4
+    assert image_candle_count._merged_x_position_count([10.0, 11.0, 30.0, 31.0], 1000, merge_gap_ratio=0.002) == 2
 
 
 def test_legacy_color_polarity_detects_korean_blue_red_convention() -> None:
@@ -149,16 +149,16 @@ def test_legacy_color_polarity_detects_korean_blue_red_convention() -> None:
     first_mask = np.zeros((4, 4), dtype=np.uint8)
     first_mask[:, :2] = 255
 
-    hints = chart_shape._legacy_color_polarity_hints(np, hsv, first_mask)
+    hints = candle_masks.legacy_color_polarity_hints(np, hsv, first_mask)
 
     assert hints == {0: False, 1: True}
 
 
 def test_bucket_prefers_dominant_vertical_candle_over_small_mixed_fragments() -> None:
     positioned_points = [
-        chart_shape._DetectedCandlePoint(
+        shape_sampling.DetectedCandlePoint(
             x_position=0.0,
-            point=chart_shape._ImageShapePoint(
+            point=shape_sampling.ImageShapePoint(
                 price_level=0.1,
                 signed_body_ratio=0.1,
                 upper_wick_ratio=0.1,
@@ -166,9 +166,9 @@ def test_bucket_prefers_dominant_vertical_candle_over_small_mixed_fragments() ->
                 vertical_span=0.02,
             ),
         ),
-        chart_shape._DetectedCandlePoint(
+        shape_sampling.DetectedCandlePoint(
             x_position=0.92,
-            point=chart_shape._ImageShapePoint(
+            point=shape_sampling.ImageShapePoint(
                 price_level=0.45,
                 signed_body_ratio=-0.19,
                 upper_wick_ratio=0.81,
@@ -176,9 +176,9 @@ def test_bucket_prefers_dominant_vertical_candle_over_small_mixed_fragments() ->
                 vertical_span=0.15,
             ),
         ),
-        chart_shape._DetectedCandlePoint(
+        shape_sampling.DetectedCandlePoint(
             x_position=0.96,
-            point=chart_shape._ImageShapePoint(
+            point=shape_sampling.ImageShapePoint(
                 price_level=0.42,
                 signed_body_ratio=0.5,
                 upper_wick_ratio=0.0,
@@ -186,9 +186,9 @@ def test_bucket_prefers_dominant_vertical_candle_over_small_mixed_fragments() ->
                 vertical_span=0.015,
             ),
         ),
-        chart_shape._DetectedCandlePoint(
+        shape_sampling.DetectedCandlePoint(
             x_position=1.0,
-            point=chart_shape._ImageShapePoint(
+            point=shape_sampling.ImageShapePoint(
                 price_level=0.42,
                 signed_body_ratio=0.38,
                 upper_wick_ratio=0.12,
@@ -198,7 +198,7 @@ def test_bucket_prefers_dominant_vertical_candle_over_small_mixed_fragments() ->
         ),
     ]
 
-    bucketed = chart_shape._bucket_positioned_feature_points(positioned_points, target_window_size=2)
+    bucketed = shape_sampling._bucket_positioned_feature_points(positioned_points, target_window_size=2)
 
     assert bucketed[-1].signed_body_ratio < 0
     assert bucketed[-1].upper_wick_ratio > 0.7
@@ -335,12 +335,12 @@ def test_local_stock_test1_144_points_has_no_wick_only_deep_dip() -> None:
 
 def test_bucket_price_outlier_requires_repeated_support() -> None:
     supported = [
-        chart_shape._ImageShapePoint(0.41, 0.1, 0.1, 0.1, 0.2),
-        chart_shape._ImageShapePoint(0.43, 0.1, 0.1, 0.1, 0.2),
+        shape_sampling.ImageShapePoint(0.41, 0.1, 0.1, 0.1, 0.2),
+        shape_sampling.ImageShapePoint(0.43, 0.1, 0.1, 0.1, 0.2),
     ]
-    jpeg_ringing_outlier = chart_shape._ImageShapePoint(0.03, 0.1, 0.1, 0.1, 0.5)
+    jpeg_ringing_outlier = shape_sampling.ImageShapePoint(0.03, 0.1, 0.1, 0.1, 0.5)
 
-    filtered = chart_shape._remove_isolated_bucket_price_outlier(
+    filtered = shape_sampling._remove_isolated_bucket_price_outlier(
         [jpeg_ringing_outlier, *supported]
     )
 
@@ -348,10 +348,10 @@ def test_bucket_price_outlier_requires_repeated_support() -> None:
 
 
 def test_two_sample_bucket_rejects_wick_only_price_outlier() -> None:
-    wick_only_outlier = chart_shape._ImageShapePoint(0.03, 0.004, 0.5, 0.5, 0.41)
-    body_supported = chart_shape._ImageShapePoint(0.45, 1.0, 0.0, 0.0, 0.02)
+    wick_only_outlier = shape_sampling.ImageShapePoint(0.03, 0.004, 0.5, 0.5, 0.41)
+    body_supported = shape_sampling.ImageShapePoint(0.45, 1.0, 0.0, 0.0, 0.02)
 
-    filtered = chart_shape._remove_isolated_bucket_price_outlier(
+    filtered = shape_sampling._remove_isolated_bucket_price_outlier(
         [wick_only_outlier, body_supported]
     )
 
@@ -366,7 +366,7 @@ def test_monochrome_floating_button_group_is_removed_without_erasing_candle() ->
         cv2.rectangle(candle_mask, (20, y), (59, y + 39), 255, -1)
     cv2.line(candle_mask, (220, 80), (220, 230), 255, 2)
 
-    cleaned = chart_shape._remove_floating_ui_components(cv2, np, candle_mask, dark_mask)
+    cleaned = candle_masks.remove_floating_ui_components(cv2, np, candle_mask, dark_mask)
 
     assert cv2.countNonZero(cleaned[45:195, 15:65]) == 0
     assert cv2.countNonZero(cleaned[80:231, 218:223]) > 0
@@ -377,7 +377,7 @@ def test_right_axis_trim_keeps_last_candle_inside_plot() -> None:
     cv2.rectangle(mask, (190, 40), (193, 120), 255, -1)
     cv2.rectangle(mask, (198, 50), (199, 100), 255, -1)
 
-    cleaned = chart_shape._remove_overlay_components(
+    cleaned = candle_masks.remove_overlay_components(
         cv2,
         np,
         mask,

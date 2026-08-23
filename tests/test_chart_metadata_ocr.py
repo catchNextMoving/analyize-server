@@ -4,12 +4,15 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+import app.features.chart_metadata_ocr as chart_metadata_ocr
+
 from app.clients.openai_metadata import OpenAIChartMetadataExtractor
 from app.core.config import Settings
 from app.domain.enums import CandleInterval, ProductForm
-from app.schemas.analysis import DateRange
+from app.schemas.analysis import AnalysisSearchRequest, DateRange
 from app.features.chart_metadata_ocr import (
     LocalChartMetadataExtractor,
+    LocalMetadataExtraction,
     OcrTextCandidate,
     ParsedTimeTick,
     _candle_count_badge_hint,
@@ -181,8 +184,8 @@ def test_local_ocr_parser_extracts_bottom_year_axis_ticks() -> None:
 
     assert [tick.timestamp.year for tick in ticks] == [2017, 2018, 2019, 2020, 2026, 2027]
     assert date_range is not None
-    assert date_range.start_time.year == 2017
-    assert date_range.end_time.year == 2027
+    assert date_range.start_time.astimezone(ZoneInfo("Asia/Seoul")).year == 2017
+    assert date_range.end_time.astimezone(ZoneInfo("Asia/Seoul")).year == 2027
 
 
 def test_visible_date_range_ends_after_last_detected_candle_instead_of_chart_boundary() -> None:
@@ -385,3 +388,42 @@ def _parsed_tick(text: str, timestamp: datetime, center_x: float) -> ParsedTimeT
         confidence=0.9,
         center_x=center_x,
     )
+
+def test_low_confidence_local_ocr_does_not_confirm_required_metadata(monkeypatch) -> None:
+    monkeypatch.setattr(
+        chart_metadata_ocr,
+        "extract_local_chart_metadata",
+        lambda **_kwargs: LocalMetadataExtraction(
+            symbol="BTCUSDT",
+            interval=CandleInterval.ONE_HOUR,
+            date_range=DateRange(
+                start_time="2024-01-01T00:00:00+00:00",
+                end_time="2024-01-03T00:00:00+00:00",
+            ),
+            confidence=0.34,
+            symbol_candidates=(),
+            interval_candidates=(),
+            visible_time_ticks=(),
+            candle_count_hint=48,
+        ),
+    )
+
+    metadata = LocalChartMetadataExtractor(min_confidence=0.55).extract(
+        AnalysisSearchRequest.model_validate({"request_id": "req-low-local-ocr"}),
+        image_bytes=b"image",
+    )
+
+    assert metadata.missing_fields == ["symbol", "interval", "date_range"]
+    assert metadata.candle_count_hint is None
+    assert metadata.warnings[-1].code == "low_metadata_confidence"
+
+def test_ocr_debug_images_use_unique_request_directories(tmp_path) -> None:
+    cv2 = pytest.importorskip("cv2")
+    np = pytest.importorskip("numpy")
+    image = np.zeros((100, 200, 3), dtype=np.uint8)
+
+    first_paths = chart_metadata_ocr._write_debug_images(cv2, image, tmp_path)
+    second_paths = chart_metadata_ocr._write_debug_images(cv2, image, tmp_path)
+
+    assert Path(first_paths[0]).parent != Path(second_paths[0]).parent
+    assert all(Path(path).exists() for path in [*first_paths, *second_paths])

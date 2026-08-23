@@ -15,6 +15,7 @@ from app.api.progressive import (
 )
 from app.core.canonical import canonical_payload_hash
 from app.core.concurrency import SearchTaskRunner
+from app.features.image_input import ImageInputViolation, validate_image_input
 from app.schemas.analysis import (
     AnalysisSearchRequest,
     AnalysisSearchResponse,
@@ -22,11 +23,13 @@ from app.schemas.analysis import (
     SearchResultsRequest,
     SearchResultsResponse,
 )
-from app.services.analysis_service import create_analysis_service
+from app.services.analysis_service import AnalysisService, create_analysis_service
 from app.services.progressive_search import ProgressiveSearchExecutor, validate_results_contract
 
 router = APIRouter(prefix="/analysis", tags=["analysis"])
 searches_router = APIRouter(tags=["analysis"])
+
+_MULTIPART_OVERHEAD_BYTES = 1024 * 1024
 
 
 @router.post("/search", response_model=AnalysisSearchResponse)
@@ -34,8 +37,12 @@ async def search_analysis(
     request: AnalysisSearchRequest,
     http_request: Request,
 ) -> AnalysisSearchResponse:
-    service = create_analysis_service()
-    return await _search_task_runner(http_request).run(service.search, request)
+    service = _create_analysis_service(http_request)
+    return await _search_task_runner(http_request).run(
+        service.search,
+        request,
+        trace_id=request.request_id,
+    )
 
 
 @searches_router.post("/searches", response_model=AnalysisSearchResponse)
@@ -43,12 +50,13 @@ async def create_search(
     http_request: Request,
 ) -> AnalysisSearchResponse:
     parsed_request, image_bytes, image_filename = await _read_multipart_search_request(http_request)
-    service = create_analysis_service()
+    service = _create_analysis_service(http_request)
     return await _search_task_runner(http_request).run(
         service.search,
         parsed_request,
         image_bytes=image_bytes,
         image_filename=image_filename,
+        trace_id=parsed_request.request_id,
     )
 
 
@@ -74,7 +82,7 @@ async def create_input_pattern(
         parsed_request.model_dump(mode="json", by_alias=True),
         image_bytes=image_bytes,
     )
-    service = create_analysis_service()
+    service = _create_analysis_service(http_request)
     executor = ProgressiveSearchExecutor(http_request.app.state.search_idempotency_store)
     try:
         response_json = await _search_task_runner(http_request).run(
@@ -90,6 +98,7 @@ async def create_input_pattern(
                 image_filename=image_filename,
             ),
             include_v2_fields=settings.progressive_response_v2_enabled,
+            trace_id=parsed_request.request_id,
         )
     except Exception as exc:
         error_response = progressive_exception_response(exc, settings.search_idempotency_retry_after_seconds)
@@ -122,7 +131,7 @@ async def create_search_results(
         return key_error
 
     payload_hash, _ = canonical_payload_hash(request.model_dump(mode="json", by_alias=True))
-    service = create_analysis_service()
+    service = _create_analysis_service(http_request)
     executor = ProgressiveSearchExecutor(http_request.app.state.search_idempotency_store)
     try:
         response_json = await _search_task_runner(http_request).run(
@@ -133,6 +142,7 @@ async def create_search_results(
             image_hash=None,
             operation=partial(service.search_results, request),
             include_v2_fields=settings.progressive_response_v2_enabled,
+            trace_id=request.request_id,
         )
     except Exception as exc:
         error_response = progressive_exception_response(exc, settings.search_idempotency_retry_after_seconds)
@@ -142,6 +152,13 @@ async def create_search_results(
     return Response(content=response_json, media_type="application/json")
 
 
+def _create_analysis_service(request: Request) -> AnalysisService:
+    openai_client = request.app.state.openai_client
+    if openai_client is None:
+        return create_analysis_service()
+    return create_analysis_service(openai_client=openai_client)
+
+
 def _search_task_runner(request: Request) -> SearchTaskRunner:
     return request.app.state.search_task_runner
 
@@ -149,7 +166,25 @@ def _search_task_runner(request: Request) -> SearchTaskRunner:
 async def _read_multipart_search_request(
     http_request: Request,
 ) -> tuple[AnalysisSearchRequest, bytes | None, str | None]:
+    settings = http_request.app.state.settings
+    max_body_bytes = settings.search_max_image_bytes + _MULTIPART_OVERHEAD_BYTES
+    content_length = _content_length(http_request)
+    if content_length is not None and content_length > max_body_bytes:
+        raise _image_http_exception(
+            ImageInputViolation(
+                code="MULTIPART_BODY_TOO_LARGE",
+                message=f"multipart request must not exceed {max_body_bytes} bytes",
+            )
+        )
+
     body = await http_request.body()
+    if len(body) > max_body_bytes:
+        raise _image_http_exception(
+            ImageInputViolation(
+                code="MULTIPART_BODY_TOO_LARGE",
+                message=f"multipart request must not exceed {max_body_bytes} bytes",
+            )
+        )
     form = await _read_form(http_request)
     raw_parts = _parse_multipart_parts(body, http_request.headers.get("content-type", ""))
 
@@ -181,8 +216,41 @@ async def _read_multipart_search_request(
     if image is not None and not isinstance(image, (UploadFile, RawMultipartPart)):
         raise HTTPException(status_code=400, detail="image multipart part must be a file")
     image_bytes = await _read_image_bytes(image)
+    if image_bytes is not None:
+        try:
+            validate_image_input(
+                image_bytes,
+                max_bytes=settings.search_max_image_bytes,
+                max_pixels=settings.search_max_image_pixels,
+                max_dimension=settings.search_max_image_dimension,
+            )
+        except ImageInputViolation as exc:
+            raise _image_http_exception(exc) from exc
     image_filename = image.filename if image is not None else None
     return parsed_request, image_bytes, image_filename
+
+
+def _content_length(request: Request) -> int | None:
+    value = request.headers.get("content-length")
+    if value is None:
+        return None
+    try:
+        parsed = int(value)
+    except ValueError:
+        return None
+    return parsed if parsed >= 0 else None
+
+
+def _image_http_exception(exc: ImageInputViolation) -> HTTPException:
+    status_code = 413 if exc.code in {
+        "MULTIPART_BODY_TOO_LARGE",
+        "IMAGE_TOO_LARGE",
+        "IMAGE_DIMENSIONS_TOO_LARGE",
+    } else 400
+    return HTTPException(
+        status_code=status_code,
+        detail={"code": exc.code, "message": exc.message},
+    )
 
 
 @dataclass(frozen=True)
