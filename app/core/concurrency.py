@@ -28,4 +28,4 @@ class SearchTaskRunner:
         **kwargs: P.kwargs,
     ) -> R:
         call = partial(function, *args, **kwargs)
-        return await to_thread.run_sync(call, limiter=self._limiter)
+        return await to_thread.run_sync(call, limiter=self._limiter, abandon_on_cancel=False)

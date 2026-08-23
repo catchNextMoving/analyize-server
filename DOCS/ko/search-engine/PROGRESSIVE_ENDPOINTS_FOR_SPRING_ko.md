@@ -8,8 +8,8 @@
 
 ```text
 1. Spring -> Search Engine: POST /api/v1/searches/input-pattern
-2. Search Engine -> Spring: input_pattern + search_context 반환
-3. Spring: input_pattern 저장, ASSISTANT contentJson.inputPattern 갱신, SSE 발행
+2. Search Engine -> Spring: input_pattern + search_context + effective_search_options 반환
+3. Spring: input_pattern, search_context, effective_search_options와 hash 저장 후 SSE 발행
 4. Spring -> Search Engine: POST /api/v1/searches/results
 5. Search Engine -> Spring: result_set 반환
 6. Spring: 기존 inputPattern 유지, contentJson.resultSet 추가, SSE 발행
@@ -19,6 +19,7 @@
 
 ```http
 POST /api/v1/searches/input-pattern
+Idempotency-Key: chart-search:{requestId}:input-pattern
 Content-Type: multipart/form-data
 ```
 
@@ -87,8 +88,17 @@ image: image/jpeg 또는 image/png
     "windowSize": 48,
     "distanceMetric": "l2",
     "featureVersion": "chart-window-v1",
+    "contextSchemaVersion": "chart-search-context-v1",
+    "effectiveSearchOptionsHash": "sha256...",
     "featureVector": [0.0, 0.12, 0.04, 0.05]
   },
+  "effective_search_options": {
+    "search_profile": "fixed_window",
+    "window_size": 48,
+    "distance_metric": "l2",
+    "top_k": 20
+  },
+  "effective_search_options_hash": "sha256...",
   "warnings": [],
   "missing_fields": []
 }
@@ -99,6 +109,8 @@ Spring 처리:
 ```text
 chart_search_request.input_pattern_json = input_pattern
 chart_search_request.search_context_json = search_context
+chart_search_request.effective_search_options_json = effective_search_options
+chart_search_request.effective_search_options_hash = effective_search_options_hash
 chart_search_request.stage = INPUT_PATTERN_READY
 assistant.contentJson.inputPattern = input_pattern
 SSE chart-search 발행
@@ -135,6 +147,7 @@ SSE chart-search 발행
 
 ```http
 POST /api/v1/searches/results
+Idempotency-Key: chart-search:{requestId}:results
 Content-Type: application/json
 ```
 
@@ -154,7 +167,7 @@ Content-Type: application/json
 }
 ```
 
-`search_context`는 `/input-pattern` 응답에서 받은 값을 그대로 넘긴다. `search_context`는 필수다. 누락되면 `/results` 요청은 유효하지 않은 요청으로 처리된다. 검색엔진 서버는 `search_context.featureVector`를 사용하며, `input_pattern.points`만으로 검색을 재구성하지 않는다. `request_id`, `searchProfile`, `distanceMetric`, `windowSize`는 `search_context`와 요청의 `search_options`가 서로 일치해야 한다. `featureVersion`은 현재 배포된 검색엔진 서버의 feature version과 일치해야 하며, 오래됐거나 호환되지 않는 context는 검색 전에 `status=invalid_request`로 반환한다. `querySource`가 `db_ohlcv`이면 `/results`는 `rangeStart`, `rangeEnd`로 query candle을 다시 조회해 reranking에 사용한다.
+`search_context`, `effective_search_options`, `effective_search_options_hash`는 `/input-pattern` 응답 그대로 저장하고 전달한다. Spring은 hash를 재계산하지 않는다. `/results`는 전달된 options의 canonical JSON SHA-256을 다시 계산해 `search_context.effectiveSearchOptionsHash`와 비교한다. 불일치는 HTTP 409 `SEARCH_OPTIONS_MISMATCH`다. `featureVersion` 또는 `contextSchemaVersion`이 현재 버전과 다르면 각각 HTTP 409 `FEATURE_VERSION_MISMATCH`, `CONTEXT_SCHEMA_VERSION_MISMATCH`를 반환하며 Spring은 해당 검색을 FAILED 처리한다. `querySource=db_ohlcv`이면 최신 DB candle을 다시 조회하므로 최초 실행과 재시도 결과가 달라질 수 있으며, 성공 응답이 Redis에 완료 기록된 이후의 동일 key 재호출만 같은 응답을 재사용한다.
 
 응답 예시:
 
@@ -281,3 +294,42 @@ Content-Type: multipart/form-data
 이 endpoint는 입력 패턴 분석과 최종 검색을 한 번에 수행한다. 응답에는 기존 `query`, `results`와 함께 progressive 호환 필드인 `input_pattern`, `search_context`, `result_set`도 포함될 수 있다.
 
 Progressive UX에서는 `/input-pattern`, `/results` 단계별 endpoint 사용을 권장한다.
+
+## 7. Idempotency 및 오류 계약
+
+두 progressive endpoint는 같은 `request_id`의 기술적 재호출에 대해 `Idempotency-Key`를 사용한다. 물리 Redis key는 key prefix, stage, 현재 feature/context version, `Idempotency-Key`의 SHA-256으로 구성하고, canonical payload hash와 `/input-pattern` 이미지 bytes hash는 Redis value에 저장해 비교한다. payload hash를 물리 key에 넣지 않으므로 같은 key의 다른 payload를 `IDEMPOTENCY_KEY_REUSED`로 판정할 수 있다.
+
+- 최초 요청은 OpenAI/검색 연산 전에 원자적 Lua script로 `IN_PROGRESS` 실행권을 획득한다.
+- 같은 key와 payload가 실행 중이면 HTTP 409 `REQUEST_IN_PROGRESS`와 `Retry-After: 5`를 반환한다.
+- 완료됐다면 저장된 HTTP 200 JSON 응답을 그대로 반환한다.
+- 같은 key의 payload가 다르면 HTTP 409 `IDEMPOTENCY_KEY_REUSED`를 반환한다.
+- Redis 조회 또는 쓰기가 실패하면 연산을 시작하거나 성공 응답을 반환하지 않고 HTTP 503 `IDEMPOTENCY_STORE_UNAVAILABLE`과 `Retry-After`를 반환한다.
+- `ok`, `not_found`, `needs_clarification`, deterministic `invalid_request`만 완료 cache한다. 내부 5xx, OpenAI/DB timeout 및 `failed` 응답은 완료 cache하지 않는다.
+
+오류 body는 `{"status":"error","error":{"code":"...","message":"..."}}` 구조다. V2 rollout에서 header 필수 모드일 때 header가 없으면 HTTP 400 `IDEMPOTENCY_KEY_REQUIRED`, header의 requestId/stage가 body와 다르면 HTTP 400 `INVALID_IDEMPOTENCY_KEY`다.
+
+`IN_PROGRESS` TTL은 60초, `COMPLETED` TTL은 1시간이며 heartbeat는 없다. execution token이 일치할 때만 완료 또는 해제가 가능하다. 공식 [OpenAI Responses create 계약](https://developers.openai.com/api/reference/cli/resources/responses/methods/create)에는 provider idempotency key가 제공되지 않으므로, OpenAI 요청 전송 후 Redis 완료 기록 전에 프로세스가 종료되는 극단적 구간의 exactly-once는 보장하지 않는다.
+
+## 8. 결과 개수와 측정된 응답 크기
+
+Progressive 계약에서 `search_options.top_k`는 Spring의 최종 `resultLimit`이며 허용값은 10, 20, 30이다. 내부 후보 pool은 검색 서버가 `top_k * 5`로 계산한다. `/results`는 최종 결과를 `top_k`로 잘라 그보다 많이 반환하지 않는다.
+
+2026-08-23 인메모리 fixture의 compact UTF-8 JSON 측정값은 다음과 같다.
+
+| 응답 | 직렬화 크기 | 실제 결과 수 |
+|---|---:|---:|
+| `/input-pattern` 평균/최대 | 7,270 / 7,270 bytes | - |
+| `/results`, limit 10 | 5,695 bytes | 10 |
+| `/results`, limit 20 | 11,123 bytes | 20 |
+| `/results`, limit 30 | 13,293 bytes | 24 |
+
+이 값은 fixture 측정치이며 운영 데이터의 절대 최대값이 아니다. 임의 크기 제한은 아직 두지 않으며 운영 관측 후 상한을 정한다.
+
+## 9. 호환 배포 플래그
+
+- `PROGRESSIVE_RESPONSE_V2_ENABLED=false`: 기존 Spring DTO가 모르는 effective options와 context schema/hash 필드를 응답에서 제외하고 기존 version/options 검증 동작을 유지한다.
+- `PROGRESSIVE_RESPONSE_V2_ENABLED=true`: 새 응답 필드와 HTTP 409 버전/options 오류 계약을 활성화한다.
+- `SEARCH_IDEMPOTENCY_REQUIRED=false`: header가 없으면 legacy 실행하며, header가 있으면 Redis 멱등성을 적용한다.
+- `SEARCH_IDEMPOTENCY_REQUIRED=true`: 두 progressive endpoint에서 올바른 header를 필수로 요구한다.
+
+배포 순서는 Spring DTO/오류 parser 반영, header 전송 통합 테스트, `PROGRESSIVE_RESPONSE_V2_ENABLED=true`, 마지막으로 `SEARCH_IDEMPOTENCY_REQUIRED=true`다. 기존 통합 endpoint `/api/v1/searches`는 이 멱등성·V2 응답 변경 대상이 아니다.

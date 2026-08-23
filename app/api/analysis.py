@@ -1,11 +1,19 @@
 import re
 from dataclasses import dataclass
+from functools import partial
 from urllib.parse import unquote_to_bytes
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import ValidationError
 from starlette.datastructures import FormData, UploadFile
+from starlette.responses import Response
 
+from app.api.progressive import (
+    PROGRESSIVE_ERROR_RESPONSES,
+    progressive_exception_response,
+    resolve_idempotency_key,
+)
+from app.core.canonical import canonical_payload_hash
 from app.core.concurrency import SearchTaskRunner
 from app.schemas.analysis import (
     AnalysisSearchRequest,
@@ -15,6 +23,7 @@ from app.schemas.analysis import (
     SearchResultsResponse,
 )
 from app.services.analysis_service import create_analysis_service
+from app.services.progressive_search import ProgressiveSearchExecutor, validate_results_contract
 
 router = APIRouter(prefix="/analysis", tags=["analysis"])
 searches_router = APIRouter(tags=["analysis"])
@@ -43,27 +52,94 @@ async def create_search(
     )
 
 
-@searches_router.post("/searches/input-pattern", response_model=InputPatternResponse)
+@searches_router.post(
+    "/searches/input-pattern",
+    response_model=InputPatternResponse,
+    responses=PROGRESSIVE_ERROR_RESPONSES,
+)
 async def create_input_pattern(
     http_request: Request,
-) -> InputPatternResponse:
+) -> Response:
     parsed_request, image_bytes, image_filename = await _read_multipart_search_request(http_request)
-    service = create_analysis_service()
-    return await _search_task_runner(http_request).run(
-        service.extract_input_pattern,
-        parsed_request,
-        image_bytes=image_bytes,
-        image_filename=image_filename,
+    settings = http_request.app.state.settings
+    idempotency_key, key_error = resolve_idempotency_key(
+        http_request,
+        parsed_request.request_id,
+        "input-pattern",
     )
+    if key_error is not None:
+        return key_error
+
+    payload_hash, image_hash = canonical_payload_hash(
+        parsed_request.model_dump(mode="json", by_alias=True),
+        image_bytes=image_bytes,
+    )
+    service = create_analysis_service()
+    executor = ProgressiveSearchExecutor(http_request.app.state.search_idempotency_store)
+    try:
+        response_json = await _search_task_runner(http_request).run(
+            executor.execute,
+            idempotency_key=idempotency_key,
+            stage="input-pattern",
+            payload_hash=payload_hash,
+            image_hash=image_hash,
+            operation=partial(
+                service.extract_input_pattern,
+                parsed_request,
+                image_bytes=image_bytes,
+                image_filename=image_filename,
+            ),
+            include_v2_fields=settings.progressive_response_v2_enabled,
+        )
+    except Exception as exc:
+        error_response = progressive_exception_response(exc, settings.search_idempotency_retry_after_seconds)
+        if error_response is None:
+            raise
+        return error_response
+    return Response(content=response_json, media_type="application/json")
 
 
-@searches_router.post("/searches/results", response_model=SearchResultsResponse)
+@searches_router.post(
+    "/searches/results",
+    response_model=SearchResultsResponse,
+    responses=PROGRESSIVE_ERROR_RESPONSES,
+)
 async def create_search_results(
     request: SearchResultsRequest,
     http_request: Request,
-) -> SearchResultsResponse:
+) -> Response:
+    settings = http_request.app.state.settings
+    try:
+        validate_results_contract(request, settings.progressive_response_v2_enabled)
+    except Exception as exc:
+        error_response = progressive_exception_response(exc, settings.search_idempotency_retry_after_seconds)
+        if error_response is None:
+            raise
+        return error_response
+
+    idempotency_key, key_error = resolve_idempotency_key(http_request, request.request_id, "results")
+    if key_error is not None:
+        return key_error
+
+    payload_hash, _ = canonical_payload_hash(request.model_dump(mode="json", by_alias=True))
     service = create_analysis_service()
-    return await _search_task_runner(http_request).run(service.search_results, request)
+    executor = ProgressiveSearchExecutor(http_request.app.state.search_idempotency_store)
+    try:
+        response_json = await _search_task_runner(http_request).run(
+            executor.execute,
+            idempotency_key=idempotency_key,
+            stage="results",
+            payload_hash=payload_hash,
+            image_hash=None,
+            operation=partial(service.search_results, request),
+            include_v2_fields=settings.progressive_response_v2_enabled,
+        )
+    except Exception as exc:
+        error_response = progressive_exception_response(exc, settings.search_idempotency_retry_after_seconds)
+        if error_response is None:
+            raise
+        return error_response
+    return Response(content=response_json, media_type="application/json")
 
 
 def _search_task_runner(request: Request) -> SearchTaskRunner:

@@ -32,7 +32,7 @@ parts:
 - image: optional chart image file, image/jpeg 또는 image/png
 ```
 
-입력 이미지와 요청에서 표시용 `input_pattern`과 검색 재개용 `search_context`를 먼저 만든다. Spring은 `input_pattern`을 ASSISTANT 메시지 `contentJson.inputPattern`으로 저장하고 SSE/polling snapshot에 사용한다. `search_context`는 프론트 표시용이 아니라 `/searches/results` 호출을 위해 저장하는 내부 payload다.
+입력 이미지와 요청에서 표시용 `input_pattern`, 검색 재개용 `search_context`, 실제 적용된 `effective_search_options`와 hash를 먼저 만든다. Spring은 `input_pattern`을 ASSISTANT 메시지 `contentJson.inputPattern`으로 저장하고 SSE/polling snapshot에 사용한다. `search_context`는 프론트 표시용이 아니라 `/searches/results` 호출을 위해 저장하는 내부 payload다.
 
 ```text
 POST /api/v1/searches/results
@@ -254,14 +254,45 @@ Spring과 프론트엔드는 MVP 연동에서 위 필드명과 의미를 고정 
     "windowSize": 48,
     "distanceMetric": "l2",
     "featureVersion": "chart-window-v1",
+    "contextSchemaVersion": "chart-search-context-v1",
+    "effectiveSearchOptionsHash": "sha256...",
     "featureVector": [0.0, 0.12, 0.04, 0.05]
   },
+  "effective_search_options": {
+    "search_profile": "fixed_window",
+    "window_size": 48,
+    "distance_metric": "l2",
+    "top_k": 20,
+    "filters": {
+      "market_types": ["USD_M_FUTURES"],
+      "timeframe_mode": "any_timeframe",
+      "symbol_mode": "any_symbol",
+      "asset_scope": "any_asset_class",
+      "instrument_type_scope": "any",
+      "product_form_scope": "any",
+      "start_time_from": null,
+      "end_time_to": null,
+      "exclude_symbols": [],
+      "min_avg_quote_volume": null,
+      "min_max_quote_volume": null,
+      "min_total_quote_volume": null,
+      "min_volume_spike_ratio": null
+    },
+    "rerank_weights": {
+      "price_shape": 0.3,
+      "candle_shape": 0.3,
+      "wick": 0.2,
+      "volume_pattern": 0.15,
+      "volatility": 0.05
+    }
+  },
+  "effective_search_options_hash": "sha256...",
   "warnings": [],
   "missing_fields": []
 }
 ```
 
-`input_pattern.points`는 프론트 표시용이다. `/searches/results`에서 `search_context`는 필수이며, 검색엔진 서버는 `search_context.featureVector`를 사용한다. `input_pattern.points`만으로 검색 feature를 재구성하지 않는다. `request_id`, `searchProfile`, `distanceMetric`, `windowSize`는 `search_context`와 요청 `search_options`가 서로 일치해야 한다. `search_context.featureVersion`도 현재 검색엔진 서버의 feature version과 일치해야 한다.
+`input_pattern.points`는 프론트 표시용이다. `/searches/results`에서 `search_context`는 필수이며, 검색엔진 서버는 `search_context.featureVector`를 사용한다. Spring은 `/input-pattern`이 반환한 `effective_search_options`를 `search_options`로 그대로 전달한다. V2 계약은 canonical options hash 불일치를 HTTP 409 `SEARCH_OPTIONS_MISMATCH`, feature/context version 불일치를 각각 HTTP 409 `FEATURE_VERSION_MISMATCH`, `CONTEXT_SCHEMA_VERSION_MISMATCH`로 반환한다.
 
 `input_pattern.extractionMethod`는 프론트 표시용 데이터 출처다. 새 클라이언트는 이 값을 사용해 사용자에게 DB 원본 데이터 기반인지 이미지 fallback 기반인지 표시한다. 기존 내부 검색 계약인 `search_context.querySource`는 그대로 유지한다.
 
@@ -331,12 +362,21 @@ Spring과 프론트엔드는 MVP 연동에서 위 필드명과 의미를 고정 
 }
 ```
 
-`feature_version`은 DB feature table의 version과 반드시 일치해야 한다. Progressive 요청에서는 오래됐거나 호환되지 않는 `search_context.featureVersion`을 `/searches/results`가 후보 검색 전에 `status=invalid_request`로 거절한다. 현재 version은 아래와 같다.
+`feature_version`은 DB feature table의 version과 반드시 일치해야 한다. V2 progressive 요청의 오래되거나 호환되지 않는 `search_context.featureVersion`은 후보 검색 전에 HTTP 409 `FEATURE_VERSION_MISMATCH`로 거절한다. 현재 version은 아래와 같다.
 
 ```text
 chart-window-v1
 ```
 
+## Progressive V2 멱등성 계약
+
+두 단계는 각각 `chart-search:{requestId}:input-pattern`, `chart-search:{requestId}:results` 형식의 `Idempotency-Key`를 사용한다. Redis는 실행 전 `IN_PROGRESS`를 원자적으로 획득하며 완료 HTTP 200 JSON을 1시간 저장한다. 실행 중 중복은 HTTP 409 `REQUEST_IN_PROGRESS`, key/payload 충돌은 HTTP 409 `IDEMPOTENCY_KEY_REUSED`, Redis 장애는 HTTP 503 `IDEMPOTENCY_STORE_UNAVAILABLE`이다. 실행 TTL은 60초이고 `REQUEST_IN_PROGRESS`와 503에는 `Retry-After`가 포함된다. 상세 key 구조, cache 정책, rollout flag는 `PROGRESSIVE_ENDPOINTS_FOR_SPRING_ko.md`를 따른다.
+Progressive HTTP 계약·인프라 오류는 아래 typed JSON body를 사용하며 생성된 OpenAPI 문서의 HTTP 400, 409, 503 응답으로 선언한다. 이 오류는 `status`가 `ok`, `needs_clarification`, `invalid_request`, `not_found`, `failed`인 정상 HTTP 200 도메인 응답과 구분한다.
+
+`{"status":"error","error":{"code":"MACHINE_READABLE_CODE","message":"사람이 읽을 수 있는 상세 설명"}}`
+
+
+`PROGRESSIVE_RESPONSE_V2_ENABLED=false`에서는 strict Spring DTO 호환을 위해 새 필드를 숨긴다. `SEARCH_IDEMPOTENCY_REQUIRED=false`에서는 header 없는 기존 호출을 허용하되, 유효한 header가 오면 Redis 멱등성을 적용한다.
 ## 5. Status 처리
 
 ```text
