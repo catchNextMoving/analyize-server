@@ -312,7 +312,7 @@ Progressive UX에서는 `/input-pattern`, `/results` 단계별 endpoint 사용�
 
 ## 8. 결과 개수와 측정된 응답 크기
 
-Progressive 계약에서 `search_options.top_k`는 Spring의 최종 `resultLimit`이며 허용값은 10, 20, 30이다. 내부 후보 pool은 검색 서버가 `top_k * 5`로 계산한다. `/results`는 최종 결과를 `top_k`로 잘라 그보다 많이 반환하지 않는다.
+Progressive 계약에서 `search_options.top_k`는 Spring의 최종 `resultLimit`이며 허용값은 10, 20, 30이다. 내부 후보 pool은 검색 서버가 `top_k * 10`으로 계산한다. `/results`는 최종 결과를 `top_k`로 잘라 그보다 많이 반환하지 않는다.
 
 2026-08-23 인메모리 fixture의 compact UTF-8 JSON 측정값은 다음과 같다.
 

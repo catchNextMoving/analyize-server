@@ -17,6 +17,8 @@ parts:
 
 일반 이미지 검색 요청에서는 이 endpoint를 사용한다.
 
+`image` part는 8 MiB(8,388,608 bytes), decode 후 12,000,000 pixels, 가로·세로 각 4,096 pixels를 초과할 수 없다. 검색엔진 서버는 직접 호출될 수도 있으므로 frontend 및 Spring 경계와 같은 제한을 다시 검증한다. image byte 또는 해상도 상한을 초과하면 HTTP `413`과 `IMAGE_TOO_LARGE` 또는 `IMAGE_DIMENSIONS_TOO_LARGE`를 반환한다.
+
 하위 호환을 위해 `request`를 일반 form text field에 JSON string으로 담아 보내는 방식도 허용한다. 신규 Spring 연동은 구조화된 `application/json` part를 기본 계약으로 사용한다. 검색엔진 서버는 Spring `RestClient` 등 multipart 구현 차이를 흡수하기 위해 `request`가 filename 없는 JSON part, filename 있는 JSON file part, 일반 text field 중 어떤 형태로 들어와도 동일하게 `AnalysisSearchRequest`로 검증한다.
 
 `request` part를 찾지 못하면 `400`을 반환한다. 이때 detail에는 `code=missing_request_part`와 서버가 인식한 multipart part 요약이 포함되어, Spring/FastAPI 사이의 multipart 호환성 문제를 추적할 수 있어야 한다.
@@ -111,7 +113,7 @@ Spring이 이미 알고 있는 metadata는 명시해서 보낼 수 있다.
     "search_profile": "fixed_window",
     "window_size": 48,
     "distance_metric": "l2",
-    "top_k": 5
+    "top_k": 10
   }
 }
 ```
@@ -123,11 +125,13 @@ request_id       필수
 search_profile   검색 시 필수; MVP는 fixed_window만 지원
 distance_metric  MVP는 l2만 지원; cosine은 invalid_request 반환
 window_size      선택값; 지원 값은 12, 24, 48, 72, 96, 120, 144
-top_k            최종 반환 결과 수, 1..3000; 내부 1차 후보 풀은 top_k * 5
+top_k            최종 반환 결과 수, 10·20·30 중 하나; 내부 1차 후보 풀은 top_k * 10(100·200·300)
 symbol           이미지 metadata extraction으로 찾을 수 있으면 생략 가능
 interval         이미지 metadata extraction으로 찾을 수 있으면 생략 가능
 date_range       이미지 tick에서 추정할 수 있으면 생략 가능
 ```
+
+요청의 모든 중첩 단계에서 알 수 없는 필드는 HTTP 422로 거절한다. datetime에는 timezone offset이 있어야 하며 내부에서는 UTC로 정규화하고 종료 시각은 시작 시각보다 뒤여야 한다. 검색 수치에는 NaN/Inf를 허용하지 않으며 rerank weight는 음수가 아니고 적어도 하나는 0보다 커야 한다.
 
 `5m`, `15m`, `30m`은 Binance `BTCUSDT`, `ETHUSDT`의 `SPOT`, `USD_M_FUTURES`만 지원한다.
 

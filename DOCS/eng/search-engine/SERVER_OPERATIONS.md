@@ -230,3 +230,27 @@ PROGRESSIVE_RESPONSE_V2_ENABLED=false
 ```
 
 Requests carrying an Idempotency-Key fail closed with HTTP 503 when Redis is unconfigured or a connection/write/`noeviction` error occurs. Keep both rollout flags `false` until the Spring DTO and header integration is ready. Enable the V2 response first and required-header mode last.
+
+## 11. Startup validation and the search time budget
+
+Configuration is loaded once when the application is created. Invalid backend names, API prefixes, IANA timezones, numeric ranges, and missing requirements for an active dependency fail startup instead of failing on the first search request. The active `postgres` backend requires a database URL, required idempotency requires a Redis host, and an active `openai` backend requires `OPENAI_API_KEY`. Credentials and connection URLs are excluded from the `Settings` representation so exception and debug output do not disclose them. Providers that are not active are not required to have credentials; `hybrid` metadata extraction without an OpenAI key continues to use its local fallback.
+
+Process environment variables take precedence over `.env` and profile files even when their value is explicitly empty. An empty value can therefore disable an optional inherited setting; startup still fails when that setting is required by an active backend. Configuration caches must be reset through `clear_settings_cache()` in tests or runtime setup code that intentionally changes environment inputs.
+
+A search operation has a 60-second operational budget. `OPENAI_REQUEST_TIMEOUT_SECONDS` must be from 1 through 59 seconds, `SEARCH_IDEMPOTENCY_IN_PROGRESS_TTL_SECONDS` must be at least 60 seconds, and the retry-after value must remain below the in-progress TTL. The synchronous search worker is not force-cancelled by an artificial asynchronous wrapper timeout; provider and repository operations must use bounded I/O timeouts so the worker can actually stop within the budget.
+The request deadline starts before the worker waits for a concurrency slot, so queue time is included in the 60-second budget. Each OpenAI call and PostgreSQL connection derives its timeout from the remaining budget. PostgreSQL sessions are read-only and apply a statement timeout; one source-chart candle query loads at most the configured number plus one overflow-detection row.
+
+```dotenv
+DATABASE_CONNECT_TIMEOUT_SECONDS=5
+DATABASE_STATEMENT_TIMEOUT_SECONDS=20
+DATABASE_MAX_SOURCE_CANDLES=3000
+SEARCH_MAX_IMAGE_BYTES=8388608
+SEARCH_MAX_IMAGE_PIXELS=12000000
+SEARCH_MAX_IMAGE_DIMENSION=4096
+```
+
+The image limits mirror the shared frontend and Spring 8 MiB policy and remain enforced at this internal service boundary. `SEARCH_MAX_IMAGE_BYTES` may be lowered per environment but cannot exceed 8 MiB; decoded images are additionally bounded by pixel count and side length before OpenCV/OCR work begins.
+
+`DATABASE_MAX_SOURCE_CANDLES` limits only candles loaded for the source chart interval. It does not control historical candidate count. Candidate retrieval remains exactly `top_k * 10`, which means 100, 200, or 300 candidates for final result limits 10, 20, or 30.
+
+When an OpenAI provider is active, the application creates one SDK client during its lifespan, shares its HTTP connection pool across metadata and intent calls, and closes it on shutdown. Expected provider timeouts, API failures, and invalid structured responses are converted to typed failures and use the documented local fallback. Unexpected programming errors are not swallowed. Safe failure logs include `request_id`, stage, elapsed time, and error type, but never credentials, raw prompts, or image data.

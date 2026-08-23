@@ -425,7 +425,7 @@ chart_window_feature_multiscale_er48_1h   -> HNSW index
 
 ```text
 내부 후보 풀:
-top_k * 5
+top_k * 10
 ```
 
 ## 9. Metadata Filter

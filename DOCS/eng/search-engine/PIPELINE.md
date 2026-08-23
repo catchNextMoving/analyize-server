@@ -223,7 +223,7 @@ ImageExtractionQuality
 - quality_score
 ```
 
-If no points are detected, the server stops with `image_candle_extraction_failed`. A fully populated target vector can still be low quality when direct detection coverage is poor and interpolation supplied most points. If quality is low but some points exist, the extractor returns them with a warning, and the search pipeline decides whether to use them for tail patching or full fallback based on the query source situation.
+If no points are detected, the server stops with `image_candle_extraction_failed`. A fully populated target vector can still be low quality when direct detection coverage is poor and interpolation supplied most points. A shape `quality_score` below `0.35` is never used for a full search or a recent-tail patch. Full image fallback returns `needs_clarification`, `missing_fields=["image"]`, and `low_image_quality` with the message `이미지 품질이 저조합니다. 다른 이미지를 선택해 주세요.` A low-quality tail patch is skipped and the usable DB source remains unchanged.
 
 `ChartRegionDetector` resolves the price-panel boundary before candle extraction. On portrait mobile screenshots it uses repeated long vertical grid lines to locate the top, bottom, and right price-axis boundary of the price panel. It uses screen-ratio and colored-foreground fallbacks only when structural detection fails. Separating the volume panel at this stage prevents low-price candles from being clipped by the crop.
 
@@ -277,7 +277,7 @@ Endpoint smoke:
 
 This smoke verifies that the pipeline starts with `query.symbol=GUAUSDT`, `query.interval=1d`, `query.range_start=2026-04-12T09:00:00+09:00`, and `query.range_end=2026-06-21T09:00:00+09:00` without an OpenAI call.
 
-Keep the fallback policy: if OCR confidence is low or any required field among symbol, interval, and date_range is missing, route to the OpenAI backend or ask the user for clarification.
+Keep the fallback policy: local OCR values below the confidence threshold do not confirm symbol, interval, date range, asset class, product form, or candle-count hints. Hybrid mode routes the still-missing fields to the OpenAI backend. Local-only mode continues only with independently usable image-shape evidence or asks the user for clarification.
 
 ## 7. OpenAI Metadata Smoke Test
 

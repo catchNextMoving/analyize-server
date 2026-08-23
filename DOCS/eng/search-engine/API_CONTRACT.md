@@ -17,6 +17,8 @@ parts:
 
 Use this endpoint for normal image search requests.
 
+The `image` part must not exceed 8 MiB (8,388,608 bytes), 12,000,000 decoded pixels, or 4,096 pixels on either side. The Search Engine Server enforces the same limit as the frontend and Spring boundary because it can also be called directly. Oversized image bytes or dimensions return HTTP `413` with `IMAGE_TOO_LARGE` or `IMAGE_DIMENSIONS_TOO_LARGE`.
+
 For backward compatibility, the server also accepts `request` as a plain form text field containing a JSON string. New Spring integration should use the structured `application/json` part contract. To absorb differences between multipart implementations such as Spring `RestClient`, the search-engine server validates `request` the same way whether it arrives as a JSON part without a filename, a JSON file part with a filename, or a plain text field.
 
 If the `request` part cannot be found, the server returns `400`. The detail must include `code=missing_request_part` and a summary of the multipart parts recognized by the server so Spring/FastAPI multipart compatibility issues can be traced.
@@ -111,7 +113,7 @@ Structured metadata may be provided by Spring when already known:
     "search_profile": "fixed_window",
     "window_size": 48,
     "distance_metric": "l2",
-    "top_k": 5
+    "top_k": 10
   }
 }
 ```
@@ -123,11 +125,13 @@ request_id       required
 search_profile   required for search; MVP supports fixed_window only
 distance_metric  MVP supports l2 only; cosine returns invalid_request
 window_size      optional; supported values are 12, 24, 48, 72, 96, 120, 144
-top_k            final result count, 1..3000; the internal stage-1 candidate pool is top_k * 5
+top_k            final result count, one of 10, 20, or 30; the internal stage-1 candidate pool is top_k * 10 (100, 200, or 300)
 symbol           optional if metadata extraction can find it from image
 interval         optional if metadata extraction can find it from image
 date_range       optional if metadata extraction can infer it from image ticks
 ```
+
+Unknown fields are rejected with HTTP 422 at every request nesting level. Datetimes must include a timezone offset, are normalized to UTC internally, and an end time must be later than its start time. Numeric search values must be finite; rerank weights must be non-negative with at least one positive weight.
 
 Intervals `5m`, `15m`, and `30m` support only Binance `BTCUSDT` and `ETHUSDT` for `SPOT` and `USD_M_FUTURES`.
 

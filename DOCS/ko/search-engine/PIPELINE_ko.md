@@ -222,7 +222,7 @@ ImageExtractionQuality
 - quality_score
 ```
 
-포인트가 전혀 없으면 `image_candle_extraction_failed`로 종료한다. 보간 후 target point 수가 모두 채워졌더라도 직접 검출 coverage가 낮으면 낮은 품질로 판정한다. 품질이 낮지만 일부 포인트가 있으면 warning을 포함해 반환하고, 검색 파이프라인은 요청 source 상황에 따라 tail patch 또는 fallback 사용 여부를 결정한다.
+포인트가 전혀 없으면 `image_candle_extraction_failed`로 종료한다. 보간 후 target point 수가 모두 채워졌더라도 직접 검출 coverage가 낮으면 낮은 품질로 판정한다. shape `quality_score`가 `0.35` 미만이면 전체 검색과 최근 tail patch에 사용하지 않는다. 전체 image fallback은 `needs_clarification`, `missing_fields=["image"]`, `low_image_quality`와 `이미지 품질이 저조합니다. 다른 이미지를 선택해 주세요.` 메시지를 반환한다. 저품질 tail patch는 건너뛰고 사용 가능한 DB 원본은 그대로 유지한다.
 
 `ChartRegionDetector`는 candle 추출 전에 가격 panel 경계를 먼저 결정한다. 세로형 모바일 화면에서는 반복되는 긴 세로 grid line을 이용해 가격 panel의 상·하단과 우측 가격축 경계를 찾고, 구조적 검출이 실패할 때만 화면 비율 및 색상 전경 기반 fallback을 사용한다. 이 단계에서 거래량 panel을 가격 chart에서 분리하므로 저점 candle이 crop 하단에서 잘리는 것을 방지한다.
 

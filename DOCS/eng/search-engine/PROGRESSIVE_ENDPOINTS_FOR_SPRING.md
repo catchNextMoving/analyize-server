@@ -269,7 +269,7 @@ Error bodies use `{"status":"error","error":{"code":"...","message":"..."}}`. Wh
 
 ## 8. Result Count and Measured Response Sizes
 
-For progressive calls, `search_options.top_k` is Spring's final `resultLimit` and its allowed values are 10, 20, and 30. The Search Engine Server derives its internal candidate pool as `top_k * 5`. `/results` truncates final results to `top_k`.
+For progressive calls, `search_options.top_k` is Spring's final `resultLimit` and its allowed values are 10, 20, and 30. The Search Engine Server derives its internal candidate pool as `top_k * 10`. `/results` truncates final results to `top_k`.
 
 Compact UTF-8 JSON measured on the in-memory fixture on 2026-08-23:
 

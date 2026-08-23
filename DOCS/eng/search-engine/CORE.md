@@ -424,7 +424,7 @@ External `top_k` is the final result count. Because stage 1 retrieves candidates
 
 ```text
 internal candidate pool:
-top_k * 5
+top_k * 10
 ```
 
 ## 9. Metadata Filter
