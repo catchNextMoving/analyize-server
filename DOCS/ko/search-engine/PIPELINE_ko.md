@@ -229,7 +229,7 @@ ImageExtractionQuality
 - quality_score
 ```
 
-포인트가 전혀 없으면 `image_candle_extraction_failed`로 종료한다. 보간 후 target point 수가 모두 채워졌더라도 직접 검출 coverage가 낮으면 낮은 품질로 판정한다. shape `quality_score`가 `0.35` 미만이면 전체 검색과 최근 tail patch에 사용하지 않는다. 전체 image fallback은 `needs_clarification`, `missing_fields=["image"]`, `low_image_quality`와 `이미지 품질이 저조합니다. 다른 이미지를 선택해 주세요.` 메시지를 반환한다. 저품질 tail patch는 건너뛰고 사용 가능한 DB 원본은 그대로 유지한다.
+shape point를 만들지 못하면 전체 image fallback은 후보 검색 전에 중단하고 `needs_clarification`, `missing_fields=["image"]`, `image_candle_extraction_failed`, `이미지로부터 차트 특징을 추출하지 못했습니다. 이미지를 다시 첨부해 주세요.`를 반환한다. 보간 후 target point 수가 모두 채워졌더라도 직접 검출 coverage가 낮으면 낮은 품질로 판정한다. shape `quality_score`가 `0.35` 미만이면 전체 검색과 최근 tail patch에 사용하지 않는다. 이 저품질 경로는 같은 clarification 상태와 `low_image_quality`, `이미지 품질이 저조합니다. 다른 이미지를 선택해 주세요.`를 반환한다. 저품질 tail patch는 건너뛰고 사용 가능한 DB 원본은 그대로 유지한다.
 
 `ChartRegionDetector`는 candle 추출 전에 가격 panel 경계를 결정한다. 세로형 모바일 화면에서는 반복되는 긴 세로 grid line을 먼저 사용하고 colored foreground를 두 번째 실제 탐지 방식으로 사용한다. 둘 다 실패할 때만 `layout_fallback`을 적용한다. `chart_region_detected`는 실제 detector가 성공했을 때만 true이며, `chart_region_fallback_used`가 layout 추정을 별도로 기록한다. fallback도 직접 candle 근거가 동일한 품질 임계값을 통과하면 사용할 수 있다. 이 단계에서 거래량 panel을 가격 chart에서 분리하므로 저점 candle이 crop 하단에서 잘리는 것을 방지한다.
 
@@ -243,6 +243,8 @@ ImageExtractionQuality
 4. 색상·monochrome 연결요소 기반 pixel 후보 수
 
 badge 값은 날짜 범위와 모순되지 않을 때 최우선으로 사용한다. badge가 없으면 x축 주기와 시간 범위 추정치를 결합하고, 작은 candle이 서로 붙어 연결요소 수가 현저히 작아진 경우에는 연결요소 추정치를 폐기한다. 최종 candle 수는 지원 fixed-window 크기인 `12, 24, 48, 72, 96, 120, 144` 중 가장 가까운 값으로 매핑한다. 단순 이미지 확대는 정보량을 늘리지 않으므로 기본 경로에서 사용하지 않는다.
+
+모든 candle 수 근거가 없거나 신뢰할 수 없으면 extractor는 48개 window를 probe하거나 기본값으로 사용하지 않는다. shape 전략과 후보 검색 전에 중단하고 위의 이미지 특징 추출 실패 계약을 반환한다. Spring이 window를 명시했다면 이미지 candle 수 추정에 실패해도 해당 window를 사용할 수 있다.
 
 추가 운영 보강 항목은 증권사별 panel layout 및 candle 색상 threshold 회귀 fixture 확장이다.
 

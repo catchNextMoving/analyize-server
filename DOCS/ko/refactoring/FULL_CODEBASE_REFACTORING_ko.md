@@ -12,12 +12,12 @@
 | 서비스 | Search Engine Server |
 | 작업 브랜치 | `refactor/search-contract-hardening` |
 | 진행 상태 | 1~4단계 정확성 묶음 완료, 5단계 첫 service lifecycle 묶음 구현 완료 |
-| 완료 단계 | 계약·도메인, provider, 저장소·동시성 기반, 4-A 후보/랭킹 정확성, 4-B 이미지/OCR 실패 경계, app-scoped service lifecycle |
-| 다음 단계 | 5단계 구조화 실패 및 검색 실행 통합을 계속하고, 미결 4단계 정책은 명시적으로 보류 |
-| 최근 전체 검증 | `254 passed, 1 skipped` |
+| 완료 단계 | 계약·도메인, provider, 저장소·동시성 기반, 4-A 후보/랭킹 정확성, 캔들 수 미확정 거절을 포함한 4-B 이미지/OCR 실패 경계, app-scoped service lifecycle |
+| 다음 단계 | 5단계 구조화 실패 및 검색 실행 통합 계속 |
+| 최근 전체 검증 | `256 passed, 1 skipped` |
 | 최종 수정일 | 2026-08-24 |
 
-4-A와 4-B는 로컬 커밋 `7165cc8`, `e9fd1ff`에 기록했다. 5단계 lifecycle 작업은 다음 응집된 로컬 커밋이며 원격 저장소에는 푸시하지 않았다.
+4-A, 4-B와 5단계 첫 lifecycle 묶음은 로컬 커밋 `7165cc8`, `e9fd1ff`, `79fa2d7`에 기록했다. 캔들 수 미확정 실패 계약도 별도의 응집된 로컬 커밋으로 유지하며 원격 저장소에는 푸시하지 않았다.
 
 ## 2. 검수 목표와 원칙
 
@@ -48,9 +48,9 @@
 | 1 | `app/api`, `app/schemas`, 외부 계약과 도메인 입력 불변식 | 잘못된 입력과 계약 불일치를 먼저 차단해 내부 전제를 안정화 | 완료 |
 | 2 | `app/core`, `app/clients`, `app/repositories`, 설정과 외부 I/O | 모든 서비스가 의존하는 timeout, 오류 경계, 연결 정책 정비 | 완료 |
 | 3 | 저장소, 동시성, PostgreSQL/Redis 경계와 idempotency | 분석 판단 전에 영속성과 실행 소유권을 안정화 | 완료 |
-| 4-A | 일반 feature, 후보 조회, 유사도와 reranking | 데이터 무결성, 점수 정확성, 결정적 순서 검증 | 핵심 정확성 구현 완료; 정책·낮은 우선순위 후속 남음 |
-| 4-B | 이미지 입력, OCR, 차트 영역과 캔들 형상 추출 | 품질 gate와 유지보수 가능한 전처리 경계 확립 | 부분 완료 |
-| 5 | 서비스 계층: symbol resolution, progressive 실행, `AnalysisService` | 오케스트레이션 중복과 불일치한 실패 처리 제거 | 검수 완료; 구현 예정 |
+| 4-A | 일반 feature, 후보 조회, 유사도와 reranking | 데이터 무결성, 점수 정확성, 결정적 순서 검증 | 정확성 완료; 선택적 helper 중복 제거만 남음 |
+| 4-B | 이미지 입력, OCR, 차트 영역과 캔들 형상 추출 | 품질 gate와 유지보수 가능한 전처리 경계 확립 | 정확성·실패 계약 완료; 측정·테스트 결합 후속만 남음 |
+| 5 | 서비스 계층: symbol resolution, progressive 실행, `AnalysisService` | 오케스트레이션 중복과 불일치한 실패 처리 제거 | 첫 lifecycle 묶음 완료; 나머지 구현 예정 |
 | 6 | API·앱 조립, lifecycle, readiness, CORS와 최종 통합 | 서비스 리팩터링 후 HTTP·배포 경계 검증 | 예정 |
 
 ## 4. 검수 중 확정한 정책 결정
@@ -68,6 +68,10 @@
 | 형상 품질 | `quality_score < 0.35`는 검색에 사용하지 않음; 정확히 `0.35`는 허용 |
 | 저품질 전체 이미지 | `needs_clarification`, `missing_fields=["image"]`, `low_image_quality` 반환 |
 | 사용자 안내 | `이미지 품질이 저조합니다. 다른 이미지를 선택해 주세요.` |
+| 이미지 캔들 수 미확정 | 명시 window와 신뢰할 수 있는 추정값이 모두 없으면 추출 중단; 48개 probe/default 금지 |
+| 이미지 특징 추출 실패 | `needs_clarification`, `missing_fields=["image"]`, `image_candle_extraction_failed` 반환 |
+| 추출 실패 사용자 안내 | `이미지로부터 차트 특징을 추출하지 못했습니다. 이미지를 다시 첨부해 주세요.` |
+| 현재 provider 경로 | 현재 설정은 metadata `local_ocr`, intent heuristic이며 비활성 OpenAI 구현은 명시적으로 보류 |
 
 ## 5. 1단계: 외부 API 계약과 스키마
 
@@ -206,6 +210,13 @@
 - 전체 image fallback은 후보 검색을 하지 않고 `needs_clarification`, `missing_fields=["image"]`, `low_image_quality`와 `이미지 품질이 저조합니다. 다른 이미지를 선택해 주세요.`를 반환한다.
 - tail patch가 저품질이면 patch만 건너뛰고 사용 가능한 DB source를 유지한다.
 
+#### 캔들 수 미확정과 특징 추출 실패
+
+- Spring이 명시한 `search_options.window_size`는 그대로 우선한다.
+- 명시 window가 없으면 badge, 주기, 시간축 또는 pixel 기반의 신뢰할 수 있는 캔들 수 근거가 필요하며, 더는 48개 window를 임의 probe하지 않는다.
+- 캔들 수를 끝내 확정하지 못하면 shape 전략과 후보 검색 전에 중단한다.
+- 캔들 수 미확정 또는 기존 추출 경로의 최종 실패는 `needs_clarification`, `missing_fields=["image"]`, `image_candle_extraction_failed`, `이미지로부터 차트 특징을 추출하지 못했습니다. 이미지를 다시 첨부해 주세요.`를 반환한다.
+
 #### OCR 신뢰도와 자원 수명
 
 - local OCR confidence가 임계값 미만이면 OCR-only symbol, interval, date range, asset/instrument/product와 candle count를 확정하지 않는다.
@@ -224,11 +235,11 @@
 
 #### 책임 분리와 계산 일관성
 
-1차 분리 후에도 약 1194줄과 여러 책임이 남아 있어 2026-08-24에 구조 보강을 수행했다. 명시적 runtime 경계를 추가한 현재 `chart_shape.py`는 약 1715줄에서 260줄의 공개 facade 및 orchestration 모듈로 축소됐다.
+1차 분리 후에도 약 1194줄과 여러 책임이 남아 있어 2026-08-24에 구조 보강을 수행했다. 명시적 runtime 경계를 추가한 현재 `chart_shape.py`는 약 1715줄에서 263줄의 공개 facade 및 orchestration 모듈로 축소됐다.
 
 | 모듈 | 책임 | 규모 |
 | --- | --- | --- |
-| [chart_shape.py](../../../app/features/chart_shape.py) | 안전한 runtime 경계, image decode, 전략 순서, window 선택, 품질 계산과 공개 API | 260줄 |
+| [chart_shape.py](../../../app/features/chart_shape.py) | 안전한 runtime 경계, image decode, 전략 순서, window 선택, 품질 계산과 공개 API | 263줄 |
 | [candle_detection.py](../../../app/features/candle_detection.py) | 공통 color detection 준비, mask 충분성, monochrome foreground | 약 109줄 |
 | [image_candle_count.py](../../../app/features/image_candle_count.py) | colored·monochrome·x-profile·periodic candle 수와 visible x-range | 약 366줄 |
 | [shape_sampling.py](../../../app/features/shape_sampling.py) | binned sampling, point model, bucket·outlier·보간·정규화 | 약 582줄 |
@@ -236,18 +247,20 @@
 | [candle_masks.py](../../../app/features/candle_masks.py) | 색상 후보, polarity, component·overlay 정리와 명시적 package API | 약 422줄 |
 | [candle_count.py](../../../app/features/candle_count.py) | pixel·badge·시간축 candle 수 evidence 병합 정책 | 약 101줄 |
 | [shape_normalization.py](../../../app/features/shape_normalization.py) | feature point 보간과 공통 image 가격 곡선 | 약 110줄 |
-| [shape_quality.py](../../../app/features/shape_quality.py) | 품질 임계값, region telemetry, 결과 사용 가능 여부와 안내문 | 39줄 |
+| [shape_quality.py](../../../app/features/shape_quality.py) | 품질 임계값, region telemetry, 결과 사용 가능 여부와 안내문 | 42줄 |
 
 - `chart_shape.py`의 mask private helper 20여 개 재노출을 제거하고 `candle_masks.py`에 작은 명시적 package API를 만들었다.
 - OCR과 단위 테스트는 facade의 private 구현이 아니라 실제 소유 모듈을 직접 사용하도록 변경했다.
 - shape point 보간도 feature point 보간과 같이 선형 이웃 순회로 바꿨다.
 - 4-B image/OCR/service 집중 검증: `119 passed`
 - 이번 묶음 이후 전체 suite: `253 passed, 1 skipped`
+- 캔들 수 미확정·이미지 재첨부 집중 검증: `83 passed`
+- 확정된 추출 실패 정책 반영 후 전체 suite: `256 passed, 1 skipped`
 - colored/monochrome/fallback 경로가 같은 가격 곡선을 사용하도록 통합했다.
 - 큰 조건문을 bucket 선택 helper로 분리해 새 모듈 전체에서 추정 분기 복잡도 15 이상 함수가 남지 않도록 했다.
 - candle count와 interval duration 중복 구현을 제거했다.
 
-검증: 8MiB·pixel·한 변 제한과 413 code, 품질 0.34 중단/0.35 허용, tail patch 보존, 저신뢰 OCR 미확정, engine 재사용과 오류 변환, 예상 밖 runtime 실패 변환, 실제 region과 fallback telemetry 구분, debug 경로 고유성, 추출 경로별 normalization 동등성을 확인했다.
+검증: 8MiB·pixel·한 변 제한과 413 code, 품질 0.34 중단/0.35 허용, 48개 probe 없는 캔들 수 미확정 거절, 이미지 재첨부 응답 계약, tail patch 보존, 저신뢰 OCR 미확정, engine 재사용과 오류 변환, 예상 밖 runtime 실패 변환, 실제 region과 fallback telemetry 구분, debug 경로 고유성, 추출 경로별 normalization 동등성을 확인했다.
 
 - 구조 보강 집중 테스트: `25 passed`
 - 4단계 누적 전체 테스트: `243 passed, 1 skipped`
@@ -272,7 +285,7 @@
 - tie 정책 보정 후 candidate/ranking/API/progressive 검증: `84 passed, 1 skipped`
 - 이번 묶음 이후 전체 suite: `249 passed, 1 skipped`
 
-4-A의 남은 작업은 crypto 전용과 다중 자산 intent 문구 중 어느 계약을 채택할지에 대한 제품 결정, 그리고 의미가 실제로 동일한 helper만 대상으로 하는 낮은 우선순위 중복 정리다.
+4-A의 남은 작업은 의미가 실제로 동일한 helper만 대상으로 하는 선택적·낮은 우선순위 중복 정리뿐이다. 현재 활성 backend가 `local_ocr`와 heuristic인 동안 OpenAI intent 문구 변경은 명시적으로 보류한다.
 
 ## 10. 5단계 구현: App-scoped Service Lifecycle
 
@@ -300,17 +313,17 @@
 | Core | 설정 검증, canonical hash, 동시성 및 60초 deadline |
 | Clients | OpenAI 연결 재사용, typed error, response 검증 |
 | Repositories | PostgreSQL/Redis timeout, read-only, row limit, 완전한 window 필터링, safe error/logging |
-| Services | app-scoped 객체 graph, typed failure, 공통 client 주입, 저품질 이미지 검색 중단 |
-| Features | OCR/image runtime 경계, region telemetry, image/mask/count/normalization/quality 책임 분리 |
+| Services | app-scoped 객체 graph, typed failure, 공통 client 주입, 이미지 보완 요청 응답 |
+| Features | OCR/image runtime 경계, region telemetry, 임의 count fallback 제거, image/mask/count/normalization/quality 책임 분리 |
 | App lifecycle | AnalysisService 구성 및 OpenAI/Redis lifespan resource 관리 |
 | Scripts | smoke script를 확정된 `top_k` 계약과 요청 형식에 동기화 |
-| Tests | 계약, provider, DB, OCR, 후보 무결성, 결정적 랭킹, 이미지 제한·품질과 normalization 회귀 추가 |
-| Documents | API, core, pipeline, progressive Spring, operations 영문·한글 동기화 |
+| Tests | 계약, provider, DB, OCR, 후보 무결성, 결정적 랭킹, 이미지 제한·품질·count 실패와 normalization 회귀 추가 |
+| Documents | API, core, pipeline, progressive Spring, operations, 리팩토링 기록 영문·한글 동기화 |
 
 ## 12. 누적 검증 및 실행 확인
 
 - 전체 suite: `.\.venv\Scripts\python.exe -m pytest -q`
-- 결과: `254 passed, 1 skipped, 1 warning`
+- 결과: `256 passed, 1 skipped, 1 warning`
 - warning은 기존 pytest cache 디렉터리 권한 경고이며 제품 코드 실패가 아니다.
 - `git diff --check`: whitespace 오류 없음. Windows 작업 트리의 CRLF→LF 안내만 존재한다.
 - 수정·신규 Python 모듈 compile 확인
@@ -322,15 +335,15 @@
 
 ## 13. 남은 작업
 
-### 4-A 정책 및 낮은 우선순위 후속
+### 4-A 낮은 우선순위 후속
 
-- OpenAI intent 계약을 crypto 전용으로 유지할지 asset-neutral 문구로 확장할지 결정한다.
 - normalize, clamp, slope helper는 edge case 의미까지 동일함이 확인된 경우에만 중복을 제거한다.
+
+현재 runtime 설정이 metadata `local_ocr` 및 heuristic intent resolution을 사용하므로 비활성 OpenAI prompt/client 구현은 범위에서 제외한다.
 
 ### 4-B 이미지/OCR 후속
 
 - 한 요청 안에서 decoded image, region, count 전처리를 공유할 가치가 있는지 측정한 뒤 필요하면 공유한다.
-- 캔들 수 추정 실패 시 문서화된 48개 추정값과 warning으로 진행할지, `needs_clarification`을 반환할지 결정한다.
 - public seam을 도입하는 과정에서 private helper 테스트 결합을 점진적으로 줄인다.
 
 ### 5단계 서비스 계층 구현

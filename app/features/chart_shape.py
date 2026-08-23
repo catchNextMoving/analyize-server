@@ -21,6 +21,7 @@ from app.features.shape_fallbacks import (
     extract_monochrome_candle_points,
 )
 from app.features.shape_quality import (
+    IMAGE_FEATURE_EXTRACTION_FAILED_MESSAGE,
     LOW_IMAGE_QUALITY_MESSAGE,
     ImageExtractionQuality,
     ImageShapeExtractionResult,
@@ -34,8 +35,6 @@ from app.schemas.analysis import WarningMessage
 
 
 logger = logging.getLogger(__name__)
-
-_PROBE_WINDOW_SIZE = 48
 
 
 class ImageCandleExtractor:
@@ -123,6 +122,10 @@ class ImageShapeExtractor:
             target_window_size,
             candle_count,
         )
+        if selected_window_size is None:
+            return _failed_shape_extraction(
+                IMAGE_FEATURE_EXTRACTION_FAILED_MESSAGE
+            )
         extraction = _extract_with_fallbacks(
             cv2,
             np,
@@ -154,12 +157,12 @@ class ImageShapeExtractor:
 def _target_window_size(
     requested_window_size: int | None,
     candle_count: int | None,
-) -> int:
+) -> int | None:
     if requested_window_size is not None:
         return requested_window_size
     if candle_count is not None:
         return choose_window_size(candle_count)
-    return _PROBE_WINDOW_SIZE
+    return None
 
 
 def _extract_with_fallbacks(

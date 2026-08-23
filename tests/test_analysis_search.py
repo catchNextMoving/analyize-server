@@ -2046,6 +2046,55 @@ def test_low_quality_image_shape_requires_replacement_image() -> None:
     assert response.warnings[-1].message == "이미지 품질이 저조합니다. 다른 이미지를 선택해 주세요."
 
 
+def test_unknown_image_candle_count_requests_image_reattachment() -> None:
+    class UnknownCountImageShapeExtractor(ImageShapeExtractor):
+        def extract_shape_points(self, metadata, image_bytes, target_window_size):
+            return ImageShapeExtractionResult(
+                points=[],
+                quality=ImageExtractionQuality(candle_count_estimate=None),
+                warnings=[],
+            )
+
+    class ForbiddenImageCandleExtractor(ImageCandleExtractor):
+        def extract_candles(self, metadata, image_bytes, target_window_size):
+            raise AssertionError("unknown count must not use a 48-candle fallback")
+
+    service = AnalysisService(
+        image_shape_extractor=UnknownCountImageShapeExtractor(),
+        image_candle_extractor=ForbiddenImageCandleExtractor(),
+    )
+    request = AnalysisSearchRequest.model_validate(
+        {
+            "request_id": "req-unknown-image-count",
+            "search_options": {
+                "search_profile": "fixed_window",
+                "top_k": 10,
+            },
+        }
+    )
+    metadata = ExtractedChartMetadata(
+        symbol=None,
+        interval=None,
+        date_range=None,
+        warnings=[],
+    )
+
+    response = service._prepare_image_fallback(
+        request=request,
+        metadata=metadata,
+        image_bytes=b"image",
+        source_warnings=[],
+        db_lookup_attempted=False,
+    )
+
+    assert response.status == "needs_clarification"
+    assert response.missing_fields == ["image"]
+    assert response.warnings[-1].code == "image_candle_extraction_failed"
+    assert (
+        response.warnings[-1].message
+        == "이미지로부터 차트 특징을 추출하지 못했습니다. 이미지를 다시 첨부해 주세요."
+    )
+
 def test_low_quality_image_shape_is_not_used_for_tail_patch() -> None:
     class LowQualityImageShapeExtractor(ImageShapeExtractor):
         def extract_shape_points(self, metadata, image_bytes, target_window_size):

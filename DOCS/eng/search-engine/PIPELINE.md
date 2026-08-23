@@ -230,7 +230,7 @@ ImageExtractionQuality
 - quality_score
 ```
 
-If no points are detected, the server stops with `image_candle_extraction_failed`. A fully populated target vector can still be low quality when direct detection coverage is poor and interpolation supplied most points. A shape `quality_score` below `0.35` is never used for a full search or a recent-tail patch. Full image fallback returns `needs_clarification`, `missing_fields=["image"]`, and `low_image_quality` with the message `이미지 품질이 저조합니다. 다른 이미지를 선택해 주세요.` A low-quality tail patch is skipped and the usable DB source remains unchanged.
+If shape points cannot be produced, full image fallback stops before candidate search and returns `needs_clarification`, `missing_fields=["image"]`, and `image_candle_extraction_failed` with `이미지로부터 차트 특징을 추출하지 못했습니다. 이미지를 다시 첨부해 주세요.` A fully populated target vector can still be low quality when direct detection coverage is poor and interpolation supplied most points. A shape `quality_score` below `0.35` is never used for a full search or a recent-tail patch. This low-quality case returns the same clarification state with `low_image_quality` and `이미지 품질이 저조합니다. 다른 이미지를 선택해 주세요.` A low-quality tail patch is skipped and the usable DB source remains unchanged.
 
 `ChartRegionDetector` resolves the price-panel boundary before candle extraction. On portrait mobile screenshots it first uses repeated long vertical grid lines; colored foreground is the second actual detection method. Only when both fail does it use `layout_fallback`. `chart_region_detected` is true only for an actual detector, while `chart_region_fallback_used` records the layout estimate separately. A fallback can still be usable when direct candle evidence passes the same quality threshold. Separating the volume panel at this stage prevents low-price candles from being clipped by the crop.
 
@@ -244,6 +244,8 @@ When `search_options.window_size` is explicitly provided, image fallback uses th
 4. Pixel candidates from colored and monochrome connected components
 
 A badge value wins when it is consistent with the recognized time range. Without a badge, the x-axis periodic estimate is combined with the temporal estimate. A connected-component estimate is discarded when dense candles have merged and it is materially smaller than the other evidence. The resolved count maps to the nearest supported fixed-window size among `12, 24, 48, 72, 96, 120, 144`. Plain image enlargement is not part of the default path because it does not add source information.
+
+If all count evidence is absent or unreliable, the extractor does not probe or default to a 48-candle window. It stops before running shape strategies or candidate search and returns the image-extraction clarification contract above. An explicit Spring-provided window remains usable even when image count estimation fails.
 
 The remaining production hardening work is to expand regression fixtures for brokerage-specific panel layouts and candle color thresholds.
 

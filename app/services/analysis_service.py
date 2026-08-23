@@ -40,6 +40,7 @@ from app.domain.models import (
 from app.features.chart_metadata import ChartMetadataExtractor, ExtractedChartMetadata
 from app.features.chart_shape import ImageCandleExtractor, ImageShapeExtractor
 from app.features.shape_quality import (
+    IMAGE_FEATURE_EXTRACTION_FAILED_MESSAGE,
     LOW_IMAGE_QUALITY_MESSAGE,
     ImageShapeExtractionResult,
 )
@@ -593,22 +594,28 @@ class AnalysisService:
                 detected_candle_count,
             )
 
-        query_candles = self.image_candle_extractor.extract_candles(
-            metadata=metadata,
-            image_bytes=image_bytes,
-            target_window_size=requested_window_size or _fallback_window_size_from_shape_result(shape_result),
+        fallback_window_size = (
+            requested_window_size
+            or _fallback_window_size_from_shape_result(shape_result)
+        )
+        query_candles = (
+            self.image_candle_extractor.extract_candles(
+                metadata=metadata,
+                image_bytes=image_bytes,
+                target_window_size=fallback_window_size,
+            )
+            if fallback_window_size is not None
+            else []
         )
         if not query_candles:
             return AnalysisSearchResponse(
-                status=SearchStatus.NOT_FOUND,
+                status=SearchStatus.NEEDS_CLARIFICATION,
                 request_id=request.request_id,
                 search_profile=request.search_options.search_profile,
                 query_source=QuerySourceType.IMAGE_EXTRACTED,
                 search_options=request.search_options,
-                warnings=[
-                    *source_warnings,
-                    _warning(WarningCode.IMAGE_CANDLE_EXTRACTION_FAILED, "image extraction returned no usable candle structure"),
-                ],
+                missing_fields=["image"],
+                warnings=_image_extraction_failure_warnings(source_warnings),
             )
         return query_candles, None, len(query_candles)
 
@@ -662,6 +669,23 @@ class AnalysisService:
             )
         )
         return build_feature_point_window_feature(combined_points, window_size=target_window_size)
+
+
+def _image_extraction_failure_warnings(
+    warnings: list[WarningMessage],
+) -> list[WarningMessage]:
+    normalized = [
+        warning
+        for warning in warnings
+        if warning.code != WarningCode.IMAGE_CANDLE_EXTRACTION_FAILED
+    ]
+    normalized.append(
+        _warning(
+            WarningCode.IMAGE_CANDLE_EXTRACTION_FAILED,
+            IMAGE_FEATURE_EXTRACTION_FAILED_MESSAGE,
+        )
+    )
+    return normalized
 
 
 @dataclass(frozen=True)
@@ -976,10 +1000,12 @@ def _input_pattern_response_from_search_response(response: AnalysisSearchRespons
     )
 
 
-def _fallback_window_size_from_shape_result(shape_result: ImageShapeExtractionResult) -> int:
+def _fallback_window_size_from_shape_result(
+    shape_result: ImageShapeExtractionResult,
+) -> int | None:
     if shape_result.quality.candle_count_estimate is not None:
         return choose_window_size(shape_result.quality.candle_count_estimate)
-    return 48
+    return None
 
 
 def _input_pattern_from_prepared(

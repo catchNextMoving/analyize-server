@@ -12,12 +12,12 @@ This living document records the maintainability and code-quality audit of the e
 | Service | Search Engine Server |
 | Working branch | `refactor/search-contract-hardening` |
 | Progress | Phases 1-4 correctness batches complete; first Phase 5 service-lifecycle batch implemented |
-| Completed | Contract/domain, provider, repository/concurrency foundations, 4-A candidate/ranking correctness, 4-B image/OCR failure boundaries, and app-scoped service lifecycle |
-| Next | Continue Phase 5 structured failures and shared search execution; keep unresolved Phase 4 policy items explicit |
-| Latest full verification | `254 passed, 1 skipped` |
+| Completed | Contract/domain, provider, repository/concurrency foundations, 4-A candidate/ranking correctness, 4-B image/OCR failure boundaries including unknown candle-count rejection, and app-scoped service lifecycle |
+| Next | Continue Phase 5 structured failures and shared search execution |
+| Latest full verification | `256 passed, 1 skipped` |
 | Last updated | 2026-08-24 |
 
-Phase 4-A and 4-B are recorded in local commits `7165cc8` and `e9fd1ff`. Phase 5 lifecycle work is the next cohesive local commit. Nothing has been pushed.
+Phase 4-A, 4-B, and the first Phase 5 lifecycle batch are recorded in local commits `7165cc8`, `e9fd1ff`, and `79fa2d7`. The unknown candle-count failure contract is kept in its own cohesive local commit. Nothing has been pushed.
 
 ## 2. Goals and Principles
 
@@ -48,9 +48,9 @@ The order follows data from the external boundary through foundation and orchest
 | 1 | `app/api`, `app/schemas`, external contracts, domain input invariants | Stop invalid input and contract drift before auditing internal behavior | Complete |
 | 2 | `app/core`, `app/clients`, `app/repositories`, configuration and external I/O | Establish shared timeout, error, and connection policies | Complete |
 | 3 | Repositories, concurrency, PostgreSQL/Redis boundaries, and idempotency | Stabilize persistence and execution ownership before analysis decisions | Complete |
-| 4-A | General features, candidate lookup, similarity, and reranking | Verify data integrity, scoring correctness, and deterministic ordering | Core correctness implemented; policy/low-priority follow-up remains |
-| 4-B | Image input, OCR, chart region, and candle-shape extraction | Define quality gates and maintainable preprocessing boundaries | Partially complete |
-| 5 | Service layer: symbol resolution, progressive execution, and `AnalysisService` | Remove orchestration duplication and inconsistent failure handling | Audit complete; implementation pending |
+| 4-A | General features, candidate lookup, similarity, and reranking | Verify data integrity, scoring correctness, and deterministic ordering | Correctness complete; optional helper deduplication remains |
+| 4-B | Image input, OCR, chart region, and candle-shape extraction | Define quality gates and maintainable preprocessing boundaries | Correctness and failure contracts complete; measurement/test-coupling follow-up remains |
+| 5 | Service layer: symbol resolution, progressive execution, and `AnalysisService` | Remove orchestration duplication and inconsistent failure handling | First lifecycle batch complete; remaining implementation pending |
 | 6 | API and application assembly, lifecycle, readiness, CORS, and final integration | Verify HTTP boundaries and deployment behavior after service refactoring | Pending |
 
 ## 4. Settled Policy Decisions
@@ -68,6 +68,10 @@ The order follows data from the external boundary through foundation and orchest
 | Shape quality | Do not search when `quality_score < 0.35`; exactly `0.35` is allowed |
 | Low-quality full image | Return `needs_clarification`, `missing_fields=["image"]`, and `low_image_quality` |
 | User message | `이미지 품질이 저조합니다. 다른 이미지를 선택해 주세요.` |
+| Unknown image candle count | Without an explicit window and a reliable estimate, stop extraction; never probe or default to 48 |
+| Extraction failure | Return `needs_clarification`, `missing_fields=["image"]`, and `image_candle_extraction_failed` |
+| Extraction failure user message | `이미지로부터 차트 특징을 추출하지 못했습니다. 이미지를 다시 첨부해 주세요.` |
+| Active provider path | Current configuration uses `local_ocr` metadata and heuristic intent; inactive OpenAI implementation is intentionally deferred |
 
 ## 5. Phase 1: External API Contracts and Schemas
 
@@ -206,6 +210,13 @@ Phase 3 cumulative suite: `228 passed, 1 skipped`.
 - Full image fallback stops before candidate search and returns `needs_clarification`, `missing_fields=["image"]`, `low_image_quality`, and `이미지 품질이 저조합니다. 다른 이미지를 선택해 주세요.`
 - Low-quality tail patches are skipped while usable database input is preserved.
 
+#### Unknown Candle Count and Extraction Failure
+
+- An explicit `search_options.window_size` from Spring remains authoritative.
+- Without an explicit window, the extractor requires reliable badge, periodic, temporal, or pixel count evidence and no longer probes a blind 48-candle window.
+- If the count remains unknown, extraction stops before shape strategy execution and candidate search.
+- An unknown count or otherwise unusable legacy extraction returns `needs_clarification`, `missing_fields=["image"]`, `image_candle_extraction_failed`, and `이미지로부터 차트 특징을 추출하지 못했습니다. 이미지를 다시 첨부해 주세요.`
+
 #### OCR Confidence and Resource Lifetime
 
 - Below-threshold local OCR no longer confirms OCR-only symbol, interval, date range, asset/instrument/product, or candle count.
@@ -224,11 +235,11 @@ Phase 3 cumulative suite: `228 passed, 1 skipped`.
 
 #### Responsibility Split and Calculation Consistency
 
-The first split still left roughly 1194 lines and several responsibilities, so a structural follow-up was completed on 2026-08-24. After adding the explicit runtime boundary, `chart_shape.py` is a 260-line public facade and orchestration module, down from roughly 1715 lines.
+The first split still left roughly 1194 lines and several responsibilities, so a structural follow-up was completed on 2026-08-24. After adding the explicit runtime boundary, `chart_shape.py` is a 263-line public facade and orchestration module, down from roughly 1715 lines.
 
 | Module | Responsibility | Size |
 | --- | --- | --- |
-| [chart_shape.py](../../../app/features/chart_shape.py) | Safe runtime boundary, image decode, strategy order, window selection, quality calculation, public API | 260 lines |
+| [chart_shape.py](../../../app/features/chart_shape.py) | Safe runtime boundary, image decode, strategy order, window selection, quality calculation, public API | 263 lines |
 | [candle_detection.py](../../../app/features/candle_detection.py) | Shared color preparation, mask sufficiency, monochrome foreground | ~109 lines |
 | [image_candle_count.py](../../../app/features/image_candle_count.py) | Colored, monochrome, x-profile, periodic counts and visible x-range | ~366 lines |
 | [shape_sampling.py](../../../app/features/shape_sampling.py) | Binned sampling, point models, buckets, outliers, interpolation, normalization | ~582 lines |
@@ -236,18 +247,20 @@ The first split still left roughly 1194 lines and several responsibilities, so a
 | [candle_masks.py](../../../app/features/candle_masks.py) | Color candidates, polarity, component/overlay cleanup, explicit package API | ~422 lines |
 | [candle_count.py](../../../app/features/candle_count.py) | Merge pixel, badge, and temporal count evidence | ~101 lines |
 | [shape_normalization.py](../../../app/features/shape_normalization.py) | Feature-point interpolation and the shared image price curve | ~110 lines |
-| [shape_quality.py](../../../app/features/shape_quality.py) | Quality threshold, region telemetry, usability, and user message | 39 lines |
+| [shape_quality.py](../../../app/features/shape_quality.py) | Quality threshold, region telemetry, usability, and user message | 42 lines |
 
 - Removed re-export of more than 20 mask-private helpers from `chart_shape.py` and added a small explicit package API to `candle_masks.py`.
 - Updated OCR and unit tests to depend on the module that owns each behavior instead of facade-private implementation details.
 - Changed shape-point interpolation to linear neighbor traversal, matching feature-point interpolation.
 - Phase 4-B image/OCR/service focused verification: `119 passed`
 - Full suite after this batch: `253 passed, 1 skipped`
+- Unknown-count/image-reattachment focused verification: `83 passed`
+- Full suite after the settled extraction-failure policy: `256 passed, 1 skipped`
 - Unified colored, monochrome, and fallback paths on the same image price curve.
 - Extracted bucket decisions into helpers; no new-module function retains estimated branch complexity of 15 or higher.
 - Removed duplicate candle-count and interval-duration implementations.
 
-Verification covers encoded/pixel/side limits and 413 codes, quality 0.34 rejection and 0.35 acceptance, tail-source preservation, low-confidence OCR behavior, engine reuse/error translation, unexpected runtime failure conversion, actual-region versus fallback telemetry, unique debug paths, and normalization equivalence.
+Verification covers encoded/pixel/side limits and 413 codes, quality 0.34 rejection and 0.35 acceptance, unknown count rejection without a 48-candle probe, the image-reattachment contract, tail-source preservation, low-confidence OCR behavior, engine reuse/error translation, unexpected runtime failure conversion, actual-region versus fallback telemetry, unique debug paths, and normalization equivalence.
 
 - Structural follow-up focused tests: `25 passed`
 - Phase 4 cumulative full suite: `243 passed, 1 skipped`
@@ -272,7 +285,7 @@ Regression coverage includes complete and incomplete PostgreSQL candidate window
 - Candidate/ranking/API/progressive verification after tie-policy correction: `84 passed, 1 skipped`
 - Full suite after this batch: `249 passed, 1 skipped`
 
-Remaining Phase 4-A work is limited to the product decision on crypto-only versus multi-asset intent wording and optional low-priority helper deduplication where semantics are genuinely identical.
+Remaining Phase 4-A work is limited to optional low-priority helper deduplication where semantics are genuinely identical. OpenAI intent wording is explicitly deferred while the active backends remain `local_ocr` and heuristic.
 
 ## 10. Phase 5 Implementation: Application-Scoped Service Lifecycle
 
@@ -300,17 +313,17 @@ Remaining Phase 5 work covers structured expected failures, shared integrated/pr
 | Core | Configuration validation, canonical hashing, concurrency, 60-second deadline |
 | Clients | Reusable OpenAI connection, typed errors, response validation |
 | Repositories | PostgreSQL/Redis timeout, read-only mode, row limits, complete-window filtering, safe errors/logging |
-| Services | App-scoped object graph, typed failures, shared client injection, low-quality image stop |
-| Features | OCR/image runtime boundaries, region telemetry, and image/mask/count/normalization/quality responsibility split |
+| Services | App-scoped object graph, typed failures, shared client injection, and image clarification responses |
+| Features | OCR/image runtime boundaries, region telemetry, no blind count fallback, and image/mask/count/normalization/quality responsibility split |
 | App lifecycle | AnalysisService construction plus OpenAI/Redis lifespan resource management |
 | Scripts | Smoke scripts aligned with settled `top_k` contract and request format |
-| Tests | Contract, provider, database, OCR, candidate integrity, deterministic ranking, image-limit/quality, normalization regressions |
-| Documents | Synchronized API, core, pipeline, Spring progressive, and operations docs |
+| Tests | Contract, provider, database, OCR, candidate integrity, deterministic ranking, image-limit/quality/count-failure, normalization regressions |
+| Documents | Synchronized API, core, pipeline, Spring progressive, operations, and refactoring records |
 
 ## 12. Cumulative Verification and Runtime Check
 
 - Full suite: `.\.venv\Scripts\python.exe -m pytest -q`
-- Result: `254 passed, 1 skipped, 1 warning`
+- Result: `256 passed, 1 skipped, 1 warning`
 - The warning is an existing pytest cache-directory permission warning, not a product-code failure.
 - `git diff --check`: no whitespace errors; only Windows working-tree CRLF-to-LF notices.
 - Modified and new Python modules compiled successfully.
@@ -322,15 +335,15 @@ Automated tests made no paid OpenAI calls; provider paths use fakes/mocks. Envir
 
 ## 13. Remaining Work
 
-### Phase 4-A policy and low-priority follow-up
+### Phase 4-A low-priority follow-up
 
-- Decide whether the OpenAI intent contract remains crypto-only or uses asset-neutral wording.
 - Deduplicate normalize, clamp, and slope helpers only where their edge-case semantics are demonstrably identical.
+
+The inactive OpenAI prompt/client implementation remains out of scope while current runtime configuration uses `local_ocr` metadata and heuristic intent resolution.
 
 ### Phase 4-B image/OCR follow-up
 
 - Measure and, if justified, share decoded image/region/count preprocessing within one request.
-- Decide whether an unknown candle count may continue with the documented 48-candle estimate and warning or must return `needs_clarification`.
 - Reduce private-helper test coupling opportunistically as public seams are introduced.
 
 ### Phase 5 service-layer implementation

@@ -4,7 +4,12 @@ import pytest
 
 from app.domain.enums import CandleInterval
 from app.features.chart_image import ExtractedChartMetadata, ImageShapeExtractor
-from app.features import candle_masks, image_candle_count, shape_sampling
+from app.features import (
+    candle_masks,
+    chart_shape,
+    image_candle_count,
+    shape_sampling,
+)
 from app.features.chart_region import detect_chart_region
 from app.schemas.analysis import DateRange
 
@@ -57,6 +62,45 @@ def test_image_shape_extractor_auto_selects_nearest_supported_window() -> None:
     assert len(result.points) == 24
     assert result.quality.candle_count_estimate in {23, 24}
     assert result.quality.chart_region_detected is True
+
+
+def test_image_shape_extractor_does_not_guess_window_when_count_is_unknown(
+    monkeypatch,
+) -> None:
+    image = np.zeros((240, 480, 3), dtype=np.uint8)
+    monkeypatch.setattr(
+        chart_shape,
+        "temporal_candle_count_estimate_from_metadata",
+        lambda _metadata: None,
+    )
+    monkeypatch.setattr(
+        chart_shape,
+        "estimate_periodic_candle_count",
+        lambda *_args, **_kwargs: None,
+    )
+    monkeypatch.setattr(
+        chart_shape,
+        "estimate_candle_count",
+        lambda *_args, **_kwargs: None,
+    )
+    monkeypatch.setattr(
+        chart_shape,
+        "_extract_with_fallbacks",
+        lambda *_args, **_kwargs: pytest.fail("shape extraction must not run"),
+    )
+
+    result = ImageShapeExtractor().extract_shape_points(
+        metadata=_metadata(),
+        image_bytes=_encode_jpeg(image),
+        target_window_size=None,
+    )
+
+    assert result.points == []
+    assert result.warnings[0].code == "image_candle_extraction_failed"
+    assert (
+        result.warnings[0].message
+        == "이미지로부터 차트 특징을 추출하지 못했습니다. 이미지를 다시 첨부해 주세요."
+    )
 
 
 def test_image_shape_extractor_uses_daily_date_range_for_fixed_window_size() -> None:

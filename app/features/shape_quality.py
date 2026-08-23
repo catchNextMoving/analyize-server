@@ -5,6 +5,9 @@ from app.schemas.analysis import WarningMessage
 
 
 MIN_SHAPE_EXTRACTION_QUALITY = 0.35
+IMAGE_FEATURE_EXTRACTION_FAILED_MESSAGE = (
+    "이미지로부터 차트 특징을 추출하지 못했습니다. 이미지를 다시 첨부해 주세요."
+)
 LOW_IMAGE_QUALITY_MESSAGE = "이미지 품질이 저조합니다. 다른 이미지를 선택해 주세요."
 
 
