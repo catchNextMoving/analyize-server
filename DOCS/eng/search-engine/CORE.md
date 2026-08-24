@@ -688,6 +688,7 @@ search_intent_interpretation_failed
 low_search_intent_confidence
 unsupported_search_intent
 market_data_lookup_failed
+market_symbol_lookup_failed
 db_ohlcv_not_found
 db_ohlcv_partial_coverage
 db_ohlcv_recent_lag
@@ -698,6 +699,7 @@ image_candle_extraction_failed
 unsupported_symbol
 feature_table_not_found
 candidate_search_failed
+ranking_failed
 low_candidate_count
 development_adapter
 ```

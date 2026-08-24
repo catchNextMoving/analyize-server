@@ -105,6 +105,8 @@ class WarningCode(StrEnum):
     FEATURE_TABLE_NOT_FOUND = "feature_table_not_found"
     CANDIDATE_SEARCH_FAILED = "candidate_search_failed"
     MARKET_DATA_LOOKUP_FAILED = "market_data_lookup_failed"
+    MARKET_SYMBOL_LOOKUP_FAILED = "market_symbol_lookup_failed"
+    RANKING_FAILED = "ranking_failed"
     INVALID_SEARCH_OPTION = "invalid_search_option"
     DEVELOPMENT_ADAPTER = "development_adapter"
     SEARCH_INTENT_INTERPRETATION_FAILED = "search_intent_interpretation_failed"

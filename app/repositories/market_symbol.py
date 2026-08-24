@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from typing import Any
 
+from app.domain.market_policy import QUOTE_ASSET_PRIORITY
 from app.repositories.postgres import PostgresConnectionFactory
 
 
@@ -105,7 +106,10 @@ class PostgresMarketSymbolRepository(MarketSymbolRepository):
                     (base_asset,),
                 ).fetchall()
             else:
-                candidate_symbols = [f"{base_asset.upper()}{quote}" for quote in _QUOTE_PRIORITY]
+                candidate_symbols = [
+                    f"{base_asset.upper()}{quote}"
+                    for quote in QUOTE_ASSET_PRIORITY
+                ]
                 placeholders = ", ".join(["%s"] * len(candidate_symbols))
                 rows = connection.execute(
                     f"""
@@ -133,9 +137,6 @@ class PostgresMarketSymbolRepository(MarketSymbolRepository):
         ).fetchall()
         self._columns = {row["column_name"] for row in rows}
         return self._columns
-
-
-_QUOTE_PRIORITY = ("USDT", "USDC", "USD", "FDUSD", "BUSD", "BTC", "ETH")
 
 
 def _select_clause(columns: set[str]) -> str:

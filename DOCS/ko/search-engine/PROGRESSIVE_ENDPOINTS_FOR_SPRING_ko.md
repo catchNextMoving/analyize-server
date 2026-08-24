@@ -167,7 +167,7 @@ Content-Type: application/json
 }
 ```
 
-`search_context`, `effective_search_options`, `effective_search_options_hash`는 `/input-pattern` 응답 그대로 저장하고 전달한다. Spring은 hash를 재계산하지 않는다. `/results`는 전달된 options의 canonical JSON SHA-256을 다시 계산해 `search_context.effectiveSearchOptionsHash`와 비교한다. 불일치는 HTTP 409 `SEARCH_OPTIONS_MISMATCH`다. `featureVersion` 또는 `contextSchemaVersion`이 현재 버전과 다르면 각각 HTTP 409 `FEATURE_VERSION_MISMATCH`, `CONTEXT_SCHEMA_VERSION_MISMATCH`를 반환하며 Spring은 해당 검색을 FAILED 처리한다. `querySource=db_ohlcv`이면 최신 DB candle을 다시 조회하므로 최초 실행과 재시도 결과가 달라질 수 있으며, 성공 응답이 Redis에 완료 기록된 이후의 동일 key 재호출만 같은 응답을 재사용한다.
+`search_context`, `effective_search_options`, `effective_search_options_hash`는 `/input-pattern` 응답 그대로 저장하고 전달한다. Spring은 hash를 재계산하지 않는다. `/results`는 전달된 options의 canonical JSON SHA-256을 다시 계산해 `search_context.effectiveSearchOptionsHash`와 비교한다. 불일치는 HTTP 409 `SEARCH_OPTIONS_MISMATCH`다. `featureVersion` 또는 `contextSchemaVersion`이 현재 버전과 다르면 각각 HTTP 409 `FEATURE_VERSION_MISMATCH`, `CONTEXT_SCHEMA_VERSION_MISMATCH`를 반환하며 Spring은 해당 검색을 FAILED 처리한다. `querySource=db_ohlcv`이면 최신 DB candle을 다시 조회하므로 최초 실행과 재시도 결과가 달라질 수 있다. 이 재조회가 실패하면 빈 candle 목록으로 reranking하지 않고 `status=failed`, `market_data_lookup_failed`를 반환한다. 예상 가능한 ranking 데이터 불일치는 `status=failed`, `ranking_failed`를 반환한다. 성공 응답이 Redis에 완료 기록된 이후의 동일 key 재호출만 같은 응답을 재사용한다.
 
 응답 예시:
 
