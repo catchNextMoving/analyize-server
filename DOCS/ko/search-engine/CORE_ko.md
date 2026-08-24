@@ -428,6 +428,8 @@ chart_window_feature_multiscale_er48_1h   -> HNSW index
 top_k * 10
 ```
 
+여기서 `pool`은 재랭킹을 위해 준비한 후보 캔들 구간 모음을 뜻하며 thread pool이나 worker pool과는 무관하다. 완전한 DB OHLCV 윈도우가 있는 후보만 목표 개수에 포함한다. 불완전한 윈도우를 제외하면 목표 개수를 채우거나 더 이상 후보가 없을 때까지 다음 순위 feature row를 계속 조회한다.
+
 ## 9. Metadata Filter
 
 기간, market type, 심볼, 거래량/거래대금 조건은 embedding이 아니라 metadata filter로 처리한다.

@@ -14,7 +14,7 @@
 | 진행 상태 | 1~6단계 주요 구현과 1~4단계 후속 보완 완료 |
 | 완료 단계 | 계약·도메인 강화, provider·timeout 경계, 후보/랭킹 정확성, 이미지/OCR 실패 경계, 서비스 계층 재구성, API·앱 조립 강화 |
 | 다음 단계 | 활성 코드 리팩터링 안건 없음; 대표 운영 데이터 측정과 비활성 OpenAI 경로는 별도 정책 시 진행 |
-| 최근 전체 검증 | `316 passed, 1 skipped` |
+| 최근 전체 검증 | `319 passed, 1 skipped` |
 | 최종 수정일 | 2026-08-24 |
 
 4-A, 4-B와 5단계 첫 lifecycle 묶음은 로컬 커밋 `7165cc8`, `e9fd1ff`, `79fa2d7`에 기록했다. 5단계 나머지 서비스 분리와 6단계 앱 조립은 `811e715`, `85952d5`에 기록했다. 캔들 수 미확정 실패 계약도 별도의 응집된 로컬 커밋으로 유지하며 원격 저장소에는 푸시하지 않았다.
@@ -371,7 +371,7 @@
 - [QueryPreparationService](../../../app/services/query_preparation.py)가 DB/image query source 선택, coverage 판정, fallback과 tail patch 준비를 담당한다.
 - [SearchExecutionService](../../../app/services/search_execution.py)는 후보 조회와 reranking을 계속 담당하고, [SearchResponseMapper](../../../app/services/search_response_mapper.py)가 외부 응답 조립을 담당한다.
 - [search_options.py](../../../app/services/search_options.py)는 integrated/progressive가 하나의 `SearchOptions` builder와 scope 규칙을 공유하게 한다. [market_policy.py](../../../app/domain/market_policy.py)는 quote asset 및 market type 우선순위의 단일 출처이며 interval duration은 계속 `domain/intervals.py`에 중앙화되어 있다.
-- `AnalysisService`는 얇은 흐름 coordinator가 됐다. 이미지 fallback/tail 준비를 private 메서드로 직접 호출하는 기존 테스트를 위해 호환 위임 메서드 두 개만 임시 유지한다.
+- `AnalysisService`는 얇은 흐름 coordinator가 됐다. 이미지 fallback/tail 준비 테스트는 `QueryPreparationService`를 직접 대상으로 하며 임시 private 호환 위임 메서드는 제거했다.
 
 - 서비스 분리/정책/API 집중 검증: `97 passed`
 - 이번 묶음 이후 전체 suite: `275 passed, 1 skipped`
@@ -433,7 +433,7 @@
 ## 13. 누적 검증 및 실행 확인
 
 - 전체 suite: `.\.venv\Scripts\python.exe -m pytest -q`
-- 결과: `316 passed, 1 skipped, 1 warning`
+- 결과: `319 passed, 1 skipped, 1 warning`
 - warning은 기존 pytest cache 디렉터리 권한 경고이며 제품 코드 실패가 아니다.
 - `git diff --check`: whitespace 오류 없음. Windows 작업 트리의 CRLF→LF 안내만 존재한다.
 - 수정·신규 Python 모듈 compile 확인

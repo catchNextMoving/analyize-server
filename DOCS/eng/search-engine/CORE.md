@@ -427,6 +427,8 @@ internal candidate pool:
 top_k * 10
 ```
 
+Here, `pool` means the ranked collection of candidate candle windows prepared for reranking; it is unrelated to a thread or worker pool. Only candidates backed by a complete DB OHLCV window count toward this target. When an incomplete window is excluded, the repository continues with the next ranked feature rows until the target count is filled or no candidates remain.
+
 ## 9. Metadata Filter
 
 Handle time range, market type, symbol, and volume/quote-volume conditions through metadata filters, not embeddings.

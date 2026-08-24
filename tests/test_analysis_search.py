@@ -2440,7 +2440,7 @@ def test_unknown_image_candle_count_requests_image_reattachment() -> None:
         warnings=[],
     )
 
-    response = service._prepare_image_fallback(
+    response = service.query_preparation.prepare_image_fallback(
         request=request,
         metadata=metadata,
         image_bytes=b"image",
@@ -2489,7 +2489,7 @@ def test_low_quality_image_shape_is_not_used_for_tail_patch() -> None:
     )
     source_warnings = []
 
-    feature = service._patch_recent_tail_from_image(
+    feature = service.query_preparation.patch_recent_tail_from_image(
         metadata=metadata,
         query_candles=build_fixture_candles(
             symbol="BTCUSDT",

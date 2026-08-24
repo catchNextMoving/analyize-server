@@ -17,6 +17,7 @@ from app.domain.search_policy import (
     SUPPORTED_SHORT_INTERVALS,
     is_supported_short_interval_market,
 )
+from app.external_io import RepositoryInvalidResponse
 from app.features.candle_window import build_candle_window_feature
 from app.repositories.postgres import PostgresConnectionFactory
 from app.repositories.market_data import build_fixture_candles
@@ -298,33 +299,46 @@ class PostgresCandidateSearchRepository:
                 embedding <-> %s::vector,
                 case when interval_code = %s then 0 else 1 end,
                 market_symbol_id, interval_code, window_start_time
-            limit %s
+            limit %s offset %s
         """
-        params = [
-            vector_literal,
-            FEATURE_VERSION,
-            *filter_params,
-            vector_literal,
-            interval.value,
-            options.candidate_pool_size,
-        ]
 
         with self.connection_factory.connect() as connection:
-            try:
-                rows = connection.execute(sql, tuple(params)).fetchall()
-            except Exception as exc:
-                if getattr(exc, "sqlstate", None) == "42P01":
-                    raise FeatureTableNotFoundError(table_name) from exc
-                raise
-            candidate_candles = _fetch_candidate_candles_batch(connection, rows)
             candidates: list[CandidateSegment] = []
             incomplete_candidate_count = 0
-            for index, row in enumerate(rows):
-                candles = candidate_candles[index]
-                if not _is_complete_candidate_window(row, candles):
-                    incomplete_candidate_count += 1
-                    continue
-                candidates.append(self._row_to_candidate(row, candles))
+            page_size = options.candidate_pool_size
+            offset = 0
+            while len(candidates) < options.candidate_pool_size:
+                params = [
+                    vector_literal,
+                    FEATURE_VERSION,
+                    *filter_params,
+                    vector_literal,
+                    interval.value,
+                    page_size,
+                    offset,
+                ]
+                try:
+                    rows = connection.execute(sql, tuple(params)).fetchall()
+                except Exception as exc:
+                    if getattr(exc, "sqlstate", None) == "42P01":
+                        raise FeatureTableNotFoundError(table_name) from exc
+                    raise
+                if not rows:
+                    break
+
+                candidate_candles = _fetch_candidate_candles_batch(connection, rows)
+                for index, row in enumerate(rows):
+                    candles = candidate_candles[index]
+                    if not _is_complete_candidate_window(row, candles):
+                        incomplete_candidate_count += 1
+                        continue
+                    candidate = self._row_to_candidate(row, candles)
+                    if _passes_filters(candidate, options):
+                        candidates.append(candidate)
+
+                offset += len(rows)
+                if len(rows) < page_size:
+                    break
             if incomplete_candidate_count:
                 logger.warning(
                     "incomplete candidate candle windows excluded",
@@ -334,11 +348,7 @@ class PostgresCandidateSearchRepository:
                         "excluded_candidate_count": incomplete_candidate_count,
                     },
                 )
-            return [
-                candidate
-                for candidate in candidates
-                if _passes_filters(candidate, options)
-            ][: options.candidate_pool_size]
+            return candidates[: options.candidate_pool_size]
 
     def _row_to_candidate(
         self,
@@ -456,24 +466,29 @@ def _fetch_candidate_candles_batch(
         ),
     ).fetchall()
 
-    for row in rows:
-        candidate_index = int(row["candidate_index"]) - 1
-        candles_by_candidate[candidate_index].append(
-            Candle(
-                open_time=row["open_time"],
-                close_time=row["close_time"],
-                open=float(row["open_price"]),
-                high=float(row["high_price"]),
-                low=float(row["low_price"]),
-                close=float(row["close_price"]),
-                volume=float(row["volume"] or 0.0),
-                quote_volume=(
-                    float(row["quote_asset_volume"])
-                    if row["quote_asset_volume"] is not None
-                    else None
-                ),
+    try:
+        for row in rows:
+            candidate_index = int(row["candidate_index"]) - 1
+            candles_by_candidate[candidate_index].append(
+                Candle(
+                    open_time=row["open_time"],
+                    close_time=row["close_time"],
+                    open=float(row["open_price"]),
+                    high=float(row["high_price"]),
+                    low=float(row["low_price"]),
+                    close=float(row["close_price"]),
+                    volume=float(row["volume"] or 0.0),
+                    quote_volume=(
+                        float(row["quote_asset_volume"])
+                        if row["quote_asset_volume"] is not None
+                        else None
+                    ),
+                )
             )
-        )
+    except (IndexError, KeyError, TypeError, ValueError, OverflowError) as exc:
+        raise RepositoryInvalidResponse(
+            "candidate repository returned an invalid candle row"
+        ) from exc
     return candles_by_candidate
 
 

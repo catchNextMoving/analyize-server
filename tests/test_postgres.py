@@ -6,7 +6,11 @@ import pytest
 from app.core.config import Settings
 from app.core.deadline import search_operation_deadline
 from app.domain.enums import CandleInterval
-from app.external_io import RepositoryResultLimitExceeded, RepositoryTimeout
+from app.external_io import (
+    RepositoryInvalidResponse,
+    RepositoryResultLimitExceeded,
+    RepositoryTimeout,
+)
 from app.repositories.market_data import PostgresMarketDataRepository
 from app.repositories.postgres import PostgresConnectionFactory
 
@@ -209,6 +213,43 @@ def test_market_data_query_rejects_source_candle_limit_overflow() -> None:
     assert "limit %s" in connection.sql.lower()
     assert connection.params[:3] == ("BTCUSDT", "SPOT", "BINANCE")
     assert connection.params[-1] == 145
+
+
+def test_market_data_query_rejects_invalid_candle_rows() -> None:
+    opened = datetime(2024, 1, 1, tzinfo=timezone.utc)
+    connection = FakeConnection(
+        rows=[
+            {
+                "open_time": opened,
+                "close_time": opened.replace(hour=1),
+                "open_price": 100,
+                "high_price": None,
+                "low_price": 99,
+                "close_price": 100,
+                "volume": 10,
+                "quote_asset_volume": 1000,
+            }
+        ]
+    )
+
+    class FakeConnectionFactory:
+        settings = Settings(database_url="postgresql://localhost/search")
+
+        @contextmanager
+        def connect(self):
+            yield connection
+
+    repository = PostgresMarketDataRepository(FakeConnectionFactory())
+
+    with pytest.raises(RepositoryInvalidResponse, match="invalid candle row"):
+        repository.get_candles(
+            symbol="BTCUSDT",
+            interval=CandleInterval.ONE_HOUR,
+            start_time=opened,
+            end_time=opened.replace(day=2),
+            exchange="BINANCE",
+            market_type="SPOT",
+        )
 
 
 def test_market_data_query_requires_and_filters_resolved_market_identity() -> None:

@@ -264,40 +264,6 @@ class AnalysisService:
             market_type=search_context.market_type,
         )
 
-    def _patch_recent_tail_from_image(
-        self,
-        metadata: ExtractedChartMetadata,
-        query_candles,
-        image_bytes: bytes | None,
-        requested_window_size: int | None,
-        missing_tail_intervals: int,
-        source_warnings: list[WarningMessage],
-    ) -> WindowFeature | None:
-        return self.query_preparation.patch_recent_tail_from_image(
-            metadata=metadata,
-            query_candles=query_candles,
-            image_bytes=image_bytes,
-            requested_window_size=requested_window_size,
-            missing_tail_intervals=missing_tail_intervals,
-            source_warnings=source_warnings,
-        )
-
-    def _prepare_image_fallback(
-        self,
-        request: AnalysisSearchRequest,
-        metadata: ExtractedChartMetadata,
-        image_bytes: bytes | None,
-        source_warnings: list[WarningMessage],
-        db_lookup_attempted: bool,
-    ) -> tuple[list[Candle], WindowFeature | None, int] | AnalysisSearchResponse:
-        return self.query_preparation.prepare_image_fallback(
-            request=request,
-            metadata=metadata,
-            image_bytes=image_bytes,
-            source_warnings=source_warnings,
-            db_lookup_attempted=db_lookup_attempted,
-        )
-
 
 def _validate_progressive_search_request(
     request: SearchResultsRequest,

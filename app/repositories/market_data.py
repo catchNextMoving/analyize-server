@@ -4,7 +4,7 @@ from typing import Any, Protocol
 from app.domain.enums import CandleInterval
 from app.domain.intervals import interval_duration
 from app.domain.models import Candle
-from app.external_io import RepositoryResultLimitExceeded
+from app.external_io import RepositoryInvalidResponse, RepositoryResultLimitExceeded
 from app.repositories.postgres import PostgresConnectionFactory
 
 
@@ -170,7 +170,12 @@ class PostgresMarketDataRepository:
             raise RepositoryResultLimitExceeded(
                 "source candle query exceeded DATABASE_MAX_SOURCE_CANDLES"
             )
-        return [_row_to_candle(row) for row in rows]
+        try:
+            return [_row_to_candle(row) for row in rows]
+        except (KeyError, TypeError, ValueError, OverflowError) as exc:
+            raise RepositoryInvalidResponse(
+                "market data repository returned an invalid candle row"
+            ) from exc
 
 
 def _row_to_candle(row: dict[str, Any]) -> Candle:

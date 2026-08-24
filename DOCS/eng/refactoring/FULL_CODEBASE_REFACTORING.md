@@ -14,7 +14,7 @@ This living document records the maintainability and code-quality audit of the e
 | Progress | Primary Phases 1-6 and the Phase 1-4 follow-up remediation are complete |
 | Completed | Contract/domain hardening, provider and timeout boundaries, candidate/ranking correctness, image/OCR failure boundaries, service-layer restructuring, and API/application assembly hardening |
 | Next | No active code-refactoring finding; representative production measurements and inactive OpenAI paths require separate policy |
-| Latest full verification | `316 passed, 1 skipped` |
+| Latest full verification | `319 passed, 1 skipped` |
 | Last updated | 2026-08-24 |
 
 Phase 4-A, 4-B, and the first Phase 5 lifecycle batch are recorded in local commits `7165cc8`, `e9fd1ff`, and `79fa2d7`. The remaining Phase 5 service split and Phase 6 application assembly are recorded in `811e715` and `85952d5`. The unknown candle-count failure contract is kept in its own cohesive local commit. Nothing has been pushed.
@@ -371,7 +371,7 @@ The fourth Phase 5 batch validates scope earlier, centralizes shared policy mapp
 - [QueryPreparationService](../../../app/services/query_preparation.py) owns DB/image query-source selection, coverage evaluation, fallback, and tail-patch preparation.
 - [SearchExecutionService](../../../app/services/search_execution.py) continues to own candidate lookup and reranking, while [SearchResponseMapper](../../../app/services/search_response_mapper.py) owns external response construction.
 - [search_options.py](../../../app/services/search_options.py) uses one integrated/progressive `SearchOptions` builder and shared scope rules. [market_policy.py](../../../app/domain/market_policy.py) is the single source for quote-asset and market-type priority; interval duration remains centralized in `domain/intervals.py`.
-- `AnalysisService` is now a thin flow coordinator. Two private compatibility delegates remain temporarily for tests that directly exercise image fallback/tail preparation.
+- `AnalysisService` is now a thin flow coordinator. Tests for image fallback and tail preparation target `QueryPreparationService` directly, so the temporary private compatibility delegates have been removed.
 
 - Service-split/policy/API focused verification: `97 passed`
 - Full suite after this batch: `275 passed, 1 skipped`
@@ -433,7 +433,7 @@ Current disposition: all Phase 6 findings are resolved. Non-standard multipart c
 ## 13. Cumulative Verification and Runtime Check
 
 - Full suite: `.\.venv\Scripts\python.exe -m pytest -q`
-- Result: `316 passed, 1 skipped, 1 warning`
+- Result: `319 passed, 1 skipped, 1 warning`
 - The warning is an existing pytest cache-directory permission warning, not a product-code failure.
 - `git diff --check`: no whitespace errors; only Windows working-tree CRLF-to-LF notices.
 - Modified and new Python modules compiled successfully.

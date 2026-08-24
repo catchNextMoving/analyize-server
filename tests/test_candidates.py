@@ -2,6 +2,8 @@ import logging
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 from app.domain.enums import CandleInterval, ProductForm
 from app.domain.models import SearchOptions, WindowFeature
 from app.domain.search_policy import (
@@ -10,6 +12,7 @@ from app.domain.search_policy import (
     SUPPORTED_SHORT_INTERVAL_SYMBOLS,
     SUPPORTED_SHORT_INTERVALS,
 )
+from app.external_io import RepositoryInvalidResponse
 from app.search.candidates import PostgresCandidateSearchRepository
 
 
@@ -67,7 +70,7 @@ def test_postgres_candidate_search_fetches_all_candidate_candles_in_one_batch() 
     assert len(connection.calls) == 2
     search_sql, _search_params = connection.calls[0]
     assert "case when interval_code = %s then 0 else 1 end" in search_sql
-    assert _search_params[-2:] == ("1h", 100)
+    assert _search_params[-3:] == ("1h", 100, 0)
 
     batch_sql, batch_params = connection.calls[1]
     assert "from unnest(" in batch_sql
@@ -120,6 +123,80 @@ def test_postgres_candidate_search_excludes_incomplete_candle_windows(
         if record.getMessage() == "incomplete candidate candle windows excluded"
     )
     assert warning_record.excluded_candidate_count == 1
+
+
+def test_postgres_candidate_search_backfills_incomplete_candidate_windows() -> None:
+    start_time = datetime(2024, 1, 1, tzinfo=timezone.utc)
+    first_page_rows = [
+        _candidate_row(
+            100 + index,
+            f"ASSET{index}USDT",
+            start_time + timedelta(days=index),
+            vector_distance=0.1 + index / 100,
+        )
+        for index in range(100)
+    ]
+    first_page_candles = [
+        candle
+        for index in range(99)
+        for candle in _candle_rows(
+            index + 1,
+            start_time + timedelta(days=index),
+            first_close=101 + index * 20,
+        )
+    ]
+    second_page_start = start_time + timedelta(days=200)
+    second_page_rows = [
+        _candidate_row(200, "SOLUSDT", second_page_start, vector_distance=0.3)
+    ]
+    second_page_candles = _candle_rows(1, second_page_start, first_close=501)
+    connection = _FakeConnection(
+        [
+            first_page_rows,
+            first_page_candles,
+            second_page_rows,
+            second_page_candles,
+        ]
+    )
+    repository = PostgresCandidateSearchRepository(_FakeConnectionFactory(connection))
+
+    candidates = repository.search(
+        query_feature=WindowFeature(
+            window_size=12,
+            dimension=48,
+            feature_version="chart-window-v1",
+            vector=[0.0] * 48,
+        ),
+        interval=CandleInterval.ONE_HOUR,
+        options=SearchOptions(top_k=10, candidate_pool_size=100),
+    )
+
+    assert len(candidates) == 100
+    assert candidates[-1].symbol == "SOLUSDT"
+    assert len(connection.calls) == 4
+    assert connection.calls[0][1][-2:] == (100, 0)
+    assert connection.calls[2][1][-2:] == (100, 100)
+
+
+def test_postgres_candidate_search_rejects_invalid_candle_rows() -> None:
+    start_time = datetime(2024, 1, 1, tzinfo=timezone.utc)
+    candidate_rows = [_candidate_row(101, "BTCUSDT", start_time, vector_distance=0.1)]
+    invalid_candle_rows = _candle_rows(1, start_time, first_close=101)
+    invalid_candle_rows[0]["high_price"] = None
+    connection = _FakeConnection([candidate_rows, invalid_candle_rows])
+    repository = PostgresCandidateSearchRepository(_FakeConnectionFactory(connection))
+
+    with pytest.raises(RepositoryInvalidResponse, match="invalid candle row"):
+        repository.search(
+            query_feature=WindowFeature(
+                window_size=12,
+                dimension=48,
+                feature_version="chart-window-v1",
+                vector=[0.0] * 48,
+            ),
+            interval=CandleInterval.ONE_HOUR,
+            options=SearchOptions(top_k=10, candidate_pool_size=100),
+        )
 
 
 def test_postgres_candidate_search_skips_batch_query_when_there_are_no_candidates() -> None:

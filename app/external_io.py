@@ -30,5 +30,9 @@ class RepositoryUnavailable(RepositoryError):
     pass
 
 
+class RepositoryInvalidResponse(RepositoryError):
+    pass
+
+
 class RepositoryResultLimitExceeded(RepositoryError):
     pass
