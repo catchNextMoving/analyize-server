@@ -17,11 +17,11 @@ parts:
 
 Use this endpoint for normal image search requests.
 
-The `image` part must not exceed 8 MiB (8,388,608 bytes), 12,000,000 decoded pixels, or 4,096 pixels on either side. The Search Engine Server enforces the same limit as the frontend and Spring boundary because it can also be called directly. Oversized image bytes or dimensions return HTTP `413` with `IMAGE_TOO_LARGE` or `IMAGE_DIMENSIONS_TOO_LARGE`.
+The `image` part must not exceed 8 MiB (8,388,608 bytes), 12,000,000 decoded pixels, or 4,096 pixels on either side. The whole multipart request is streamed through a limit of the configured image maximum plus 1 MiB of multipart overhead; it is not copied into one raw body buffer. Oversized body, image bytes, or dimensions return HTTP `413` with `MULTIPART_BODY_TOO_LARGE`, `IMAGE_TOO_LARGE`, or `IMAGE_DIMENSIONS_TOO_LARGE`.
 
-For backward compatibility, the server also accepts `request` as a plain form text field containing a JSON string. New Spring integration should use the structured `application/json` part contract. To absorb differences between multipart implementations such as Spring `RestClient`, the search-engine server validates `request` the same way whether it arrives as a JSON part without a filename, a JSON file part with a filename, or a plain text field.
+Image magic bytes are authoritative. Only PNG and JPEG signatures are accepted. A missing MIME or `application/octet-stream` is allowed when the signature is valid; an explicit MIME that conflicts with the signature returns `400 IMAGE_CONTENT_TYPE_MISMATCH`. Unsupported or malformed image headers return `400 UNSUPPORTED_IMAGE_FORMAT` or `INVALID_IMAGE`.
 
-If the `request` part cannot be found, the server returns `400`. The detail must include `code=missing_request_part` and a summary of the multipart parts recognized by the server so Spring/FastAPI multipart compatibility issues can be traced.
+The server uses Starlette's standard RFC-aware multipart parser only. `request` may be a normal UTF-8 form field or an `application/json` file part and must pass `AnalysisSearchRequest` validation. Raw boundary scanning and legacy part-name recovery are not supported. Missing, duplicate, unknown, malformed, oversized, or wrongly typed parts return structured `400`/`413`/`415` details such as `missing_request_part`, `duplicate_image_part`, `unknown_multipart_part`, `malformed_multipart`, or `unsupported_media_type`.
 
 Progressive chart search integrations should prefer the staged endpoints below.
 
@@ -55,6 +55,8 @@ body:
 ```
 
 Use this endpoint only for internal tests or server-to-server calls where chart metadata is already structured.
+
+`GET /api/v1/health` is the liveness endpoint and returns typed service, environment, and application-version data. `GET /api/v1/health/readiness` checks every configured PostgreSQL and idempotency Redis dependency. It returns `200` only when all configured dependencies respond and `503` with `database=unreachable` or `redis=unreachable` otherwise. Browser clients do not call this internal service directly, so the application does not install CORS middleware.
 
 ## 2. Request JSON
 
@@ -440,6 +442,7 @@ unsupported_symbol
 partial_date_range
 invalid_search_option
 market_data_lookup_failed
+market_symbol_lookup_failed
 db_ohlcv_not_found
 db_ohlcv_partial_coverage
 db_ohlcv_recent_lag
@@ -449,6 +452,7 @@ image_tail_patch_failed
 image_candle_extraction_failed
 feature_table_not_found
 candidate_search_failed
+ranking_failed
 low_candidate_count
 development_adapter
 ```
@@ -458,6 +462,16 @@ Important handling rules:
 ```text
 needs_clarification + missing_fields
   Ask the user or Spring-side context to supply symbol, interval, or date_range.
+
+failed + metadata_extraction_failed
+  Metadata extraction failed and did not leave enough structured metadata to continue.
+  If request/filename metadata is already sufficient, search may continue with the warning preserved.
+
+failed + market_symbol_lookup_failed / market_data_lookup_failed
+  A required market-symbol or source-candle repository read failed.
+
+failed + candidate_search_failed / ranking_failed
+  Candidate retrieval or expected ranking-data validation failed.
 
 not_found + feature_table_not_found
   Feature tables are not available for the requested window size/version.

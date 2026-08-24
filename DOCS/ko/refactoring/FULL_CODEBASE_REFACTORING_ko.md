@@ -11,10 +11,10 @@
 | 프로젝트 | `catchnexttrading` / `analyze` |
 | 서비스 | Search Engine Server |
 | 작업 브랜치 | `refactor/search-contract-hardening` |
-| 진행 상태 | 1~4단계 정확성 묶음 완료, 5단계 첫 service lifecycle 묶음 구현 완료 |
-| 완료 단계 | 계약·도메인, provider, 저장소·동시성 기반, 4-A 후보/랭킹 정확성, 캔들 수 미확정 거절을 포함한 4-B 이미지/OCR 실패 경계, app-scoped service lifecycle |
-| 다음 단계 | 5단계 구조화 실패 및 검색 실행 통합 계속 |
-| 최근 전체 검증 | `256 passed, 1 skipped` |
+| 진행 상태 | 1~6단계 완료 |
+| 완료 단계 | 계약·도메인, provider, 저장소·동시성 기반, 후보/랭킹 정확성, 이미지/OCR 실패 경계, 서비스 계층 재구성, API·앱 조립 강화 |
+| 다음 단계 | 최종 테스트·script·영한 문서 정합성 검수 |
+| 최근 전체 검증 | `290 passed, 1 skipped` |
 | 최종 수정일 | 2026-08-24 |
 
 4-A, 4-B와 5단계 첫 lifecycle 묶음은 로컬 커밋 `7165cc8`, `e9fd1ff`, `79fa2d7`에 기록했다. 캔들 수 미확정 실패 계약도 별도의 응집된 로컬 커밋으로 유지하며 원격 저장소에는 푸시하지 않았다.
@@ -50,8 +50,8 @@
 | 3 | 저장소, 동시성, PostgreSQL/Redis 경계와 idempotency | 분석 판단 전에 영속성과 실행 소유권을 안정화 | 완료 |
 | 4-A | 일반 feature, 후보 조회, 유사도와 reranking | 데이터 무결성, 점수 정확성, 결정적 순서 검증 | 정확성 완료; 선택적 helper 중복 제거만 남음 |
 | 4-B | 이미지 입력, OCR, 차트 영역과 캔들 형상 추출 | 품질 gate와 유지보수 가능한 전처리 경계 확립 | 정확성·실패 계약 완료; 측정·테스트 결합 후속만 남음 |
-| 5 | 서비스 계층: symbol resolution, progressive 실행, `AnalysisService` | 오케스트레이션 중복과 불일치한 실패 처리 제거 | 첫 lifecycle 묶음 완료; 나머지 구현 예정 |
-| 6 | API·앱 조립, lifecycle, readiness, CORS와 최종 통합 | 서비스 리팩터링 후 HTTP·배포 경계 검증 | 예정 |
+| 5 | 서비스 계층: symbol resolution, progressive 실행, `AnalysisService` | 오케스트레이션 중복과 불일치한 실패 처리 제거 | 완료 |
+| 6 | API·앱 조립, lifecycle, readiness, CORS와 최종 통합 | 서비스 리팩터링 후 HTTP·배포 경계 검증 | 완료 |
 
 ## 4. 검수 중 확정한 정책 결정
 
@@ -128,7 +128,7 @@
 
 ### 구현한 개선
 
-- `Settings.__post_init__`에서 backend, CORS, prefix, timezone, timeout, ratio, TTL과 자원 한도를 검증한다.
+- `Settings.__post_init__`에서 backend, prefix, timezone, timeout, ratio, TTL과 자원 한도를 검증한다.
 - OpenAI timeout은 60초 전체 예산보다 작게, idempotency in-progress TTL은 최소 60초로 제한했다.
 - 비밀 설정을 `repr=False`로 만들고 빈 문자열과 local/production DB 변수 우선순위를 정규화했다.
 - [external_io.py](../../../app/external_io.py)에 provider/repository timeout, unavailable, invalid response, result-limit 오류 계층을 만들었다.
@@ -197,8 +197,9 @@
 
 #### 이미지 제한
 
-- multipart를 읽기 전 `Content-Length`, 읽은 뒤 실제 body 크기를 모두 검사한다.
-- image part 최대 8 MiB, multipart overhead 1 MiB를 적용한다.
+- Starlette 표준 parser에 multipart 입력을 stream으로 전달하고, `Content-Length`가 없는 요청도 실제 body 상한을 독립적으로 강제한다.
+- image part 최대 8 MiB, multipart overhead 1 MiB를 적용하고 upload part를 제한된 chunk 단위로 읽는다.
+- JPEG/PNG signature만 허용하며 명시된 MIME이 실제 format과 다르면 거절한다.
 - PNG/JPEG header에서 decode 전 크기를 읽고 12,000,000 pixel 또는 한 변 4096px 초과를 차단한다.
 - 크기 위반은 `413`과 `MULTIPART_BODY_TOO_LARGE`, `IMAGE_TOO_LARGE`, `IMAGE_DIMENSIONS_TOO_LARGE` 중 해당 code를 반환한다.
 - 프론트엔드와 Spring의 8MiB 정책을 신뢰하되 내부 경계의 방어 검증은 유지한다.
@@ -287,7 +288,23 @@
 
 4-A의 남은 작업은 의미가 실제로 동일한 helper만 대상으로 하는 선택적·낮은 우선순위 중복 정리뿐이다. 현재 활성 backend가 `local_ocr`와 heuristic인 동안 OpenAI intent 문구 변경은 명시적으로 보류한다.
 
-## 10. 5단계 구현: App-scoped Service Lifecycle
+## 10. 5단계 서비스 계층 검수 및 구현
+
+이전 세션의 서비스 계층 검수에서 아래 항목을 발견했다. 현재 상태는 대화 내용을 그대로 옮기지 않고 2026-08-24 실제 저장소와 다시 대조했다.
+
+| 우선순위 | 검수 당시 발견 사항 | 현재 처리 상태 |
+| --- | --- | --- |
+| 높음 | API route가 요청마다 `create_analysis_service()`로 service/repository/provider 전체 graph를 재생성 | 해결. `create_app()`이 app-scoped service를 한 번 만들고 route는 `app.state`에서 조회한다. |
+| 높음 | progressive `/results`가 DB query candle 재조회 실패를 빈 목록으로 묵살 | 해결. `RepositoryError`를 `status=failed`, `market_data_lookup_failed`로 변환한다. |
+| 높음 | metadata provider, market-symbol 저장소, ranking의 예상 가능한 실패가 domain/HTTP 경계에서 불일치 | 해결. typed 예상 실패는 `metadata_extraction_failed`, `market_symbol_lookup_failed`, `ranking_failed`로 변환하고 예상 밖 프로그래밍 결함은 계속 전파한다. |
+| 높음 | integrated/progressive에 후보 조회, 빈 결과, 오류 변환, reranking 흐름이 중복 | 해결. 두 흐름 모두 `SearchExecutionService`를 사용한다. |
+| 중간 | 필수 scope 검증이 DB/image query preparation 뒤에 실행 | 해결. market candle 조회와 image feature 추출 전에 scope를 검증한다. 다만 이미지·prompt·파일명·catalog가 필수 scope를 채울 수 있으므로 metadata/OCR 해석은 의도적으로 먼저 유지한다. |
+| 중간 | backend/provider 구성 오류가 앱 시작이 아니라 첫 요청에서 노출 | 해결. `Settings`와 app-scoped service 구성이 application 생성 시 활성 설정을 검증한다. |
+| 중간 | image tail patch가 point 수만 보고 shape quality를 강제하지 않음 | 해결. 추출 warning을 보존하고 사용할 수 없는 저품질 tail 결과를 거절한다. |
+| 중간 | 전체 DB/image min-max mapping이 tail splice 가격 연속성을 보장하지 않음 | 해결. 누락 tail 직전 point를 마지막 DB point에 접합하고 상대 tail 움직임만 scale해 추가한다. |
+| 중간 | quote/market 우선순위, interval duration, option mapping 정책이 중복 | 해결. 각각 `market_policy.py`, `intervals.py`, `search_options.py`에 중앙화했다. |
+| 낮음 | `_backend_warnings()`가 실제 `list[WarningMessage]`와 다른 `list[str]` 타입을 선언하고 관련 helper 타입이 누락 | 확인된 불일치와 새 service seam 범위에서 해결. `_backend_warnings()`와 tail 정렬 입력·결과가 실제 타입을 선언한다. |
+| 낮음 | `AnalysisService`가 9개 의존성과 요청 해석, source 선택, fallback, 검색, 응답 변환을 모두 담당 | 책임 기준으로 해결. 요청 해석, query 준비, 공통 실행, option 정책, 응답 mapping을 별도 component로 분리했고 `AnalysisService`는 두 임시 호환 delegate만 둔 얇은 coordinator다. |
 
 정책 결정이 필요 없는 첫 5단계 묶음으로 요청마다 service/provider/repository 객체 graph를 만들던 구조를 제거했다.
 
@@ -300,36 +317,75 @@
 - lifecycle/API/progressive 집중 검증: `88 passed, 1 skipped`
 - 이번 묶음 이후 전체 suite: `254 passed, 1 skipped`
 
-5단계의 남은 작업은 예상 가능한 실패 구조화, integrated/progressive 후보 실행 통합, scope 조기 검증, tail 연속성 및 orchestration 점진 분리다.
+두 번째 5단계 묶음에서는 프로그래밍 오류를 숨기지 않으면서 예상 가능한 서비스 실패를 명시적으로 변환했다.
+
+- typed metadata provider 실패는 `status=failed`, `metadata_extraction_failed`를 반환한다. metadata extractor warning은 완전한 구조화 fallback이 남지 않았을 때만 치명적이며, 요청/파일명 metadata가 충분하면 warning을 보존하고 계속한다.
+- market symbol 저장소 실패는 분류되지 않은 500 대신 `market_symbol_lookup_failed`를 반환한다.
+- progressive `/results`는 query candle 재조회의 `RepositoryError`를 더는 빈 목록으로 바꾸지 않고 `status=failed`, `market_data_lookup_failed`를 반환한다.
+- integrated와 progressive의 예상 가능한 `RankingDataError`는 `status=failed`, `ranking_failed`를 반환한다.
+- metadata, repository, ranking의 예상 밖 `RuntimeError`는 운영 실패로 잘못 분류하지 않고 계속 전파한다.
+
+- 구조화 실패/API/progressive 집중 검증: `83 passed, 1 skipped`
+- 이번 묶음 이후 전체 suite: `266 passed, 1 skipped`
+
+세 번째 5단계 묶음에서는 integrated/progressive에 중복되어 있던 후보 검색 실행 흐름을 제거했다.
+
+- `SearchExecutionService`가 후보 조회, feature table 및 저장소 실패 변환, 빈 후보 처리, lazy query candle 로딩, reranking과 최종 `top_k` 절단을 담당한다.
+- integrated와 progressive는 각 경계에 필요한 입력을 준비하고 같은 내부 실행 결과를 각 응답 schema로 변환한다.
+- 외부 의미는 그대로 유지한다. integrated의 결과 없음은 top-level `not_found`, progressive는 기존 계약인 top-level `ok`, `result_set.status=not_found`다.
+- lazy query candle 로딩으로 기존 candidate-first 오류 우선순위를 보존하며, 후보 조회가 이미 실패하거나 비어 있으면 reranking 입력을 불필요하게 읽지 않는다.
+
+- 공통 실행/API/progressive 집중 검증: `90 passed, 1 skipped`
+- 이번 묶음 이후 전체 suite: `273 passed, 1 skipped`
+
+네 번째 5단계 묶음에서는 scope를 조기에 검증하고 공통 정책 mapping을 중앙화했으며 서비스 orchestrator를 책임별로 분리했다.
+
+- integrated 검색과 progressive `/input-pattern`은 metadata, intent, catalog 해석 직후이면서 market candle 조회와 이미지 feature 추출 전 필수 scope를 검증한다. 이미지·prompt·파일명·catalog가 필수 scope 값을 채울 수 있으므로 metadata 해석 자체는 이 검증보다 먼저 유지한다.
+- [SearchRequestResolver](../../../app/services/search_request_resolver.py)가 metadata 추출, intent 반영, 요청 검증과 market symbol 해석을 담당한다.
+- [QueryPreparationService](../../../app/services/query_preparation.py)가 DB/image query source 선택, coverage 판정, fallback과 tail patch 준비를 담당한다.
+- [SearchExecutionService](../../../app/services/search_execution.py)는 후보 조회와 reranking을 계속 담당하고, [SearchResponseMapper](../../../app/services/search_response_mapper.py)가 외부 응답 조립을 담당한다.
+- [search_options.py](../../../app/services/search_options.py)는 integrated/progressive가 하나의 `SearchOptions` builder와 scope 규칙을 공유하게 한다. [market_policy.py](../../../app/domain/market_policy.py)는 quote asset 및 market type 우선순위의 단일 출처이며 interval duration은 계속 `domain/intervals.py`에 중앙화되어 있다.
+- `AnalysisService`는 얇은 흐름 coordinator가 됐다. 이미지 fallback/tail 준비를 private 메서드로 직접 호출하는 기존 테스트를 위해 호환 위임 메서드 두 개만 임시 유지한다.
+
+- 서비스 분리/정책/API 집중 검증: `97 passed`
+- 이번 묶음 이후 전체 suite: `275 passed, 1 skipped`
+
+다섯 번째이자 마지막 5단계 묶음에서는 authoritative DB point를 다시 쓰지 않으면서 image tail 접합의 가격 연속성을 보장했다.
+
+- tail patch는 모든 누락 point뿐 아니라 누락 구간 직전 image point 1개도 요구한다.
+- 직전 point를 마지막 DB feature point에 맞추고, 직전 point 대비 누락 image point의 가격 차이를 image 가격 범위에서 DB 가격 범위로 scale한다. 이 방식으로 첫 누락 구간과 이후 tail 움직임을 보존한다.
+- DB에서 만든 모든 feature point는 변경하지 않고 누락 image point만 뒤에 추가한다. flat range는 마지막 DB 가격에 고정하되 body, wick, volume ratio는 그대로 유지한다.
+- tail 접합/integrated 검색 집중 검증: `61 passed`
+- 5단계 완료 후 전체 suite: `277 passed, 1 skipped`
 
 
 ## 11. 누적 변경 파일 지도
 
 | 영역 | 주요 변경 |
 | --- | --- |
-| API | app-scoped service 조회, trace ID, multipart/image 제한 |
+| API | app-scoped service 조회, trace ID, 표준 bounded multipart parsing, 엄격한 JPEG/PNG 검증, typed health/readiness, browser CORS 제거 |
 | Schema | strict contract, 시간·범위·차원·result limit 검증 |
 | Domain | 도메인 불변식, 정확한 후보 window, quote volume 누락 구분, 공통 interval/result 정책 |
 | Core | 설정 검증, canonical hash, 동시성 및 60초 deadline |
 | Clients | OpenAI 연결 재사용, typed error, response 검증 |
 | Repositories | PostgreSQL/Redis timeout, read-only, row limit, 완전한 window 필터링, safe error/logging |
-| Services | app-scoped 객체 graph, typed failure, 공통 client 주입, 이미지 보완 요청 응답 |
+| Services | 얇은 `AnalysisService` orchestration, 분리된 request/query/execution/response 컴포넌트, 중앙화한 scope/options mapping, typed failure, 공통 client 주입, 이미지 보완 요청 응답 |
 | Features | OCR/image runtime 경계, region telemetry, 임의 count fallback 제거, image/mask/count/normalization/quality 책임 분리 |
-| App lifecycle | AnalysisService 구성 및 OpenAI/Redis lifespan resource 관리 |
+| App lifecycle | AnalysisService 구성, OpenAI/Redis lifespan resource 관리, 전체 의존성 readiness 검사 |
 | Scripts | smoke script를 확정된 `top_k` 계약과 요청 형식에 동기화 |
-| Tests | 계약, provider, DB, OCR, 후보 무결성, 결정적 랭킹, 이미지 제한·품질·count 실패와 normalization 회귀 추가 |
+| Tests | 계약, provider, DB, Redis readiness, OCR, 후보 무결성, 결정적 랭킹, multipart/image 검증, progressive cache 응답 검증과 normalization 회귀 추가 |
 | Documents | API, core, pipeline, progressive Spring, operations, 리팩토링 기록 영문·한글 동기화 |
 
 ## 12. 누적 검증 및 실행 확인
 
 - 전체 suite: `.\.venv\Scripts\python.exe -m pytest -q`
-- 결과: `256 passed, 1 skipped, 1 warning`
+- 결과: `290 passed, 1 skipped, 1 warning`
 - warning은 기존 pytest cache 디렉터리 권한 경고이며 제품 코드 실패가 아니다.
 - `git diff --check`: whitespace 오류 없음. Windows 작업 트리의 CRLF→LF 안내만 존재한다.
 - 수정·신규 Python 모듈 compile 확인
 - 2026-08-24 로컬 Uvicorn 기동 확인
-  - `GET /api/v1/health`: `200`, `status=ok`
-  - `GET /api/v1/health/readiness`: `200`, `database=ok`
+  - `GET /api/v1/health`: `200`, `status=ok`, 단일 package/application version 포함
+  - `GET /api/v1/health/readiness`: 설정된 PostgreSQL과 Redis가 모두 연결 가능할 때만 `200`
 
 자동 테스트에서 OpenAI 유료 호출은 사용하지 않았고 provider는 fake/mock으로 검증했다. 실제 Redis multi-process 검증 등 환경 의존 테스트는 opt-in을 유지한다.
 
@@ -346,30 +402,29 @@
 - 한 요청 안에서 decoded image, region, count 전처리를 공유할 가치가 있는지 측정한 뒤 필요하면 공유한다.
 - public seam을 도입하는 과정에서 private helper 테스트 결합을 점진적으로 줄인다.
 
-### 5단계 서비스 계층 구현
-
-첫 lifecycle/type 묶음은 완료됐고 다음 구현이 남아 있다.
-
-- progressive DB candle 조회, metadata와 예상 가능한 ranking 오류를 일관된 구조화 실패로 변환한다.
-- integrated/progressive의 candidate 조회·오류·빈 결과·reranking 흐름을 공유한다.
-- 필수 scope를 image/DB query 준비 전에 검증한다.
-- image tail splice 접합 지점의 가격 연속성을 보장한다.
-- 실제 동작이 동일한 중복 정책 mapper를 중앙화한다.
-- `AnalysisService`를 orchestration 책임별로 점진 분리한다.
-
 ### 6단계 API와 앱 조립
 
-- multipart parsing, response validation, lifecycle, readiness, CORS와 service 배치를 검수한다.
-- integrated/progressive 동등성과 idempotency, cancellation, timeout, readiness, shutdown 조합을 확인한다.
-- observability stage, 민감정보 logging, dead helper, 미사용 import, 중복 상수와 obsolete compatibility branch를 점검한다.
-- 대표 production data로 응답 크기를 측정한다.
-- 영문·한글 문서와 `.env.example`을 대조하고 전체 suite, `git diff --check`, 최종 diff 검토를 수행한다.
+6단계 구현을 완료했다. 최초 발견 사항은 다음과 같이 해결했다.
+
+| 우선순위 | 검수 당시 발견 사항 | 현재 처리 상태 |
+| --- | --- | --- |
+| 높음 | multipart가 전체 body를 buffering하고 제한 없이 image를 다시 읽음 | 해결. Starlette 표준 multipart parser에 요청 stream을 전달하며 `Content-Length`가 없어도 실제 body를 제한한다. request/image part도 각각 제한된 chunk 단위로 읽고 독립 상한을 적용한다. |
+| 높음 | 문서는 JPEG/PNG를 명시하지만 MIME, magic bytes, 최대 크기를 검증하지 않음 | 해결. PNG/JPEG magic bytes를 실제 format의 기준으로 사용하고 지원하지 않는 format과 명시적 MIME 불일치를 거절한다. byte·pixel·한 변 제한도 유지한다. |
+| 높음 | readiness가 DB만 확인해 PostgreSQL/Redis 구성이 잘못돼도 ready 가능 | 해결. 설정된 PostgreSQL과 Redis 의존성 모두에 실제 연결 검사를 수행하며 하나라도 사용할 수 없으면 `503`을 반환한다. |
+| 중간 | 수동 fallback parser가 `body.split(boundary)`를 사용해 RFC edge case에 취약 | 해결. raw 호환 parser와 boundary scan을 제거하고 표준 parser 경로만 유지한다. |
+| 중간 | 모든 `request.form()` 오류를 빈 form으로 바꿔 malformed multipart 원인을 잃음 | 해결. parser 실패를 구조화된 malformed-multipart 오류로 보존하며 permissive raw fallback은 없다. |
+| 중간 | progressive route가 Pydantic model을 raw `Response`로 직렬화해 response validation을 우회 | 해결. 새로 생성한 JSON과 idempotency cache JSON을 모두 endpoint response model로 검증한 뒤 raw bytes를 반환해 cache의 byte 안정성도 유지한다. |
+| 중간 | 알 수 없는 필드가 무시되고 idempotency hash에서도 제외 | 해결. 모든 외부 contract model이 `extra="forbid"`를 사용하므로 canonical hash 전에 알 수 없는 필드를 거절한다. |
+| 중간 | CORS가 credential을 항상 허용하면서 origin 조합을 검증하지 않음 | Python 서버를 browser가 직접 호출하는 지원 경로가 없으므로 CORS 자체를 제거해 해결했다. CQRS는 이 배포 경계와 무관하다. |
+| 낮음 | readiness response model이 없고 app version이 `pyproject.toml`과 중복 | 해결. health/readiness에 typed response model을 적용하고 `app.__version__`을 setuptools와 FastAPI가 함께 사용하는 단일 application/package version 출처로 만들었다. |
+
+비표준 multipart 호환 경로는 의도적으로 보존하지 않았다. 표준 Spring multipart 요청은 framework parser로 계속 지원한다. contract, parser, 이미지 format, readiness, CORS, progressive cache 응답 회귀를 포함한 전체 suite 결과는 `290 passed, 1 skipped`다.
 
 ## 14. 문서 갱신 규칙
 
-- 검수가 끝난 5단계는 구현 결과를 이어서 기록하고, 6단계는 구현 전 발견 문제와 권장안을 추가한다.
+- 완료된 6단계 동작을 영문·한글 API, pipeline, 운영 문서와 계속 동기화한다.
 - 정책 논의가 끝나면 결정값과 이유를 4절에 기록한다.
-- 구현 후 실제 수정, 테스트 파일과 정확한 검증 결과를 해당 단계에 추가한다.
+- 최종 테스트·script·문서 검수의 실제 수정, 테스트 파일과 정확한 검증 결과를 기록한다.
 - 실행하지 않은 작업을 완료로 표시하지 않는다.
 - API/파이프라인/운영 동작이 달라지면 기존 영문·한글 authoritative 문서도 함께 수정한다.
 - 최종 완료 시 브랜치, commit 여부, 전체 test 결과와 남은 운영 과제를 갱신한다.

@@ -19,15 +19,17 @@ POST /api/v1/searches
 - image: optional image/jpeg 또는 image/png file
 ```
 
-하위 호환을 위해 `request`를 일반 form text field의 JSON string으로 보내는 방식도 허용한다.
+HTTP 입력 adapter는 Starlette의 표준 streaming multipart parser를 사용한다. 제한된 request stream이 `Content-Length`가 없어도 설정 image 한도와 overhead 1 MiB를 합친 전체 한도를 강제한다. file part는 parser가 spool하고 서버는 제한된 chunk로 읽는다. raw boundary split이나 과거 part-name 복구는 수행하지 않는다.
 
-HTTP 입력 adapter는 먼저 FastAPI/Starlette의 multipart form parser로 `request`와 `image`를 읽는다. `request`가 표준 form key로 잡히지 않으면 raw multipart body를 boundary 기준으로 다시 훑어 `name=request` part 또는 `application/json` part를 복구한다. 이 fallback은 Spring `RestClient`가 만드는 `application/json` multipart part와 python-multipart 해석 차이를 흡수하기 위한 호환 계층이다. 복구된 JSON은 반드시 기존 `AnalysisSearchRequest` Pydantic validation을 통과해야 한다.
-
-`request` part가 끝까지 없으면 `400`과 `missing_request_part` detail을 반환한다. detail에는 form parser와 raw parser가 인식한 part 이름, filename, content type 요약을 포함해 E2E 디버깅에 사용한다.
+`request`는 정확히 하나, `image`는 최대 하나만 허용하며 unknown·duplicate part는 거절한다. `request`는 UTF-8 JSON이며 `AnalysisSearchRequest` validation을 통과해야 한다. `image` magic은 PNG 또는 JPEG여야 하고 명시된 MIME은 signature와 일치해야 하며 OCR/image feature 작업 전에 byte·pixel·한 변 제한을 확인한다.
 
 검색 실행 로직은 자연어를 직접 사용하지 않는다. 자연어는 먼저 검색 의도 해석 단계를 거쳐 `SearchOption`, metadata 보완값, filter, reranking weight로 정규화되고, 이후 검색은 이 구조화된 설정을 기준으로 실행한다.
 
 FastAPI application은 startup에서 검증한 설정으로 `AnalysisService` 객체 graph를 한 번 구성해 application state에 저장한다. integrated와 progressive route는 요청마다 다시 만들지 않고 repository/provider 객체와 내부 cache를 포함한 같은 instance를 재사용한다. 따라서 잘못된 backend/provider 구성은 첫 검색이 아니라 application 생성 시 실패한다.
+
+각 흐름이 query feature, query candle source와 effective options를 준비한 뒤에는 같은 `SearchExecutionService`가 후보 조회, feature table/저장소 실패 변환, 빈 후보 처리, lazy query candle 로딩, reranking과 최종 `top_k` 절단을 담당한다. 공통 결과는 내부적으로 `not_found`를 사용한다. integrated 응답은 top-level `not_found`를 유지하고 progressive 응답은 기존 계약인 top-level `ok`, `result_set.status=not_found` 표현을 유지한다.
+
+`AnalysisService`는 네 개의 집중된 컴포넌트로 이 흐름을 조정한다. `SearchRequestResolver`는 metadata/intent/catalog 해석, `QueryPreparationService`는 DB/image source 선택과 fallback, `SearchExecutionService`는 후보 검색과 reranking, `SearchResponseMapper`는 외부 응답 조립을 담당한다. integrated와 progressive 옵션은 같은 `search_options` 정책 builder를 사용한다. quote와 market type 순서는 `domain/market_policy.py` 한 곳에서 정의한다.
 
 ## 2. Chart Metadata Extraction
 
@@ -369,6 +371,8 @@ DB candle이 아예 없음
 
 운영에서는 수집 지연으로 DB가 제출된 차트보다 뒤처질 수 있다. DB coverage가 설정된 최소값 이상이면 별도의 tail 길이 제한을 적용하지 않고, 사용자가 보낸 이미지에서 누락 tail 구조를 추출해 DB 기반 query feature 뒤에 붙인다.
 
+접합 과정에서는 DB에서 만든 모든 feature point를 변경하지 않고 그대로 유지한다. 누락 tail이 `N`개면 이미지 추출 결과에는 누락 구간 직전 point 1개와 누락된 `N`개 point가 있어야 한다. 직전 image point를 마지막 DB point에 맞춘 뒤, image 가격 범위를 DB 가격 범위로 scale하여 각 누락 image point가 직전 point에서 움직인 가격 차이를 보존한다. DB 뒤에는 누락된 `N`개 point만 추가한다. 따라서 DB 구간은 authoritative data로 그대로 남고 첫 누락 구간의 상승·하락과 이후 image tail 움직임도 유지된다. 두 가격 범위 중 하나가 flat이면 추가 point의 가격은 마지막 DB 가격에 고정하되 추출된 body, wick, volume ratio는 보존한다.
+
 이 보강은 거래소 API 즉시 호출로 처리하지 않는다. 요청량이 커지면 외부 API rate limit과 비용 문제가 커지기 때문이다. 거래소 API 기반 backfill은 별도 배치/수집 계층에서 다루고, 검색엔진 요청 경로에서는 이미지 기반 꼬리 보강을 우선한다.
 
 반대로 테스트 DB처럼 5~6월 전체가 비어 있는 경우는 단순 최근 지연이 아니므로 DB source로 사용하지 않고 전체 image fallback으로 내려간다.
@@ -478,6 +482,8 @@ product_form_scope = SAME_PRODUCT_FORM
 ```
 
 선택한 scope가 요구하는 query metadata가 없으면 전체 검색으로 넓히지 않고 `needs_clarification`을 반환한다. 기본 `ANY_*` scope에서는 이 규칙을 적용하지 않는다. 자산군, 정확한 상품 유형, 현물·파생 product form은 서로 독립된 필터다.
+
+integrated 검색과 progressive `/input-pattern`의 필수 scope 검증은 metadata, intent, catalog 해석 직후이면서 DB candle 조회와 이미지 feature 추출 전에 수행한다. 이미지·prompt·파일명·catalog가 필수 값을 채울 수 있으므로 metadata 해석은 먼저 유지한다. progressive `/results`는 저장된 scope를 feature 복원과 검색 실행 전에 검증한다.
 
 ## 11. 2차 Reranking
 

@@ -1,8 +1,8 @@
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
 
+from app import __version__
 from app.api.analysis import router as analysis_router
 from app.api.analysis import searches_router
 from app.api.health import router as health_router
@@ -46,7 +46,7 @@ def create_app() -> FastAPI:
 
     app = FastAPI(
         title=settings.app_name,
-        version="0.1.0",
+        version=__version__,
         docs_url="/docs",
         redoc_url="/redoc",
         lifespan=_lifespan,
@@ -76,14 +76,6 @@ def create_app() -> FastAPI:
             completed_ttl_seconds=settings.search_idempotency_completed_ttl_seconds,
         )
 
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=settings.cors_origins,
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
-
     app.include_router(health_router, prefix=settings.api_prefix)
     app.include_router(analysis_router, prefix=settings.api_prefix)
     app.include_router(searches_router, prefix=settings.api_prefix)
@@ -93,6 +85,7 @@ def create_app() -> FastAPI:
         return {
             "service": settings.app_name,
             "environment": settings.app_env,
+            "version": __version__,
             "docs": "/docs",
             "health": f"{settings.api_prefix}/health",
         }

@@ -38,6 +38,9 @@ class RedisClient:
     def raw_client(self) -> Any:
         return self.open()
 
+    def ping(self) -> bool:
+        return bool(self.open().ping())
+
     def _create_client(self) -> Any:
         try:
             from redis import Redis

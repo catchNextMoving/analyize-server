@@ -17,11 +17,11 @@ parts:
 
 일반 이미지 검색 요청에서는 이 endpoint를 사용한다.
 
-`image` part는 8 MiB(8,388,608 bytes), decode 후 12,000,000 pixels, 가로·세로 각 4,096 pixels를 초과할 수 없다. 검색엔진 서버는 직접 호출될 수도 있으므로 frontend 및 Spring 경계와 같은 제한을 다시 검증한다. image byte 또는 해상도 상한을 초과하면 HTTP `413`과 `IMAGE_TOO_LARGE` 또는 `IMAGE_DIMENSIONS_TOO_LARGE`를 반환한다.
+`image` part는 8 MiB(8,388,608 bytes), decode 후 12,000,000 pixels, 가로·세로 각 4,096 pixels를 초과할 수 없다. 전체 multipart 요청은 설정된 image 최대값에 multipart overhead 1 MiB를 더한 한도 안에서 streaming하며 raw body 전체를 한 번에 복사하지 않는다. body, image byte 또는 해상도 상한을 초과하면 HTTP `413`과 `MULTIPART_BODY_TOO_LARGE`, `IMAGE_TOO_LARGE` 또는 `IMAGE_DIMENSIONS_TOO_LARGE`를 반환한다.
 
-하위 호환을 위해 `request`를 일반 form text field에 JSON string으로 담아 보내는 방식도 허용한다. 신규 Spring 연동은 구조화된 `application/json` part를 기본 계약으로 사용한다. 검색엔진 서버는 Spring `RestClient` 등 multipart 구현 차이를 흡수하기 위해 `request`가 filename 없는 JSON part, filename 있는 JSON file part, 일반 text field 중 어떤 형태로 들어와도 동일하게 `AnalysisSearchRequest`로 검증한다.
+이미지 magic bytes가 authoritative 기준이다. PNG와 JPEG signature만 허용한다. signature가 유효하면 MIME 누락이나 `application/octet-stream`은 허용하지만, 명시된 MIME이 signature와 충돌하면 `400 IMAGE_CONTENT_TYPE_MISMATCH`를 반환한다. 지원하지 않거나 손상된 image header는 `400 UNSUPPORTED_IMAGE_FORMAT` 또는 `INVALID_IMAGE`로 거절한다.
 
-`request` part를 찾지 못하면 `400`을 반환한다. 이때 detail에는 `code=missing_request_part`와 서버가 인식한 multipart part 요약이 포함되어, Spring/FastAPI 사이의 multipart 호환성 문제를 추적할 수 있어야 한다.
+서버는 Starlette의 표준 RFC-aware multipart parser만 사용한다. `request`는 UTF-8 일반 form field 또는 `application/json` file part일 수 있으며 반드시 `AnalysisSearchRequest` validation을 통과해야 한다. raw boundary scan과 과거 part-name 복구 경로는 지원하지 않는다. 누락, 중복, unknown, malformed, oversized 또는 잘못된 type의 part는 `missing_request_part`, `duplicate_image_part`, `unknown_multipart_part`, `malformed_multipart`, `unsupported_media_type` 같은 구조화된 `400`/`413`/`415` detail로 반환한다.
 
 Progressive chart search 연동에서는 아래 단계별 endpoint를 우선 사용한다.
 
@@ -55,6 +55,8 @@ body:
 ```
 
 차트 metadata가 이미 구조화된 내부 테스트 또는 서버 간 호출에서만 사용한다.
+
+`GET /api/v1/health`는 liveness endpoint이며 typed service, environment, application version을 반환한다. `GET /api/v1/health/readiness`는 설정된 PostgreSQL과 idempotency Redis 의존성을 모두 실제 확인한다. 설정된 모든 의존성이 응답할 때만 `200`이며, 하나라도 실패하면 `database=unreachable` 또는 `redis=unreachable`와 함께 `503`을 반환한다. 브라우저 client가 이 내부 서비스를 직접 호출하지 않으므로 application은 CORS middleware를 설치하지 않는다.
 
 ## 2. Request JSON
 
@@ -440,6 +442,7 @@ unsupported_symbol
 partial_date_range
 invalid_search_option
 market_data_lookup_failed
+market_symbol_lookup_failed
 db_ohlcv_not_found
 db_ohlcv_partial_coverage
 db_ohlcv_recent_lag
@@ -449,6 +452,7 @@ image_tail_patch_failed
 image_candle_extraction_failed
 feature_table_not_found
 candidate_search_failed
+ranking_failed
 low_candidate_count
 development_adapter
 ```
@@ -458,6 +462,16 @@ development_adapter
 ```text
 needs_clarification + missing_fields
   사용자 또는 Spring 쪽 context에서 symbol, interval, date_range를 보완한다.
+
+failed + metadata_extraction_failed
+  metadata 추출이 실패했고 계속 진행할 수 있는 구조화 metadata도 남지 않았다.
+  요청 또는 파일명 metadata가 이미 충분하면 warning을 보존하고 검색을 계속할 수 있다.
+
+failed + market_symbol_lookup_failed / market_data_lookup_failed
+  필수 market symbol 또는 원본 candle 저장소 조회가 실패했다.
+
+failed + candidate_search_failed / ranking_failed
+  후보 조회 또는 예상 가능한 ranking 데이터 검증이 실패했다.
 
 not_found + feature_table_not_found
   요청한 window size/version의 feature table이 없다.

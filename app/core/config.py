@@ -24,7 +24,6 @@ class Settings:
     app_name: str = "Catch Next Moving API"
     app_env: str = "local"
     api_prefix: str = "/api/v1"
-    cors_origins: tuple[str, ...] = ("http://localhost:3000",)
     database_url: str | None = field(default=None, repr=False)
     database_username: str | None = field(default=None, repr=False)
     database_password: str | None = field(default=None, repr=False)
@@ -63,11 +62,6 @@ class Settings:
         object.__setattr__(self, "app_name", self.app_name.strip())
         object.__setattr__(self, "app_env", self.app_env.strip().lower())
         object.__setattr__(self, "api_prefix", self.api_prefix.strip())
-        object.__setattr__(
-            self,
-            "cors_origins",
-            tuple(origin.strip() for origin in self.cors_origins),
-        )
         object.__setattr__(self, "database_url", _optional_text(self.database_url))
         object.__setattr__(self, "database_username", _optional_text(self.database_username))
         object.__setattr__(self, "database_password", _optional_text(self.database_password))
@@ -121,9 +115,6 @@ class Settings:
             or "//" in self.api_prefix
         ):
             raise ValueError("API_PREFIX must start with '/' and must not end with '/'")
-        if any(not origin.strip() for origin in self.cors_origins):
-            raise ValueError("CORS_ORIGINS must not contain empty origins")
-
         _validate_choice(
             "SEARCH_REPOSITORY_BACKEND",
             self.search_repository_backend,
@@ -320,13 +311,6 @@ def _require_finite_range(name: str, value: float, minimum: float, maximum: floa
         raise ValueError(f"{name} must be less than or equal to {maximum}")
 
 
-def _csv_env(name: str, default: tuple[str, ...]) -> tuple[str, ...]:
-    value = _env(name)
-    if value is None:
-        return default
-    return tuple(item.strip() for item in value.split(",") if item.strip())
-
-
 def _int_env(
     name: str,
     default: str,
@@ -397,7 +381,6 @@ def get_settings() -> Settings:
         app_name=_env("APP_NAME", "Catch Next Moving API"),
         app_env=app_env,
         api_prefix=_env("API_PREFIX", "/api/v1"),
-        cors_origins=_csv_env("CORS_ORIGINS", ("http://localhost:3000",)),
         database_url=_database_url(app_env),
         database_username=_database_username(app_env),
         database_password=_database_password(app_env),

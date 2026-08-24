@@ -19,15 +19,17 @@ POST /api/v1/searches
 - image: optional image/jpeg or image/png file
 ```
 
-For backward compatibility, the server also accepts `request` as a plain form text field containing a JSON string.
+The HTTP input adapter uses Starlette's standard streaming multipart parser. A bounded request stream enforces the configured image limit plus 1 MiB overhead even when `Content-Length` is absent. File parts are spooled by the parser and read in bounded chunks. The server never performs raw boundary splitting or legacy part-name recovery.
 
-The HTTP input adapter first reads `request` and `image` through FastAPI/Starlette's multipart form parser. If `request` is not available as a normal form key, the adapter scans the raw multipart body by boundary and recovers either the `name=request` part or an `application/json` part. This fallback is a compatibility layer for differences between Spring `RestClient` `application/json` multipart parts and python-multipart parsing. The recovered JSON must still pass the existing `AnalysisSearchRequest` Pydantic validation.
-
-If the `request` part is still missing, the server returns `400` with `missing_request_part` detail. The detail includes a summary of part names, filenames, and content types recognized by the form parser and raw parser for E2E debugging.
+Only one `request` and at most one `image` part are accepted; unknown or duplicate parts are rejected. `request` must be UTF-8 JSON and pass `AnalysisSearchRequest` validation. `image` magic must identify PNG or JPEG, an explicit MIME must agree with that signature, and byte/pixel/side limits are checked before OCR or image feature work.
 
 Search execution logic does not use natural language directly. Natural language first goes through search-intent interpretation and is normalized into `SearchOption`, metadata supplements, filters, and reranking weights. Search then runs from those structured settings.
 
 The FastAPI application constructs one `AnalysisService` object graph from validated startup settings and stores it on application state. Integrated and progressive routes reuse that instance, including repository/provider objects and their internal caches, instead of rebuilding it per request. Invalid backend/provider configuration therefore fails during application creation.
+
+After each flow prepares its query feature, query-candle source, and effective options, both use the same `SearchExecutionService` for candidate lookup, feature-table/repository failure conversion, empty-candidate handling, lazy query-candle loading, reranking, and final `top_k` truncation. The common result uses `not_found` internally. The integrated response preserves top-level `not_found`, while the progressive response preserves its established top-level `ok` with `result_set.status=not_found` representation.
+
+`AnalysisService` coordinates this flow through four focused components: `SearchRequestResolver` for metadata/intent/catalog interpretation, `QueryPreparationService` for DB/image source selection and fallback, `SearchExecutionService` for candidate search and reranking, and `SearchResponseMapper` for external response construction. Integrated and progressive options use the same `search_options` policy builder. Quote and market-type ordering is defined once in `domain/market_policy.py`.
 
 ## 2. Chart Metadata Extraction
 
@@ -370,6 +372,8 @@ No DB candles exist
 
 In production, market collection may lag behind the submitted chart. When DB coverage remains at or above the configured minimum, the search server extracts the missing tail structure from the submitted image and appends it to the DB-based query feature without applying a separate tail-length limit.
 
+The splice preserves every DB-derived feature point unchanged. For `N` missing tail intervals, image extraction must provide the point immediately before the missing tail plus the `N` missing points. The predecessor image point is aligned to the last DB point, and each missing image point keeps its price delta from that predecessor after scaling the image price range to the DB price range. Only the `N` missing points are appended. This keeps DB data authoritative while retaining the first missing interval's movement and the rest of the image tail. If either price range is flat, appended price levels remain anchored to the last DB price while the extracted body, wick, and volume ratios are preserved.
+
 This patch is not handled by immediate exchange API calls on the request path. High request volume would quickly create rate-limit and cost pressure. Exchange API backfill belongs in a separate batch/collection layer; the search-engine request path first uses image-based tail patching.
 
 A test DB missing all May/June data is not treated as recent lag and must not be used as the DB query source. It falls through to full image fallback.
@@ -479,6 +483,8 @@ product_form_scope = SAME_PRODUCT_FORM
 ```
 
 If metadata required by the selected scope is missing, the server does not widen to an unrestricted search and returns `needs_clarification`. This rule does not apply to the default `ANY_*` scopes. Asset class, exact instrument type, and cash/derivative product form are independent filters.
+
+For integrated search and progressive `/input-pattern`, this required-scope check runs immediately after metadata, intent, and catalog resolution and before DB candle reads or image-feature extraction. Metadata interpretation remains first because image, prompt, filename, and catalog evidence can supply the required values. Progressive `/results` validates persisted scope before reconstructing the feature or executing search.
 
 ## 11. Second-Stage Reranking
 

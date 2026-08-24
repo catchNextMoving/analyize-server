@@ -1,6 +1,6 @@
 [project]
 name = "catchnextmoving-analyize"
-version = "0.1.0"
+dynamic = ["version"]
 description = "FastAPI server for Catch Next Moving analysis."
 requires-python = ">=3.11"
 dependencies = [
@@ -32,3 +32,6 @@ testpaths = ["tests"]
 
 [tool.setuptools.packages.find]
 include = ["app*"]
+
+[tool.setuptools.dynamic]
+version = {attr = "app.__version__"}

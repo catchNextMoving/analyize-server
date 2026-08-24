@@ -16,6 +16,7 @@ def validate_image_input(
     max_bytes: int,
     max_pixels: int,
     max_dimension: int,
+    content_type: str | None = None,
 ) -> None:
     if len(image_bytes) > max_bytes:
         raise ImageInputViolation(
@@ -23,9 +24,37 @@ def validate_image_input(
             message=f"image must not exceed {max_bytes} bytes",
         )
 
+    image_format = detect_image_format(image_bytes)
+    if image_format is None:
+        raise ImageInputViolation(
+            code="UNSUPPORTED_IMAGE_FORMAT",
+            message="image must be a JPEG or PNG file",
+        )
+
+    expected_content_type = {
+        "jpeg": "image/jpeg",
+        "png": "image/png",
+    }[image_format]
+    normalized_content_type = (content_type or "").split(";", 1)[0].strip().lower()
+    if normalized_content_type not in {
+        "",
+        "application/octet-stream",
+        expected_content_type,
+    }:
+        raise ImageInputViolation(
+            code="IMAGE_CONTENT_TYPE_MISMATCH",
+            message=(
+                "image Content-Type does not match its file signature: "
+                f"expected {expected_content_type}"
+            ),
+        )
+
     dimensions = detect_image_dimensions(image_bytes)
     if dimensions is None:
-        return
+        raise ImageInputViolation(
+            code="INVALID_IMAGE",
+            message="image header is incomplete or malformed",
+        )
     width, height = dimensions
     if width <= 0 or height <= 0:
         raise ImageInputViolation(
@@ -40,6 +69,14 @@ def validate_image_input(
                 f"{width}x{height}"
             ),
         )
+
+
+def detect_image_format(image_bytes: bytes) -> str | None:
+    if image_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png"
+    if image_bytes.startswith(b"\xff\xd8"):
+        return "jpeg"
+    return None
 
 
 def detect_image_dimensions(image_bytes: bytes) -> tuple[int, int] | None:

@@ -66,7 +66,16 @@ Expected output:
 status      : ok
 service     : Catch Next Moving API
 environment : local
+version     : 0.1.0
 ```
+
+Call readiness separately before routing traffic:
+
+```powershell
+Invoke-RestMethod -Uri 'http://127.0.0.1:8000/api/v1/health/readiness' -Method Get
+```
+
+Readiness checks every configured PostgreSQL and idempotency Redis dependency. It returns HTTP `200` only when all configured dependencies respond; a configured but unreachable DB or Redis returns `503` with the corresponding `database` or `redis` field set to `unreachable`.
 
 Inspect the process listening on port 8000:
 
@@ -249,7 +258,7 @@ SEARCH_MAX_IMAGE_PIXELS=12000000
 SEARCH_MAX_IMAGE_DIMENSION=4096
 ```
 
-The image limits mirror the shared frontend and Spring 8 MiB policy and remain enforced at this internal service boundary. `SEARCH_MAX_IMAGE_BYTES` may be lowered per environment but cannot exceed 8 MiB; decoded images are additionally bounded by pixel count and side length before OpenCV/OCR work begins.
+The image limits mirror the shared frontend and Spring 8 MiB policy and remain enforced at this internal service boundary. `SEARCH_MAX_IMAGE_BYTES` may be lowered per environment but cannot exceed 8 MiB. Multipart input is streamed through the standard parser with 1 MiB bounded overhead rather than copied as one raw body. PNG/JPEG magic, explicit MIME agreement, pixel count, and side length are validated before OpenCV/OCR work begins.
 
 `DATABASE_MAX_SOURCE_CANDLES` limits only candles loaded for the source chart interval. It does not control historical candidate count. Candidate retrieval remains exactly `top_k * 10`, which means 100, 200, or 300 candidates for final result limits 10, 20, or 30.
 

@@ -217,15 +217,6 @@ def test_explicit_empty_environment_overrides_lower_priority_database_value(monk
     assert settings.database_url is None
 
 
-def test_settings_normalizes_mutable_cors_input_to_tuple() -> None:
-    origins = ["https://example.com"]
-
-    settings = Settings(cors_origins=origins)
-    origins.append("https://changed.example.com")
-
-    assert settings.cors_origins == ("https://example.com",)
-
-
 def test_openai_timeout_must_leave_room_within_search_sla() -> None:
     with pytest.raises(ValueError, match="OPENAI_REQUEST_TIMEOUT_SECONDS must be between 1 and 59"):
         Settings(openai_request_timeout_seconds=SEARCH_OPERATION_SLA_SECONDS)

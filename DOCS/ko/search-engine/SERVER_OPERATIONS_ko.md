@@ -74,7 +74,16 @@ Invoke-RestMethod -Uri 'http://127.0.0.1:8000/api/v1/health' -Method Get
 status      : ok
 service     : Catch Next Moving API
 environment : local
+version     : 0.1.0
 ```
+
+트래픽을 연결하기 전 readiness를 별도로 확인한다.
+
+```powershell
+Invoke-RestMethod -Uri 'http://127.0.0.1:8000/api/v1/health/readiness' -Method Get
+```
+
+readiness는 설정된 PostgreSQL과 idempotency Redis 의존성을 모두 실제 확인한다. 설정된 모든 의존성이 응답할 때만 HTTP `200`이며, 설정된 DB 또는 Redis가 응답하지 않으면 해당 `database` 또는 `redis` 값이 `unreachable`인 `503`을 반환한다.
 
 8000번 포트를 사용하는 프로세스를 확인하려면 다음 명령어를 사용한다.
 
@@ -257,7 +266,7 @@ SEARCH_MAX_IMAGE_PIXELS=12000000
 SEARCH_MAX_IMAGE_DIMENSION=4096
 ```
 
-이미지 제한은 frontend 및 Spring의 공통 8 MiB 정책과 같으며 내부 검색 서버 경계에서도 다시 검증한다. `SEARCH_MAX_IMAGE_BYTES`는 환경별로 더 낮출 수 있지만 8 MiB를 초과할 수 없고, OpenCV/OCR 작업 전에 decode 해상도의 pixel 수와 한 변 길이도 제한한다.
+이미지 제한은 frontend 및 Spring의 공통 8 MiB 정책과 같으며 내부 검색 서버 경계에서도 다시 검증한다. `SEARCH_MAX_IMAGE_BYTES`는 환경별로 더 낮출 수 있지만 8 MiB를 초과할 수 없다. multipart 입력은 raw body 전체 복사 대신 표준 parser로 streaming하며 overhead도 1 MiB로 제한한다. OpenCV/OCR 작업 전에 PNG/JPEG magic, 명시된 MIME 일치 여부, pixel 수와 한 변 길이를 검증한다.
 
 `DATABASE_MAX_SOURCE_CANDLES`는 원본 차트 구간에서 읽는 candle 수만 제한한다. 과거 후보 수를 제어하는 설정이 아니다. 후보 조회 정책은 계속 정확히 `top_k * 10`이며, 최종 응답 수 10, 20, 30에 대해 각각 후보 100, 200, 300개다.
 

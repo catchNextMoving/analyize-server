@@ -1,5 +1,6 @@
 from fastapi.testclient import TestClient
 
+from app import __version__
 import app.api.health as health
 import app.core.config as config
 from app.core.config import get_settings
@@ -14,6 +15,23 @@ def test_root_returns_service_metadata() -> None:
     assert response.status_code == 200
     assert response.json()["service"] == "Catch Next Moving API"
     assert response.json()["health"] == "/api/v1/health"
+    assert response.json()["version"] == __version__
+    assert client.app.version == __version__
+
+
+def test_internal_service_does_not_emit_cors_headers() -> None:
+    client = TestClient(create_app())
+
+    response = client.options(
+        "/api/v1/health",
+        headers={
+            "Origin": "https://browser.example",
+            "Access-Control-Request-Method": "GET",
+        },
+    )
+
+    assert "access-control-allow-origin" not in response.headers
+    assert "access-control-allow-credentials" not in response.headers
 
 
 def test_health_check_returns_ok() -> None:
@@ -26,6 +44,7 @@ def test_health_check_returns_ok() -> None:
         "status": "ok",
         "service": "Catch Next Moving API",
         "environment": "local",
+        "version": "0.1.0",
     }
 
 
@@ -44,7 +63,9 @@ def test_readiness_returns_ok_when_database_is_not_configured(monkeypatch) -> No
     assert response.json() == {
         "status": "ok",
         "service": "Catch Next Moving API",
+        "version": "0.1.0",
         "database": "not_configured",
+        "redis": "not_configured",
     }
 
 
@@ -68,5 +89,51 @@ def test_readiness_returns_503_when_database_is_unreachable(monkeypatch) -> None
     assert response.json() == {
         "status": "failed",
         "service": "Catch Next Moving API",
+        "version": "0.1.0",
         "database": "unreachable",
+        "redis": "not_configured",
     }
+
+
+def test_readiness_returns_503_when_configured_redis_is_unreachable(
+    monkeypatch,
+) -> None:
+    class FailingRedisClient:
+        def ping(self) -> bool:
+            raise RuntimeError("redis unavailable")
+
+    monkeypatch.setattr(config, "_file_env_values", lambda: {})
+    monkeypatch.setenv("SEARCH_IDEMPOTENCY_REDIS_HOST", "redis.test")
+    get_settings.cache_clear()
+    app = create_app()
+    app.state.search_idempotency_redis_client = FailingRedisClient()
+    client = TestClient(app)
+
+    response = client.get("/api/v1/health/readiness")
+
+    assert response.status_code == 503
+    assert response.json() == {
+        "status": "failed",
+        "service": "Catch Next Moving API",
+        "version": "0.1.0",
+        "database": "not_configured",
+        "redis": "unreachable",
+    }
+
+
+def test_readiness_returns_ok_when_configured_redis_responds(monkeypatch) -> None:
+    class ReadyRedisClient:
+        def ping(self) -> bool:
+            return True
+
+    monkeypatch.setattr(config, "_file_env_values", lambda: {})
+    monkeypatch.setenv("SEARCH_IDEMPOTENCY_REDIS_HOST", "redis.test")
+    get_settings.cache_clear()
+    app = create_app()
+    app.state.search_idempotency_redis_client = ReadyRedisClient()
+    client = TestClient(app)
+
+    response = client.get("/api/v1/health/readiness")
+
+    assert response.status_code == 200
+    assert response.json()["redis"] == "ok"
