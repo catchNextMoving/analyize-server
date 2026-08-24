@@ -1,0 +1,104 @@
+name: Test, publish, and request deployment
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  SERVICE: analyize-server
+  IMAGE_NAME: ghcr.io/catchnextmoving/analyize-server
+  SOURCE_REPOSITORY: catchNextMoving/analyize-server
+
+jobs:
+  deploy:
+    name: Test, publish, and dispatch
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install test dependencies
+        run: python -m pip install ".[dev,vision,ocr]"
+
+      - name: Run tests
+        run: python -m pytest -q
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push linux/amd64 image
+        id: image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          tags: ${{ env.IMAGE_NAME }}:${{ github.sha }}
+
+      - name: Create deployment GitHub App token
+        id: deployment-token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.CNT_DEPLOY_APP_ID }}
+          private-key: ${{ secrets.CNT_DEPLOY_APP_PRIVATE_KEY }}
+          owner: catchNextMoving
+          repositories: deployment
+
+      - name: Dispatch central deployment workflow
+        env:
+          GH_TOKEN: ${{ steps.deployment-token.outputs.token }}
+          IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+
+          if [[ ! "${IMAGE_DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "Unexpected image digest: ${IMAGE_DIGEST}" >&2
+            exit 1
+          fi
+
+          image="${IMAGE_NAME}@${IMAGE_DIGEST}"
+          payload_file="${RUNNER_TEMP}/deploy-service-payload.json"
+
+          jq -n \
+            --arg service "${SERVICE}" \
+            --arg image "${image}" \
+            --arg source_repository "${SOURCE_REPOSITORY}" \
+            --arg source_sha "${SOURCE_SHA}" \
+            '{
+              ref: "main",
+              inputs: {
+                service: $service,
+                image: $image,
+                source_repository: $source_repository,
+                source_sha: $source_sha
+              }
+            }' > "${payload_file}"
+
+          gh api \
+            --method POST \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            /repos/catchNextMoving/deployment/actions/workflows/deploy-service.yml/dispatches \
+            --input "${payload_file}"

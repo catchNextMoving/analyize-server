@@ -1,0 +1,17 @@
+.git
+.github
+.venv
+.pytest_cache
+**/__pycache__
+*.py[cod]
+*.log
+.env
+.env.*
+DOCS
+scripts
+tests
+AGENTS.md
+AGENT_ko.md
+handoff.md
+handoff_ko.md
+README.md
