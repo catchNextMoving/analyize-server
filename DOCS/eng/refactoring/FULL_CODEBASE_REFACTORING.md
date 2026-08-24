@@ -17,7 +17,7 @@ This living document records the maintainability and code-quality audit of the e
 | Latest full verification | `319 passed, 1 skipped` |
 | Last updated | 2026-08-24 |
 
-Phase 4-A, 4-B, and the first Phase 5 lifecycle batch are recorded in local commits `7165cc8`, `e9fd1ff`, and `79fa2d7`. The remaining Phase 5 service split and Phase 6 application assembly are recorded in `811e715` and `85952d5`. The unknown candle-count failure contract is kept in its own cohesive local commit. Nothing has been pushed.
+Phase 4-A, 4-B, and the first Phase 5 lifecycle batch are recorded in commits `7165cc8`, `e9fd1ff`, and `79fa2d7`. The remaining Phase 5 service split and Phase 6 application assembly are recorded in `811e715` and `85952d5`. Final candidate backfill, invalid-candle failure conversion, and compatibility-delegate removal are recorded in `33bfab8`. The branch is pushed and tracked in pull request #8 against `develop`.
 
 ## 2. Goals and Principles
 
@@ -444,6 +444,13 @@ Current disposition: all Phase 6 findings are resolved. Non-standard multipart c
 Automated tests made no paid OpenAI calls; provider paths use fakes/mocks. Environment-dependent checks such as real Redis multi-process testing remain opt-in.
 
 ## 14. Follow-up Disposition
+
+### Final search-contract hardening complete
+
+- Complete: continue through deterministic ranked feature pages until the valid `top_k * 10` candidate target is filled or exhausted after incomplete candle windows are excluded.
+- Complete: convert invalid source and candidate DB candle rows into typed `RepositoryInvalidResponse` failures so expected external-data defects do not become raw HTTP 500 errors.
+- Complete: remove the two `AnalysisService` private compatibility delegates and target `QueryPreparationService` directly in component tests.
+- Complete: synchronize backend integration, implementation status, handoff, API, pipeline, progressive, operations, and environment-reference documents with the refactored codebase.
 
 ### Phase 4-A low-priority follow-up complete
 

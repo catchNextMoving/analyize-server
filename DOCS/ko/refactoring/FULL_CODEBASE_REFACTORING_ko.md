@@ -17,7 +17,7 @@
 | 최근 전체 검증 | `319 passed, 1 skipped` |
 | 최종 수정일 | 2026-08-24 |
 
-4-A, 4-B와 5단계 첫 lifecycle 묶음은 로컬 커밋 `7165cc8`, `e9fd1ff`, `79fa2d7`에 기록했다. 5단계 나머지 서비스 분리와 6단계 앱 조립은 `811e715`, `85952d5`에 기록했다. 캔들 수 미확정 실패 계약도 별도의 응집된 로컬 커밋으로 유지하며 원격 저장소에는 푸시하지 않았다.
+4-A, 4-B와 5단계 첫 lifecycle 묶음은 커밋 `7165cc8`, `e9fd1ff`, `79fa2d7`에 기록했다. 5단계 나머지 서비스 분리와 6단계 앱 조립은 `811e715`, `85952d5`에 기록했다. 최종 후보 보충, 잘못된 candle 실패 변환, 호환 delegation 제거는 `33bfab8`에 기록했다. Branch는 push됐고 `develop` 대상 pull request #8에서 추적한다.
 
 ## 2. 검수 목표와 원칙
 
@@ -444,6 +444,13 @@
 자동 테스트에서 OpenAI 유료 호출은 사용하지 않았고 provider는 fake/mock으로 검증했다. 실제 Redis multi-process 검증 등 환경 의존 테스트는 opt-in을 유지한다.
 
 ## 14. 후속 처리 상태
+
+### 최종 검색 계약 강화 완료
+
+- 완료: 불완전한 candle window를 제외한 뒤 유효한 `top_k * 10` 후보 목표값을 채우거나 소진될 때까지 결정적인 ranking feature page를 계속 조회한다.
+- 완료: 잘못된 source·candidate DB candle row를 typed `RepositoryInvalidResponse`로 변환해 예상 가능한 외부 데이터 결함이 raw HTTP 500이 되지 않게 한다.
+- 완료: `AnalysisService` private 호환 delegation 두 개를 제거하고 component 테스트가 `QueryPreparationService`를 직접 대상으로 하게 한다.
+- 완료: backend integration, 구현 상태, handoff, API, pipeline, progressive, 운영, 환경변수 기준 문서를 리팩토링된 코드와 동기화한다.
 
 ### 4-A 낮은 우선순위 후속 완료
 

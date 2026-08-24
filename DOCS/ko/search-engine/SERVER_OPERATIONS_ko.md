@@ -271,6 +271,23 @@ SEARCH_MAX_IMAGE_DIMENSION=4096
 
 이미지 제한은 frontend 및 Spring의 공통 8 MiB 정책과 같으며 내부 검색 서버 경계에서도 다시 검증한다. `SEARCH_MAX_IMAGE_BYTES`는 환경별로 더 낮출 수 있지만 8 MiB를 초과할 수 없다. multipart 입력은 raw body 전체 복사 대신 표준 parser로 streaming하며 overhead도 1 MiB로 제한한다. OpenCV/OCR 작업 전에 PNG/JPEG magic, 명시된 MIME 일치 여부, pixel 수와 한 변 길이를 검증한다.
 
-`DATABASE_MAX_SOURCE_CANDLES`는 원본 차트 구간에서 읽는 candle 수만 제한한다. 과거 후보 수를 제어하는 설정이 아니다. 후보 조회 정책은 계속 정확히 `top_k * 10`이며, 최종 응답 수 10, 20, 30에 대해 각각 후보 100, 200, 300개다.
+`DATABASE_MAX_SOURCE_CANDLES`는 원본 차트 구간에서 읽는 candle 수만 제한한다. 과거 후보 수를 제어하는 설정이 아니다. 유효 과거 후보 목표값은 `top_k * 10`이며 최종 응답 수 10, 20, 30에 대해 완전한 후보 100, 200, 300개다. 불완전한 candle window를 제외하면 repository가 목표값을 채우기 위해 더 많은 feature row를 page 단위로 조회할 수 있다.
 
 OpenAI provider가 활성화되면 애플리케이션 lifespan 동안 SDK client 하나를 생성해 metadata와 intent 호출이 같은 HTTP connection pool을 공유하고 종료 시 닫는다. 예상 가능한 provider timeout, API 실패, 잘못된 구조화 응답은 구분된 오류로 변환한 뒤 문서화된 local fallback을 사용한다. 예상하지 못한 programming error는 숨기지 않는다. 안전한 실패 로그에는 `request_id`, 단계, 경과 시간, 오류 종류만 포함하고 자격 증명, 원본 prompt, image data는 기록하지 않는다.
+## 12. 설정 기준표
+
+설정 우선순위는 process environment, `.env.{APP_ENV}`, `.env`, code default 순이다. 명시적으로 빈 process 변수도 file 값을 덮어쓰며 선택 설정을 비활성화한다.
+
+| 영역 | 변수와 현재 선택값 |
+| --- | --- |
+| Service | `APP_ENV`, `APP_NAME`, `API_PREFIX` |
+| Repository | `SEARCH_REPOSITORY_BACKEND=auto|memory|postgres` |
+| Database URL | local/test: `SEARCH_DATABASE_URL`, `DATABASE_URL`, `DB_LOCAL_URL`, `TEST_DB_URL`; staging/production: `SEARCH_DATABASE_URL`, `DATABASE_URL`, `DB_PROD_URL` |
+| Database credential | `SEARCH_DATABASE_USERNAME`, `SEARCH_DATABASE_PASSWORD`, `DATABASE_USERNAME`, `DATABASE_PASSWORD`, `DB_LOCAL_USERNAME`, `DB_LOCAL_PASSWORD`, `DB_PROD_USERNAME`, `DB_PROD_PASSWORD`; test 전용 `TEST_DB_USERNAME`, `TEST_DB_PASSWORD` |
+| Query 준비 | `DB_MIN_COVERAGE_RATIO`, `DB_START_TOLERANCE_INTERVALS` |
+| Image/provider 선택 | `METADATA_EXTRACTOR_BACKEND=local_ocr|hybrid|openai`, `SEARCH_INTENT_RESOLVER_BACKEND=heuristic|openai` |
+| OpenAI | `OPENAI_API_KEY`, `OPENAI_METADATA_MODEL`, `OPENAI_INTENT_MODEL`, `OPENAI_REQUEST_TIMEOUT_SECONDS`, `OPENAI_METADATA_TIMEZONE` |
+| 동시성과 이미지 제한 | `SEARCH_MAX_CONCURRENCY`, `SEARCH_MAX_IMAGE_BYTES`, `SEARCH_MAX_IMAGE_PIXELS`, `SEARCH_MAX_IMAGE_DIMENSION` |
+| Progressive rollout | `PROGRESSIVE_RESPONSE_V2_ENABLED`, `SEARCH_IDEMPOTENCY_REQUIRED` 및 10절의 검색 전용 Redis 변수 |
+
+JDBC 형식 URL은 `jdbc:` prefix를 제거해 정규화한다. `auto`는 database URL이 있으면 PostgreSQL을 사용하고, deployment가 아닌 환경에서 URL이 없으면 memory를 사용한다. Staging과 production은 database URL 없는 `auto`를 startup에서 거절한다.

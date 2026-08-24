@@ -1,186 +1,113 @@
-# 검색엔진 서버 구현 계획
+# 검색 엔진 서버 구현 계획
 
-이 문서는 `CORE_ko.md`의 MVP 검색 구조를 기준으로, FastAPI 검색엔진 서버 안에서 구현할 작업 순서와 현재 진행 상태를 추적한다.
+이 문서는 FastAPI 검색 엔진 서버의 현재 구현 상태와 남은 작업을 기록한다. 확정된 동작은 `CORE_ko.md`, `PIPELINE_ko.md`, `API_CONTRACT_ko.md`에 두며, 이 문서에는 활성 범위와 실행 가능한 후속 작업만 기록한다.
 
-MVP 구현 대상은 `FIXED_WINDOW` profile이다. `MULTI_SCALE`은 문서상 설계 항목으로만 유지하고, 이번 MVP 구현 단위에는 포함하지 않는다.
+현재 구현된 검색 profile은 `FIXED_WINDOW`다. `MULTI_SCALE`은 보류 상태이며 활성 API 계약에 포함되지 않는다.
 
-영문 쌍 문서는 `DOCS/eng/search-engine/IMPLEMENTATION_PLAN.md`와 구조를 맞춘다.
+영문 쌍 문서는 `DOCS/eng/search-engine/IMPLEMENTATION_PLAN.md`다.
 
-## 현재 구현 범위
+## 1. 현재 구현
 
-구현된 내용:
+### HTTP와 계약
 
-- `POST /api/v1/analysis/search` JSON 검색 endpoint
-- `POST /api/v1/searches` multipart 이미지 검색 endpoint
-- 검색 요청/응답 Pydantic schema
-- 검색 상태값
-  - `ok`
-  - `needs_clarification`
-  - `invalid_request`
-  - `not_found`
-  - `failed`
-- MVP interval enum
-  - `1h`
-  - `4h`
-  - `1d`
-  - `3d`
-  - `1w`
-- MVP fixed window size와 stride 상수
-  - `12 -> 4`
-  - `24 -> 8`
-  - `48 -> 16`
-  - `96 -> 32`
-- candle window embedding v1 생성
-  - `price_level`
-  - `signed_body_ratio`
-  - `upper_wick_ratio`
-  - `lower_wick_ratio`
-- 실제 OHLC 기반 구조 feature point 생성
-- image fallback이 사용할 normalized 구조 feature point 인터페이스
-- OpenCV optional image shape extractor 1차 구현
-  - 초록/빨강 candle body 색상 mask
-  - body/wick 기반 `CandleFeaturePoint` 생성
-  - 품질 기준 미달 시 fallback 실패 warning
-- query candle 수 기반 nearest `window_size` 선택
-- PostgreSQL 원본 OHLCV 조회 adapter
-- pgvector `embedding <-> query_vector` 후보 검색 adapter
-- metadata filter SQL/adapter 적용
-  - 제외 심볼
-  - 시장 타입
-  - 기간
-  - 평균/최대/누적 quote volume
-  - volume spike ratio
-- in-memory 개발 adapter
-- 후보 원본 candle 기반 2차 reranking
-- `db_ohlcv`와 `image_extracted` source별 reranking weight 정책
-- OpenAI chart metadata extraction adapter
-- 로컬 OpenCV/OCR chart metadata extraction adapter
-  - RapidOCR ONNX runtime 기반 OCR
-  - symbol/interval/x축 tick rule parser
-  - x축 tick 위치 기반 visible date range 추정
-- 자연어/SearchOption 해석 resolver
-  - 기본 `HeuristicSearchIntentResolver`
-  - OpenAI structured output 기반 `OpenAISearchIntentResolver`
-  - metadata 보완, hard filter, rerank weight 병합
-- metadata confidence/uncertain field 정책
-  - 낮은 confidence의 필수 metadata는 검색에 사용하지 않음
-  - `uncertain_fields`에 필수값이 있으면 `needs_clarification` 경로로 유도
-  - 시작/종료 시각 중 하나만 있으면 `partial_date_range`
-- endpoint와 feature 단위 테스트
+- Integrated endpoint:
+  - `POST /api/v1/searches` multipart 검색
+  - `POST /api/v1/analysis/search` 내부 JSON 검색
+- Progressive endpoint:
+  - `POST /api/v1/searches/input-pattern`
+  - `POST /api/v1/searches/results`
+- typed liveness와 readiness endpoint
+- unknown field 거절, finite number, timezone-aware timestamp, 중첩 domain validation을 적용한 strict Pydantic request/response model
+- Domain 상태 `ok`, `needs_clarification`, `invalid_request`, `not_found`, `failed`
+- Progressive HTTP `400`/`409`/`503` infrastructure·contract 오류
+- V2 `search_context`, effective option, canonical option hash, feature version, context schema version 검증
 
-## 현재 서버 내부 파이프라인
+### Query 준비와 이미지 분석
 
-상세 결정사항은 `PIPELINE_ko.md`에 둔다.
+- request, filename, prompt, local OCR, 선택적 OpenAI vision, market catalog를 통한 metadata 해석
+- symbol, interval, date tick, visible date range, candle count, chart region, candle body, wick을 위한 local OpenCV/RapidOCR 추출
+- 조작된 metadata를 조용히 만들지 않고 명시적인 이미지 품질·재첨부 결과 반환
+- PostgreSQL source OHLCV coverage 선택
+- coverage가 그 외에는 충분할 때 최근 DB tail을 이미지 구조로 보정
+- crypto source DB에 없는 차트를 위한 image-extracted fixed-window fallback
+- 지원 interval: `5m`, `15m`, `30m`, `1h`, `4h`, `1d`, `3d`, `1w`
+- 지원 window size: `12`, `24`, `48`, `72`, `96`, `120`, `144`
+- candle당 네 값을 사용하는 feature version `chart-window-v1`
+
+### 검색과 랭킹
+
+- window size별 feature table routing과 pgvector L2 후보 검색
+- interval, symbol, asset class, instrument type, product form, 기간, quote-volume threshold scope·metadata filter
+- Binance `BTCUSDT`, `ETHUSDT` `SPOT`/`USD_M_FUTURES`용 short-interval corpus guard
+- 후보 candle batch 조회와 완전성·연속성 검증
+- 유효 후보 목표값(`top_k * 10`)을 채우거나 후보가 소진될 때까지 순위 feature row를 page 단위로 추가 조회
+- 결정적인 후보·최종 ranking 순서
+- price shape, candle shape, wick structure, volume pattern, volatility 기반 source-aware reranking
+- integrated와 progressive flow가 공유하는 `SearchExecutionService` 동작
+
+### Runtime과 외부 I/O
+
+- application lifetime `AnalysisService`, PostgreSQL pool, Redis client, 선택적 OpenAI client
+- queue 대기 시간을 60초 검색 budget에 포함하는 bounded concurrency
+- read-only PostgreSQL session, statement deadline, pool acquire deadline, source candle 결과 제한
+- token 일치 완료·해제를 사용하는 전용 Redis 실행 소유권
+- 잘못된 DB candle materialization을 포함한 typed provider/repository 실패와 raw 외부 예외 차단
+- bounded streaming multipart parsing과 JPEG/PNG byte, pixel, dimension, MIME/signature 검증
+- Spring이 호출자이므로 CORS를 의도적으로 설치하지 않음
+
+## 2. 현재 Pipeline
 
 ```text
-이미지/요청 수신
--> chart metadata extraction
-   -> 운영 설정: OpenAI Responses API structured output
-   -> 비용 절감 설정: local OpenCV/OCR extractor
-   -> 개발 기본값: request/filename 기반 heuristic extractor
--> natural language search intent resolution
-   -> 운영 설정: OpenAI Responses API structured output
-   -> 개발 기본값: explicit slot만 처리하는 heuristic resolver
--> symbol/interval/date_range 누락 시 needs_clarification
--> PostgreSQL에서 query 원본 OHLCV 조회
--> 원본 OHLCV가 있으면 db_ohlcv source로 embedding 생성
--> 원본 OHLCV가 없으면 image_extracted fallback 시도
--> fixed_window embedding 생성
--> pgvector 후보 검색
--> 후보 원본 OHLCV 기반 reranking
--> source-aware score 조립
--> AnalysisSearchResponse 반환
+request + 선택 image
+-> request/metadata/intent/catalog 해석
+-> 필수 scope 검증
+-> DB OHLCV 또는 이미지 기반 query 준비
+-> fixed-window feature 생성
+-> effective search option 구성
+-> pgvector 후보 조회
+-> 완전 후보 보충과 candle batch 조회
+-> source-aware reranking
+-> integrated 또는 progressive 응답 mapping
 ```
 
-벡터 feature 데이터가 아직 DB에 없어도 서버 구현은 진행할 수 있다. 이 경우 PostgreSQL 후보 검색 adapter는 fixed feature table 부재를 `feature_table_not_found` warning이 있는 `not_found` 응답으로 변환한다.
+두 공개 flow는 query policy와 검색 실행을 공유한다. Progressive `/input-pattern`은 process-independent checkpoint를 반환하고, `/results`는 checkpoint를 검증하며 `db_ohlcv` query라면 최신 DB market data를 다시 읽을 수 있다.
 
-## 환경 설정
+## 3. 활성 Rollout 설정
 
-검색엔진 서버에서 사용하는 주요 환경변수:
+안전한 로컬 기본값:
 
-```text
-SEARCH_REPOSITORY_BACKEND=auto|memory|postgres
+```dotenv
+SEARCH_REPOSITORY_BACKEND=auto
 METADATA_EXTRACTOR_BACKEND=local_ocr
-SEARCH_INTENT_RESOLVER_BACKEND=heuristic|openai
-OPENAI_API_KEY=...
-OPENAI_METADATA_MODEL=gpt-5.5
-OPENAI_INTENT_MODEL=gpt-5.5
-OPENAI_REQUEST_TIMEOUT_SECONDS=20
+SEARCH_INTENT_RESOLVER_BACKEND=heuristic
+PROGRESSIVE_RESPONSE_V2_ENABLED=false
+SEARCH_IDEMPOTENCY_REQUIRED=false
 ```
 
-metadata extractor는 `METADATA_EXTRACTOR_BACKEND=local_ocr|hybrid|openai`로 선택한다. 안전한 기본값은 `local_ocr`다. `hybrid`는 OpenCV/RapidOCR을 먼저 사용하고 누락 source metadata가 있을 때만 OpenAI vision을 호출하며, 이미지 외부 전송 정책과 사용자 동의가 마련된 경우에만 활성화한다. API key가 없으면 local OCR로 fallback한다.
+운영 rollout 순서:
 
-`SEARCH_INTENT_RESOLVER_BACKEND=heuristic`은 로컬/테스트 기본값이다. `openai`를 사용하면 `prompt_text`를 OpenAI structured output으로 해석해 metadata 보완값, hard filter, reranking weight로 정규화한다.
+1. PostgreSQL과 검색 전용 멱등성 Redis를 설정한다.
+2. Spring과 progressive V2 응답 계약을 활성화하고 관찰한다.
+3. 모든 호출자가 stage별 key를 전송한 뒤 필수 `Idempotency-Key` mode를 활성화한다.
+4. 이미지 전송이 허용되고 credential이 설정된 경우가 아니면 `hybrid` 또는 `openai` metadata extraction을 비활성 상태로 유지한다.
 
-## 단기봉 지원
+## 4. 남은 작업
 
-검색 서버는 다음 단기봉 정책을 지원한다.
+1. Progressive V2와 required-idempotency mode의 운영 rollout 및 관찰을 완료한다.
+2. 대표 live market data로 fixed-window feature table을 생성하고 검증한다.
+3. production 유사 dataset으로 응답 크기, latency, 후보 제외·보충 빈도, 검색 품질을 측정한다.
+4. 추가 거래소, light theme, 저해상도 이미지, crop layout에 대한 local OCR/image-shape regression coverage를 확장한다.
+5. price, candle, wick, volume, volatility 동작을 위한 ranking 품질 regression dataset을 구축한다.
+6. 미래 feature, context schema, ranking, market data version의 명시적 migration 정책을 정한다.
+7. 운영 이미지/provider/search latency가 동기 60초 budget에 더 이상 들어오지 않을 때만 내구성 있는 job flow를 도입한다.
 
-- request, OCR, heuristic intent, OpenAI structured output 경로의 `5m`, `15m`, `30m` parsing
-- 분 단위 `SAME_TIME_UNIT` grouping
-- 기존 최대 `144` fixed-window 크기
-- 단기봉 후보를 Binance `BTCUSDT`, `ETHUSDT`의 `SPOT`, `USD_M_FUTURES`로 제한하는 candidate guard
+## 5. 보류 범위
 
-## 로컬 OCR 회귀 검증 범위
+- `MULTI_SCALE` feature table과 API profile
+- 현재 활성 L2 계약 외 새 distance metric
+- Spring 소유 사용자, billing, chat, attachment, 최종 결과 상태의 직접 변경
+- 자동화 테스트의 유료 provider 호출
 
-저장소의 로컬 이미지 회귀 테스트는 현재 다음 범위를 검증한다.
+## 6. 검증 Coverage
 
-- `1h`, `4h`, `1d`가 선택된 Binance 모바일 다크 테마 차트
-- 동일한 Binance 일봉 차트의 원본, 약 200 KB, 약 100 KB JPEG 압축본
-- 로컬 일봉 탭과 candle-count badge를 검출하는 국내주식 모바일 차트
-- symbol과 interval이 표시되지 않은 라이트 테마 데스크톱 차트에서 metadata를 임의 생성하지 않는 동작
-- `9.15M`, `11.3M` 같은 거래량 축 표기를 시간 tick으로 오인하지 않는 동작
-
-## 다음 구현 순서
-
-1. 로컬 OCR metadata extractor의 남은 품질 확대 검증
-   - 추가 Binance 외 거래소 레이아웃
-   - symbol과 interval이 명시된 light-theme desktop screenshot
-   - 추가 저해상도 및 강하게 잘린 screenshot
-   - confidence threshold와 OpenAI fallback 기준 조정
-2. OpenCV image shape extractor 고도화
-   - chart 영역 crop 검출
-   - 테마별 색상 threshold 보정
-   - 흑백/단색 candle 대응
-   - 실제 샘플 이미지 기반 품질 기준 조정
-3. metadata/search intent extraction 실제 API smoke test
-   - OpenAI 응답 schema 호환성 검증
-   - 실제 차트 이미지와 prompt에서 confidence, uncertain field, unsupported intent 품질 확인
-4. reranking score 회귀 테스트 데이터셋 추가
-   - 가격 개형
-   - 몸통/꼬리 구조
-   - volume pattern
-   - volatility
-5. request stage별 logging과 elapsed time 측정
-6. 운영 smoke test
-   - DB OHLCV 조회
-   - fixed feature table routing
-   - pgvector 후보 검색
-
-## 테스트 방향
-
-현재 테스트는 DB 없이 아래 범위를 검증한다.
-
-- `needs_clarification` 응답 계약
-- memory fixture adapter 기반 성공 응답 계약
-- multipart 이미지 endpoint의 filename metadata fallback
-- DB miss 이후 image-extracted fallback
-- fixed feature table 부재 응답
-- candle/feature point embedding dimension과 price normalization
-- source-aware reranking
-- 설정 로딩
-- health endpoint
-
-추가할 테스트:
-
-- 자연어/SearchOption resolver 단위 테스트
-  - market/date/symbol hard filter
-  - volume 관련 intent 파싱
-  - rerank weight 조정
-  - 지원하지 않는 조건 처리
-- OpenAI metadata adapter 응답 parsing 단위 테스트
-- 로컬 OCR metadata parser와 backend factory 단위 테스트
-- OpenCV extractor 실제 이미지 fixture 테스트
-- metadata confidence별 응답 테스트
-- pgvector 후보 검색 SQL filter 테스트
-- reranking score regression
+저장소에는 contract, API, image input, OCR, feature, candidate, ranking, concurrency, PostgreSQL, Redis, provider client, progressive idempotency, structured failure 테스트가 있다. 실제 Redis multi-process 검증은 `SEARCH_IDEMPOTENCY_REDIS_TEST_HOST` 및 관련 환경변수로 opt-in한다. 운영 smoke와 품질 측정은 자동화 테스트를 대체하지 않는 별도 운영 작업이다.

@@ -439,6 +439,8 @@ embedding <-> query_embedding
 
 feature table이 아직 없으면 서버는 실패로 터뜨리지 않고 `not_found`와 `feature_table_not_found` warning을 반환한다.
 
+Feature row는 결정적인 ranking page 단위로 조회한다. 정확히 `window_size`개의 연속된 DB candle을 가진 후보만 `top_k * 10` 유효 후보 목표값에 포함한다. 불완전한 window를 제외하면 목표값을 채우거나 ranking feature row가 소진될 때까지 다음 page를 계속 조회한다.
+
 현재 지원하는 metadata filter:
 
 ```text

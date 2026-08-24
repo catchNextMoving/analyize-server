@@ -32,6 +32,24 @@ image: image/jpeg or image/png
 
 `request` uses the same shape as the existing `/api/v1/searches` `request` part. Spring should pass `chart_search_request.id` as `request_id`.
 
+Request example:
+
+```json
+{
+  "request_id": "123",
+  "thread_id": "10",
+  "user_message_id": "20",
+  "image_ref": "30",
+  "prompt_text": "Find similar chart windows.",
+  "search_options": {
+    "search_profile": "fixed_window",
+    "window_size": 48,
+    "distance_metric": "l2",
+    "top_k": 20
+  }
+}
+```
+
 Response shape:
 
 ```json
@@ -269,7 +287,7 @@ Error bodies use `{"status":"error","error":{"code":"...","message":"..."}}`. Wh
 
 ## 8. Result Count and Measured Response Sizes
 
-For progressive calls, `search_options.top_k` is Spring's final `resultLimit` and its allowed values are 10, 20, and 30. The Search Engine Server derives its internal candidate pool as `top_k * 10`. `/results` truncates final results to `top_k`.
+For progressive calls, `search_options.top_k` is Spring's final `resultLimit` and its allowed values are 10, 20, and 30. The Search Engine Server derives its valid-candidate target as `top_k * 10`; incomplete candle windows do not count and later ranked feature rows backfill them. `/results` truncates final results to `top_k`.
 
 Compact UTF-8 JSON measured on the in-memory fixture on 2026-08-23:
 

@@ -127,13 +127,13 @@ request_id       필수, 앞뒤 공백 제거 후 비어 있지 않은 문자열
 search_profile   검색 시 필수; MVP는 fixed_window만 지원
 distance_metric  MVP는 l2만 지원; cosine은 invalid_request 반환
 window_size      선택값; 지원 값은 12, 24, 48, 72, 96, 120, 144
-top_k            최종 반환 결과 수, 10·20·30 중 하나; 내부 1차 후보 풀은 top_k * 10(100·200·300)
+top_k            최종 반환 결과 수, 10·20·30 중 하나; 유효한 내부 1차 후보 목표값은 top_k * 10(100·200·300)
 symbol           이미지 metadata extraction으로 찾을 수 있으면 생략 가능
-interval         이미지 metadata extraction으로 찾을 수 있으면 생략 가능
+interval         이미지 metadata extraction으로 찾을 수 있으면 생략 가능; 지원 값은 5m, 15m, 30m, 1h, 4h, 1d, 3d, 1w
 date_range       이미지 tick에서 추정할 수 있으면 생략 가능
 ```
 
-요청의 모든 중첩 단계에서 알 수 없는 필드는 HTTP 422로 거절한다. datetime에는 timezone offset이 있어야 하며 내부에서는 UTC로 정규화하고 종료 시각은 시작 시각보다 뒤여야 한다. 검색 수치에는 NaN/Inf를 허용하지 않으며 rerank weight는 음수가 아니고 적어도 하나는 0보다 커야 한다.
+요청의 모든 중첩 단계에서 알 수 없는 필드를 거절한다. JSON endpoint는 FastAPI validation으로 HTTP 422를 반환하고, multipart endpoint는 잘못된 `request` part를 HTTP 400 `invalid_request_json`으로 감싼다. datetime에는 timezone offset이 있어야 하며 내부에서는 UTC로 정규화하고 종료 시각은 시작 시각보다 뒤여야 한다. 검색 수치에는 NaN/Inf를 허용하지 않으며 rerank weight는 음수가 아니고 적어도 하나는 0보다 커야 한다.
 
 `5m`, `15m`, `30m`은 Binance `BTCUSDT`, `ETHUSDT`의 `SPOT`, `USD_M_FUTURES`만 지원한다.
 
@@ -297,6 +297,8 @@ Spring과 프론트엔드는 MVP 연동에서 위 필드명과 의미를 고정 
   "missing_fields": []
 }
 ```
+
+이 예시의 `featureVector` 배열은 축약했다. 실제 길이는 정확히 `windowSize * 4`이며 window size 48이면 192개 값이다. Request/response validation이 이 차원을 강제한다.
 
 `input_pattern.points`는 프론트 표시용이다. `/searches/results`에서 `search_context`는 필수이며, 검색엔진 서버는 `search_context.featureVector`를 사용한다. Spring은 `/input-pattern`이 반환한 `effective_search_options`를 `search_options`로 그대로 전달한다. V2 계약은 canonical options hash 불일치를 HTTP 409 `SEARCH_OPTIONS_MISMATCH`, feature/context version 불일치를 각각 HTTP 409 `FEATURE_VERSION_MISMATCH`, `CONTEXT_SCHEMA_VERSION_MISMATCH`로 반환한다.
 

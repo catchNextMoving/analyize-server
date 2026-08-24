@@ -595,7 +595,7 @@ MVP 현재 구현에서는 거래량/거래대금 hard filter를 `min_avg_quote_
 }
 ```
 
-검색 로직은 자연어를 직접 처리하지 않는다. 항상 변환된 `SearchOption` 기준으로 동작한다.
+요청 해석 단계는 설정된 heuristic 또는 OpenAI resolver로 `prompt_text`를 해석할 수 있다. 후보 검색과 ranking은 raw 자연어를 직접 사용하지 않고 해석된 metadata와 effective `SearchOptions`만 사용한다.
 
 ## 11. 2차 Reranking
 

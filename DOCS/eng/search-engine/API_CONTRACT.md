@@ -127,13 +127,13 @@ request_id       required, trimmed non-empty string
 search_profile   required for search; MVP supports fixed_window only
 distance_metric  MVP supports l2 only; cosine returns invalid_request
 window_size      optional; supported values are 12, 24, 48, 72, 96, 120, 144
-top_k            final result count, one of 10, 20, or 30; the internal stage-1 candidate pool is top_k * 10 (100, 200, or 300)
+top_k            final result count, one of 10, 20, or 30; the valid stage-1 candidate target is top_k * 10 (100, 200, or 300)
 symbol           optional if metadata extraction can find it from image
-interval         optional if metadata extraction can find it from image
+interval         optional if metadata extraction can find it from image; supported values are 5m, 15m, 30m, 1h, 4h, 1d, 3d, 1w
 date_range       optional if metadata extraction can infer it from image ticks
 ```
 
-Unknown fields are rejected with HTTP 422 at every request nesting level. Datetimes must include a timezone offset, are normalized to UTC internally, and an end time must be later than its start time. Numeric search values must be finite; rerank weights must be non-negative with at least one positive weight.
+Unknown fields are rejected at every request nesting level. JSON endpoints use FastAPI validation and return HTTP 422; multipart endpoints wrap an invalid `request` part as HTTP 400 `invalid_request_json`. Datetimes must include a timezone offset, are normalized to UTC internally, and an end time must be later than its start time. Numeric search values must be finite; rerank weights must be non-negative with at least one positive weight.
 
 Intervals `5m`, `15m`, and `30m` support only Binance `BTCUSDT` and `ETHUSDT` for `SPOT` and `USD_M_FUTURES`.
 
@@ -297,6 +297,8 @@ Input pattern response:
   "missing_fields": []
 }
 ```
+
+The `featureVector` array is abbreviated in this example. Its actual length is exactly `windowSize * 4` (192 values for window size 48), and response/request validation enforces that dimension.
 
 `input_pattern.points` are frontend display data. `search_context` is required for `/searches/results`; the server uses `search_context.featureVector`. Spring passes the `/input-pattern` `effective_search_options` back as `search_options` unchanged. V2 returns HTTP 409 `SEARCH_OPTIONS_MISMATCH` for canonical options-hash mismatch and `FEATURE_VERSION_MISMATCH` or `CONTEXT_SCHEMA_VERSION_MISMATCH` for unsupported versions.
 

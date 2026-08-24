@@ -263,6 +263,23 @@ SEARCH_MAX_IMAGE_DIMENSION=4096
 
 The image limits mirror the shared frontend and Spring 8 MiB policy and remain enforced at this internal service boundary. `SEARCH_MAX_IMAGE_BYTES` may be lowered per environment but cannot exceed 8 MiB. Multipart input is streamed through the standard parser with 1 MiB bounded overhead rather than copied as one raw body. PNG/JPEG magic, explicit MIME agreement, pixel count, and side length are validated before OpenCV/OCR work begins.
 
-`DATABASE_MAX_SOURCE_CANDLES` limits only candles loaded for the source chart interval. It does not control historical candidate count. Candidate retrieval remains exactly `top_k * 10`, which means 100, 200, or 300 candidates for final result limits 10, 20, or 30.
+`DATABASE_MAX_SOURCE_CANDLES` limits only candles loaded for the source chart interval. It does not control historical candidate count. The valid historical-candidate target is `top_k * 10`, which means 100, 200, or 300 complete candidates for final result limits 10, 20, or 30. The repository may page through more feature rows when incomplete candle windows are excluded.
 
 When an OpenAI provider is active, the application creates one SDK client during its lifespan, shares its HTTP connection pool across metadata and intent calls, and closes it on shutdown. Expected provider timeouts, API failures, and invalid structured responses are converted to typed failures and use the documented local fallback. Unexpected programming errors are not swallowed. Safe failure logs include `request_id`, stage, elapsed time, and error type, but never credentials, raw prompts, or image data.
+## 12. Configuration reference
+
+Configuration precedence is process environment, then `.env.{APP_ENV}`, then `.env`, then code defaults. An explicitly empty process variable overrides file values and disables an optional setting.
+
+| Area | Variables and current choices |
+| --- | --- |
+| Service | `APP_ENV`, `APP_NAME`, `API_PREFIX` |
+| Repository | `SEARCH_REPOSITORY_BACKEND=auto|memory|postgres` |
+| Database URL | local/test: `SEARCH_DATABASE_URL`, `DATABASE_URL`, `DB_LOCAL_URL`, `TEST_DB_URL`; staging/production: `SEARCH_DATABASE_URL`, `DATABASE_URL`, `DB_PROD_URL` |
+| Database credentials | `SEARCH_DATABASE_USERNAME`, `SEARCH_DATABASE_PASSWORD`, `DATABASE_USERNAME`, `DATABASE_PASSWORD`, `DB_LOCAL_USERNAME`, `DB_LOCAL_PASSWORD`, `DB_PROD_USERNAME`, `DB_PROD_PASSWORD`; test-only `TEST_DB_USERNAME`, `TEST_DB_PASSWORD` |
+| Query preparation | `DB_MIN_COVERAGE_RATIO`, `DB_START_TOLERANCE_INTERVALS` |
+| Image/provider selection | `METADATA_EXTRACTOR_BACKEND=local_ocr|hybrid|openai`, `SEARCH_INTENT_RESOLVER_BACKEND=heuristic|openai` |
+| OpenAI | `OPENAI_API_KEY`, `OPENAI_METADATA_MODEL`, `OPENAI_INTENT_MODEL`, `OPENAI_REQUEST_TIMEOUT_SECONDS`, `OPENAI_METADATA_TIMEZONE` |
+| Concurrency and image limits | `SEARCH_MAX_CONCURRENCY`, `SEARCH_MAX_IMAGE_BYTES`, `SEARCH_MAX_IMAGE_PIXELS`, `SEARCH_MAX_IMAGE_DIMENSION` |
+| Progressive rollout | `PROGRESSIVE_RESPONSE_V2_ENABLED`, `SEARCH_IDEMPOTENCY_REQUIRED` plus the dedicated Redis variables in section 10 |
+
+JDBC-style URLs are accepted and normalized by removing the `jdbc:` prefix. `auto` uses PostgreSQL when a database URL resolves and otherwise uses memory only in non-deployment environments. Staging and production reject `auto` without a database URL at startup.

@@ -594,7 +594,7 @@ In the current MVP implementation, volume/quote-volume hard filters are supporte
 }
 ```
 
-The search logic does not process natural language directly. It always runs from the converted `SearchOption`.
+The request-resolution stage may interpret `prompt_text` with the configured heuristic or OpenAI resolver. Candidate search and ranking never consume raw natural language; they run only from the resolved metadata and effective `SearchOptions`.
 
 ## 11. Stage 2 Reranking
 

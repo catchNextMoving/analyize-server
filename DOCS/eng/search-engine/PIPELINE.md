@@ -440,6 +440,8 @@ embedding <-> query_embedding
 
 If feature tables are not available yet, the server returns `not_found` with a `feature_table_not_found` warning instead of crashing.
 
+Feature rows are read in deterministic ranked pages. Only candidates backed by the exact `window_size` of contiguous DB candles count toward the `top_k * 10` valid-candidate target. When an incomplete window is excluded, the repository continues with the next page until the target is filled or the ranked feature rows are exhausted.
+
 Currently supported metadata filters:
 
 ```text

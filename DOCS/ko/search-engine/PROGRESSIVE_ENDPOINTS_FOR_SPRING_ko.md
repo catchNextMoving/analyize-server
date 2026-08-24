@@ -104,6 +104,8 @@ image: image/jpeg 또는 image/png
 }
 ```
 
+이 예시의 `featureVector`는 축약했다. 실제 배열 길이는 `windowSize * 4`이며 window size 48이면 192개 값이다.
+
 Spring 처리:
 
 ```text
@@ -312,7 +314,7 @@ Progressive UX에서는 `/input-pattern`, `/results` 단계별 endpoint 사용�
 
 ## 8. 결과 개수와 측정된 응답 크기
 
-Progressive 계약에서 `search_options.top_k`는 Spring의 최종 `resultLimit`이며 허용값은 10, 20, 30이다. 내부 후보 pool은 검색 서버가 `top_k * 10`으로 계산한다. `/results`는 최종 결과를 `top_k`로 잘라 그보다 많이 반환하지 않는다.
+Progressive 계약에서 `search_options.top_k`는 Spring의 최종 `resultLimit`이며 허용값은 10, 20, 30이다. 검색 서버의 유효 후보 목표값은 `top_k * 10`이며 불완전한 candle window는 개수에 포함하지 않고 이후 순위 feature row로 보충한다. `/results`는 최종 결과를 `top_k`로 잘라 그보다 많이 반환하지 않는다.
 
 2026-08-23 인메모리 fixture의 compact UTF-8 JSON 측정값은 다음과 같다.
 
