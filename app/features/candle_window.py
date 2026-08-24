@@ -8,6 +8,7 @@ from app.domain.models import (
     CandleFeaturePoint,
     WindowFeature,
 )
+from app.domain.numeric import clamp
 
 
 def choose_window_size(candle_count: int) -> int:
@@ -93,9 +94,9 @@ def _extract_per_candle_feature(candle: Candle) -> CandleFeaturePoint:
 
     return CandleFeaturePoint(
         price_level=price_level,
-        signed_body_ratio=_clamp(signed_body_ratio, -1.0, 1.0),
-        upper_wick_ratio=_clamp(upper_wick_ratio, 0.0, 1.0),
-        lower_wick_ratio=_clamp(lower_wick_ratio, 0.0, 1.0),
+        signed_body_ratio=clamp(signed_body_ratio, -1.0, 1.0),
+        upper_wick_ratio=clamp(upper_wick_ratio, 0.0, 1.0),
+        lower_wick_ratio=clamp(lower_wick_ratio, 0.0, 1.0),
         volume_ratio=None,
     )
 
@@ -125,7 +126,3 @@ def resample_series(values: list[float], target_length: int) -> list[float]:
         ratio = source_position - left_index
         result.append(values[left_index] * (1 - ratio) + values[right_index] * ratio)
     return result
-
-
-def _clamp(value: float, lower: float, upper: float) -> float:
-    return max(lower, min(upper, value))

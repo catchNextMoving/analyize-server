@@ -19,7 +19,7 @@ np = pytest.importorskip("numpy")
 
 
 def test_wide_connected_candle_run_uses_right_edge_for_last_candle() -> None:
-    center = image_candle_count._edge_candle_run_center(
+    center = image_candle_count.edge_candle_run_center(
         311,
         829,
         typical_run_width=8,
@@ -153,12 +153,10 @@ def test_image_shape_extractor_prefers_valid_candle_count_badge() -> None:
     assert result.quality.candle_count_estimate == 243
 
 
-def test_candle_count_estimate_uses_larger_valid_detector(monkeypatch) -> None:
-    monkeypatch.setattr(image_candle_count, "_estimate_colored_candle_count", lambda cv2, np, image: 4)
-    monkeypatch.setattr(image_candle_count, "_estimate_monochrome_candle_count", lambda cv2, np, image: 41)
-    monkeypatch.setattr(image_candle_count, "_estimate_x_profile_candle_count", lambda cv2, np, image: 24)
-
-    assert image_candle_count.estimate_candle_count(cv2, np, object()) == 41
+def test_candle_count_estimate_uses_larger_valid_detector() -> None:
+    assert image_candle_count.select_largest_candle_count_estimate(
+        (4, 41, 24, None)
+    ) == 41
 
 
 def test_candle_count_estimate_uses_x_profile_for_dense_connected_candles() -> None:
@@ -166,15 +164,45 @@ def test_candle_count_estimate_uses_x_profile_for_dense_connected_candles() -> N
     image[:] = (18, 18, 18)
     _draw_colored_candles(image, count=48)
 
-    assert image_candle_count._estimate_x_profile_candle_count(cv2, np, image) in {47, 48}
     assert image_candle_count.estimate_candle_count(cv2, np, image) in {47, 48}
+
+
+def test_candle_count_preprocessing_reuses_probe_region(monkeypatch) -> None:
+    image = np.zeros((420, 760, 3), dtype=np.uint8)
+    image[:] = (18, 18, 18)
+    _draw_colored_candles(image, count=48)
+    original = image_candle_count.detect_chart_region
+    region_calls = 0
+
+    def detect_once(*args, **kwargs):
+        nonlocal region_calls
+        region_calls += 1
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(image_candle_count, "detect_chart_region", detect_once)
+    preprocessing = image_candle_count.ImageCandlePreprocessing(cv2, np, image)
+
+    image_candle_count.estimate_visible_candle_x_range(
+        cv2,
+        np,
+        image,
+        preprocessing=preprocessing,
+    )
+    image_candle_count.estimate_candle_count(
+        cv2,
+        np,
+        image,
+        preprocessing=preprocessing,
+    )
+
+    assert region_calls == 1
 
 
 def test_periodic_edge_profile_estimates_dense_candle_count() -> None:
     x_values = np.arange(561, dtype=float)
     profile = 100.0 + 60.0 * np.cos((2.0 * np.pi * x_values) / 2.25)
 
-    count = image_candle_count._periodic_count_from_edge_profile(
+    count = image_candle_count.periodic_count_from_edge_profile(
         np,
         profile,
         visible_width=537.0,
@@ -186,8 +214,8 @@ def test_periodic_edge_profile_estimates_dense_candle_count() -> None:
 
 
 def test_candle_count_merge_preserves_dense_mobile_candles() -> None:
-    assert image_candle_count._merged_x_position_count([10.0, 14.0, 18.0, 22.0], 1000, merge_gap_ratio=0.002) == 4
-    assert image_candle_count._merged_x_position_count([10.0, 11.0, 30.0, 31.0], 1000, merge_gap_ratio=0.002) == 2
+    assert image_candle_count.merged_x_position_count([10.0, 14.0, 18.0, 22.0], 1000, merge_gap_ratio=0.002) == 4
+    assert image_candle_count.merged_x_position_count([10.0, 11.0, 30.0, 31.0], 1000, merge_gap_ratio=0.002) == 2
 
 
 def test_legacy_color_polarity_detects_korean_blue_red_convention() -> None:
@@ -245,7 +273,7 @@ def test_bucket_prefers_dominant_vertical_candle_over_small_mixed_fragments() ->
         ),
     ]
 
-    bucketed = shape_sampling._bucket_positioned_feature_points(positioned_points, target_window_size=2)
+    bucketed = shape_sampling.bucket_positioned_feature_points(positioned_points, target_window_size=2)
 
     assert bucketed[-1].signed_body_ratio < 0
     assert bucketed[-1].upper_wick_ratio > 0.7
@@ -391,7 +419,7 @@ def test_bucket_price_outlier_requires_repeated_support() -> None:
     ]
     jpeg_ringing_outlier = shape_sampling.ImageShapePoint(0.03, 0.1, 0.1, 0.1, 0.5)
 
-    filtered = shape_sampling._remove_isolated_bucket_price_outlier(
+    filtered = shape_sampling.remove_isolated_bucket_price_outlier(
         [jpeg_ringing_outlier, *supported]
     )
 
@@ -402,7 +430,7 @@ def test_two_sample_bucket_rejects_wick_only_price_outlier() -> None:
     wick_only_outlier = shape_sampling.ImageShapePoint(0.03, 0.004, 0.5, 0.5, 0.41)
     body_supported = shape_sampling.ImageShapePoint(0.45, 1.0, 0.0, 0.0, 0.02)
 
-    filtered = shape_sampling._remove_isolated_bucket_price_outlier(
+    filtered = shape_sampling.remove_isolated_bucket_price_outlier(
         [wick_only_outlier, body_supported]
     )
 
@@ -520,16 +548,11 @@ def _draw_mobile_stock_chart():
     return image
 
 
-def test_image_shape_extractor_structures_runtime_failures(
-    monkeypatch,
-    caplog,
-) -> None:
-    extractor = ImageShapeExtractor()
-
+def test_image_shape_extractor_structures_runtime_failures(caplog) -> None:
     def fail_extraction(**_kwargs):
         raise RuntimeError("private OpenCV details")
 
-    monkeypatch.setattr(extractor, "_extract_shape_points", fail_extraction)
+    extractor = ImageShapeExtractor(extraction_function=fail_extraction)
 
     result = extractor.extract_shape_points(
         metadata=_metadata(),

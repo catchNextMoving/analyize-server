@@ -175,10 +175,10 @@ When confidence is low, the server does not apply the interpreted values and ret
 
 ## 4. Query Source Resolution
 
-Once metadata is complete, the server first reads source OHLCV from the database.
+Once metadata is complete, the server first reads source OHLCV from the database. The lookup requires the catalog-resolved `symbol + exchange + market_type`; it never substitutes another market by symbol-only priority.
 
 ```text
-symbol + interval + visible_start_time + visible_end_time
+symbol + exchange + market_type + interval + visible_start_time + visible_end_time
 -> MarketDataRepository.get_candles()
 ```
 

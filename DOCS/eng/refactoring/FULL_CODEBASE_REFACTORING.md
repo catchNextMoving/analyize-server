@@ -11,13 +11,13 @@ This living document records the maintainability and code-quality audit of the e
 | Project | `catchnexttrading` / `analyze` |
 | Service | Search Engine Server |
 | Working branch | `refactor/search-contract-hardening` |
-| Progress | Phases 1-6 complete |
-| Completed | Contract/domain, provider, repository/concurrency foundations, candidate/ranking correctness, image/OCR failure boundaries, service-layer restructuring, and API/application assembly hardening |
-| Next | Complete the final tests, scripts, and paired-document consistency audit |
-| Latest full verification | `290 passed, 1 skipped` |
+| Progress | Primary Phases 1-6 and the Phase 1-4 follow-up remediation are complete |
+| Completed | Contract/domain hardening, provider and timeout boundaries, candidate/ranking correctness, image/OCR failure boundaries, service-layer restructuring, and API/application assembly hardening |
+| Next | No active code-refactoring finding; representative production measurements and inactive OpenAI paths require separate policy |
+| Latest full verification | `316 passed, 1 skipped` |
 | Last updated | 2026-08-24 |
 
-Phase 4-A, 4-B, and the first Phase 5 lifecycle batch are recorded in local commits `7165cc8`, `e9fd1ff`, and `79fa2d7`. The unknown candle-count failure contract is kept in its own cohesive local commit. Nothing has been pushed.
+Phase 4-A, 4-B, and the first Phase 5 lifecycle batch are recorded in local commits `7165cc8`, `e9fd1ff`, and `79fa2d7`. The remaining Phase 5 service split and Phase 6 application assembly are recorded in `811e715` and `85952d5`. The unknown candle-count failure contract is kept in its own cohesive local commit. Nothing has been pushed.
 
 ## 2. Goals and Principles
 
@@ -45,11 +45,11 @@ The order follows data from the external boundary through foundation and orchest
 
 | Phase | Scope | Why this order | Status |
 | --- | --- | --- | --- |
-| 1 | `app/api`, `app/schemas`, external contracts, domain input invariants | Stop invalid input and contract drift before auditing internal behavior | Complete |
-| 2 | `app/core`, `app/clients`, `app/repositories`, configuration and external I/O | Establish shared timeout, error, and connection policies | Complete |
+| 1 | `app/api`, `app/schemas`, external contracts, domain input invariants | Stop invalid input and contract drift before auditing internal behavior | Complete, including blank `request_id` follow-up |
+| 2 | `app/core`, `app/clients`, `app/repositories`, configuration and external I/O | Establish shared timeout, error, and connection policies | `APP_ENV`, market identity, repository contracts, and PostgreSQL pooling follow-up complete |
 | 3 | Repositories, concurrency, PostgreSQL/Redis boundaries, and idempotency | Stabilize persistence and execution ownership before analysis decisions | Complete |
-| 4-A | General features, candidate lookup, similarity, and reranking | Verify data integrity, scoring correctness, and deterministic ordering | Correctness complete; optional helper deduplication remains |
-| 4-B | Image input, OCR, chart region, and candle-shape extraction | Define quality gates and maintainable preprocessing boundaries | Correctness and failure contracts complete; measurement/test-coupling follow-up remains |
+| 4-A | General features, candidate lookup, similarity, and reranking | Verify data integrity, scoring correctness, and deterministic ordering | Numeric helper semantic review and selective centralization complete |
+| 4-B | Image input, OCR, chart region, and candle-shape extraction | Define quality gates and maintainable preprocessing boundaries | Preprocessing measurement/sharing and public test-seam follow-up complete |
 | 5 | Service layer: symbol resolution, progressive execution, and `AnalysisService` | Remove orchestration duplication and inconsistent failure handling | Complete |
 | 6 | API and application assembly, lifecycle, readiness, CORS, and final integration | Verify HTTP boundaries and deployment behavior after service refactoring | Complete |
 
@@ -72,6 +72,8 @@ The order follows data from the external boundary through foundation and orchest
 | Extraction failure | Return `needs_clarification`, `missing_fields=["image"]`, and `image_candle_extraction_failed` |
 | Extraction failure user message | `이미지로부터 차트 특징을 추출하지 못했습니다. 이미지를 다시 첨부해 주세요.` |
 | Active provider path | Current configuration uses `local_ocr` metadata and heuristic intent; inactive OpenAI implementation is intentionally deferred |
+| Application environments | `local`, `test`, `development`, `staging`, and `production`; `dev`, `stage`, and `prod` normalize to their canonical names, and every other value fails startup |
+| PostgreSQL pool | Per-process minimum 1, maximum defaults to `SEARCH_MAX_CONCURRENCY`, 5-second acquisition timeout; opened/closed by FastAPI lifespan and used for the real readiness probe |
 
 ## 5. Phase 1: External API Contracts and Schemas
 
@@ -86,6 +88,7 @@ The order follows data from the external boundary through foundation and orchest
 | Medium | Naive datetimes, inverted ranges, NaN, and Infinity were insufficiently rejected | Range errors, unstable canonical hashes, and database comparison defects |
 | Medium | `window_size` was not checked against feature-vector length | Invalid progressive contexts could be reused |
 | Medium | All rerank weights could be zero | Meaningless score configuration was accepted |
+| Medium | Required `request_id` accepted an empty string | Tracing and logical-request identity could be lost or become ambiguous |
 | Medium | Candle/window/candidate domain construction had weak invariants | Invalid state failed late in search/ranking |
 | Low | External and internal objects were both named `CandidateListing` | Import and ownership ambiguity |
 
@@ -93,6 +96,7 @@ The order follows data from the external boundary through foundation and orchest
 
 - Added a shared strict `ContractModel` with `extra="forbid"` and `allow_inf_nan=False`.
 - Restricted `top_k` to `10/20/30`, preserving the default of 20.
+- Added a shared trimmed, non-empty `RequestId` contract across integrated and progressive request/response models.
 - Enforced `candidate_pool_size == top_k * 10` in the domain model.
 - Aligned OpenAI prompts and JSON schemas with the same result-count policy.
 - Preserved established Spring camelCase progressive aliases and `by_alias=True` serialization.
@@ -103,6 +107,8 @@ The order follows data from the external boundary through foundation and orchest
 - Renamed the internal object to `CandidateListingRecord` and normalized internal mutable sequences to tuples.
 - Set canonical JSON to `allow_nan=False`.
 - Replaced unchecked Pydantic updates with dump → update → `model_validate`.
+
+Current disposition: all Phase 1 findings, including the follow-up blank-`request_id` contract, are resolved. Request identifiers are trimmed and empty values are rejected across integrated and progressive contracts.
 
 Primary code: [analysis.py](../../../app/schemas/analysis.py), [models.py](../../../app/domain/models.py), [canonical.py](../../../app/core/canonical.py), [search_intent.py](../../../app/features/search_intent.py)
 
@@ -120,11 +126,15 @@ Tests: [test_contract_validation.py](../../../tests/test_contract_validation.py)
 | High | Source-candle reads had no row cap | Broad ranges could consume excessive rows and memory |
 | High | OpenAI clients were created per extractor/request | Lost connection-pool reuse and repeated connection cost |
 | High | Provider/repository failures were mixed with general exceptions | Outages and code defects were hard to distinguish or were concealed |
+| High | Source-candle reads used only symbol and ignored the resolved exchange and market type | Query features could be built from a different market than the user's resolved source chart |
 | Medium | Backend names, timeout relationships, timezone, and other settings lacked startup validation | Bad deployment configuration failed only on a request |
+| Medium | `APP_ENV` accepted arbitrary non-empty text | A production typo could select local environment precedence and bypass production-only startup checks |
 | Medium | API keys and database/Redis passwords could appear in settings repr | Secret exposure in logs or debugging output |
 | Medium | Production/local database fallback boundaries were unclear | Cross-environment data source mistakes |
 | Medium | Redis and PostgreSQL did not know the overall remaining search budget | Child I/O could continue beyond the parent request budget |
+| Medium | PostgreSQL opened and closed a physical connection for every repository operation | Concurrent searches repeatedly paid connection setup cost and increased database load |
 | Low | Interval-duration mappings were duplicated | Paths could drift when intervals changed |
+| Low | Repository base classes used `NotImplementedError` and PostgreSQL symbol-query behavior lacked direct tests | Implementation drift was discovered only at runtime and important SQL identity behavior lacked regression coverage |
 
 ### Implemented Improvements
 
@@ -139,6 +149,13 @@ Tests: [test_contract_validation.py](../../../tests/test_contract_validation.py)
 - Limited source candle reads to `DATABASE_MAX_SOURCE_CANDLES + 1` and explicitly failed above the default limit of 3000.
 - Checked the remaining budget before Redis commands and added structured idempotency failure logs.
 - Consolidated interval lengths in [intervals.py](../../../app/domain/intervals.py).
+- Source-candle reads now require the catalog-resolved symbol, exchange, and market type in both integrated and progressive flows; PostgreSQL no longer applies a symbol-only market priority.
+- Replaced remaining `NotImplementedError` repository bases with structural `Protocol` contracts and added direct PostgreSQL market-symbol SQL/row and source-market identity tests.
+- `APP_ENV` now accepts only the settled values and aliases. `staging` and `production` use production database precedence and require a database URL for the auto backend.
+- One PostgreSQL connection pool per process is shared by all three repositories and readiness. Defaults are minimum 1, maximum `SEARCH_MAX_CONCURRENCY`, and a 5-second acquisition timeout, all configurable by environment.
+- FastAPI lifespan opens and closes the pool. Acquisition uses the smaller of the configured timeout and remaining request budget, and exhaustion becomes `RepositoryTimeout`.
+
+Current disposition: timeout, secret redaction, canonical JSON, provider reuse, error boundaries, exact source-candle market identity, structural repository contracts, `APP_ENV` validation, and PostgreSQL pooling are all resolved. PostgreSQL and Redis runtime readiness both probe their real shared connections. The inactive OpenAI adapters still contain a defensive invalid-timezone fallback, but active application construction rejects an invalid timezone before adapter creation; changing that inactive path remains deferred.
 
 Primary code: [config.py](../../../app/core/config.py), [openai_client.py](../../../app/clients/openai_client.py), [postgres.py](../../../app/repositories/postgres.py), [redis.py](../../../app/repositories/redis.py), [market_data.py](../../../app/repositories/market_data.py)
 
@@ -253,6 +270,11 @@ The first split still left roughly 1194 lines and several responsibilities, so a
 - Removed re-export of more than 20 mask-private helpers from `chart_shape.py` and added a small explicit package API to `candle_masks.py`.
 - Updated OCR and unit tests to depend on the module that owns each behavior instead of facade-private implementation details.
 - Changed shape-point interpolation to linear neighbor traversal, matching feature-point interpolation.
+- A local repeated measurement on a synthetic 1404×648 JPEG averaged about 1.77ms for decode and 36.18ms for chart-region analysis, making region analysis about 20.4 times more expensive. This is a relative boundary-selection measurement, not an operational SLA.
+- `ImageCandlePreprocessing` lazily caches the 48-window region and trim-specific color detections for one decoded image. Shape and local OCR visible-range, periodic-count, and colored/monochrome/x-profile count paths share it, reducing up to five identical probe-region calculations to one.
+- Cross-sharing the decoded image between OCR and shape was not introduced: saving roughly 1.77ms did not justify widening extractor contracts and image lifetime.
+- Added explicit package APIs for pure candle-count and shape-bucketing algorithms plus a runtime-failure injection seam, removing eight direct private-helper accesses from image tests.
+- Phase 4-A/4-B follow-up focused verification: `139 passed`
 - Phase 4-B image/OCR/service focused verification: `119 passed`
 - Full suite after this batch: `253 passed, 1 skipped`
 - Unknown-count/image-reattachment focused verification: `83 passed`
@@ -286,25 +308,29 @@ Regression coverage includes complete and incomplete PostgreSQL candidate window
 - Candidate/ranking/API/progressive verification after tie-policy correction: `84 passed, 1 skipped`
 - Full suite after this batch: `249 passed, 1 skipped`
 
-Remaining Phase 4-A work is limited to optional low-priority helper deduplication where semantics are genuinely identical. OpenAI intent wording is explicitly deferred while the active backends remain `local_ocr` and heuristic.
+The Phase 4-A follow-up compared edge-case semantics. Identical `clamp` and linear `slope` implementations now live in [numeric.py](../../../app/domain/numeric.py). Min-max normalization remains separate because the candle-feature path rejects empty input while ranking returns an empty list. OpenAI intent wording remains explicitly deferred while the active backends are `local_ocr` and heuristic.
 
 ## 10. Phase 5 Service-Layer Audit and Implementation
 
 The previous-session service-layer audit produced the following findings. The current disposition was rechecked against the repository on 2026-08-24 rather than copied from conversation history.
 
-| Priority | Finding at audit time | Current disposition |
+### Findings
+
+| Risk | Problem | Impact |
 | --- | --- | --- |
-| High | API routes rebuilt the full service/repository/provider graph through `create_analysis_service()` per request | Resolved. `create_app()` builds one app-scoped service and routes retrieve it from `app.state`. |
-| High | Progressive `/results` swallowed DB query-candle reload failures as an empty list | Resolved. `RepositoryError` becomes `status=failed` with `market_data_lookup_failed`. |
-| High | Expected metadata-provider, market-symbol repository, and ranking failures had inconsistent domain/HTTP outcomes | Resolved. Typed expected failures map to `metadata_extraction_failed`, `market_symbol_lookup_failed`, or `ranking_failed`; unexpected programming defects still propagate. |
-| High | Integrated and progressive flows duplicated candidate lookup, empty-result handling, error mapping, and reranking | Resolved. Both use `SearchExecutionService`. |
-| Medium | Required-scope checks happened after DB/image query preparation | Resolved. Scope is checked before market-candle reads and image-feature extraction. Metadata/OCR interpretation remains first by design because image, prompt, filename, and catalog evidence can supply the required scope. |
-| Medium | Backend and provider configuration errors appeared on the first request | Resolved. `Settings` and app-scoped service construction validate active configuration during application creation. |
-| Medium | Image-tail patching accepted enough points without enforcing shape quality | Resolved. Extraction warnings are preserved and unusable low-quality tail results are rejected. |
-| Medium | Global DB/image min-max mapping did not guarantee continuity at the tail splice | Resolved. The missing-tail predecessor is joined to the last DB point and only scaled relative tail movement is appended. |
-| Medium | Quote/market priority, interval duration, and option mapping policies were duplicated | Resolved. They are centralized in `market_policy.py`, `intervals.py`, and `search_options.py`. |
-| Low | `_backend_warnings()` declared `list[str]` although it returned `list[WarningMessage]`; relevant helpers lacked types | Resolved for the identified mismatch and newly extracted service seams. `_backend_warnings()` and tail-alignment inputs/results now use their actual types. |
-| Low | `AnalysisService` owned nine dependencies plus request interpretation, source selection, fallback, search, and response mapping | Resolved by responsibility. Request resolution, query preparation, common execution, option policy, and response mapping are separate components; `AnalysisService` remains the thin coordinator with two temporary compatibility delegates. |
+| High | API routes rebuilt the full service/repository/provider graph through `create_analysis_service()` per request | Repository caches and connection-capable provider resources could not survive across requests, increasing setup cost and lifecycle inconsistency. |
+| High | Progressive `/results` swallowed DB query-candle reload failures as an empty list | A database outage could be returned as a misleading normal response with invalid zeroed rerank components. |
+| High | Expected metadata-provider, market-symbol repository, and ranking failures had inconsistent domain/HTTP outcomes | Predictable operational failures could become unclassified HTTP 500 responses or inconsistent domain states. |
+| High | Integrated and progressive flows duplicated candidate lookup, empty-result handling, error mapping, and reranking | The two public flows could regress into different search and failure semantics. |
+| Medium | Required-scope checks happened after DB/image query preparation | Requests that would ultimately be rejected could still consume OCR, feature-extraction, and database work. |
+| Medium | Backend and provider configuration errors appeared on the first request | Invalid deployments could report startup success and fail only after accepting traffic. |
+| Medium | Image-tail patching accepted enough points without enforcing shape quality | Low-confidence image evidence could replace or extend reliable database-derived input. |
+| Medium | Global DB/image min-max mapping did not guarantee continuity at the tail splice | The first appended image point could jump unnaturally from the final authoritative DB point. |
+| Medium | Quote/market priority, interval duration, and option mapping policies were duplicated | Equivalent requests could resolve differently after future changes to only one copy. |
+| Low | `_backend_warnings()` declared `list[str]` although it returned `list[WarningMessage]`; relevant helpers lacked types | Static analysis and refactoring could rely on false interface assumptions. |
+| Low | `AnalysisService` owned nine dependencies plus request interpretation, source selection, fallback, search, and response mapping | One class had too many reasons to change, expanding regression scope and making isolated tests difficult. |
+
+### Implemented Improvements
 
 The first policy-independent Phase 5 batch removes per-request construction of the service/provider/repository object graph.
 
@@ -358,8 +384,36 @@ The fifth and final Phase 5 batch makes image-tail splicing continuous without r
 - Tail-alignment and integrated-search focused verification: `61 passed`
 - Full suite after Phase 5 completion: `277 passed, 1 skipped`
 
+Current disposition: all Phase 5 findings are resolved. PostgreSQL pooling was also completed in the earlier foundation-layer follow-up.
 
-## 11. Cumulative Change Map
+## 11. Phase 6: API and Application Assembly
+
+### Findings
+
+| Risk | Problem | Impact |
+| --- | --- | --- |
+| High | Multipart handling buffered the full body and reread the image without limits | Large uploads could multiply memory use and hold worker resources. |
+| High | The API documented JPEG/PNG but did not validate MIME, magic bytes, or maximum size | Unsupported or disguised files could reach expensive image/OCR processing. |
+| High | Readiness checked only the database and did not verify configured Redis connectivity | Traffic could be routed to an instance unable to honor required idempotency. |
+| Medium | A manual fallback parser used raw boundary splitting | Multipart edge cases and binary boundary-like bytes carried correctness and maintenance risk. |
+| Medium | Multipart parser errors were replaced with an empty form | Malformed requests lost their actual cause and produced misleading missing-part errors. |
+| Medium | Progressive routes returned raw serialized JSON without validating the response model | Newly generated or cached payloads could bypass the declared endpoint contract. |
+| Medium | CORS always allowed credentials without a supported browser-to-Python route | An unnecessary browser attack surface and configuration burden remained on an internal service. |
+| Low | Health/readiness lacked typed models and application version had two sources | Operational payload drift and version mismatch could go unnoticed. |
+
+### Implemented Improvements
+
+- Replaced raw-body buffering and manual compatibility parsing with Starlette's standard streaming multipart parser. The request stream, request JSON part, and image part have independent bounds, including when `Content-Length` is absent.
+- Made PNG/JPEG magic bytes authoritative, rejected unsupported formats and explicit MIME mismatches, and retained byte, pixel, and side-length limits.
+- Added real connectivity checks for every configured PostgreSQL and Redis dependency; readiness returns `503` when either is unreachable.
+- Validate both newly generated and idempotency-cached progressive JSON against the endpoint response model before returning byte-stable raw JSON.
+- Removed CORS middleware and configuration because browsers do not directly call this Spring-internal service. CQRS is unrelated to this boundary.
+- Added typed health/readiness models and made `app.__version__` the single package/application version source.
+
+Current disposition: all Phase 6 findings are resolved. Non-standard multipart compatibility is intentionally unsupported; standard Spring multipart requests remain supported. Phase 6 full-suite verification: `290 passed, 1 skipped`.
+
+
+## 12. Cumulative Change Map
 
 | Area | Main changes |
 | --- | --- |
@@ -368,18 +422,18 @@ The fifth and final Phase 5 batch makes image-tail splicing continuous without r
 | Domain | Invariants, exact candidate windows, optional quote volume, shared interval/result policies |
 | Core | Configuration validation, canonical hashing, concurrency, 60-second deadline |
 | Clients | Reusable OpenAI connection, typed errors, response validation |
-| Repositories | PostgreSQL/Redis timeout, read-only mode, row limits, complete-window filtering, safe errors/logging |
+| Repositories | App-scoped PostgreSQL pool, PostgreSQL/Redis timeout, read-only mode, row limits, exact source-market identity, structural contracts, complete-window filtering, safe errors/logging |
 | Services | Thin `AnalysisService` orchestration, separated request/query/execution/response components, centralized scope/options mapping, typed failures, shared client injection, and image clarification responses |
 | Features | OCR/image runtime boundaries, region telemetry, no blind count fallback, and image/mask/count/normalization/quality responsibility split |
-| App lifecycle | AnalysisService construction, OpenAI/Redis lifespan resource management, and dependency-complete readiness checks |
+| App lifecycle | AnalysisService construction, PostgreSQL/OpenAI/Redis lifespan resource management, and complete readiness checks through the same shared connections |
 | Scripts | Smoke scripts aligned with settled `top_k` contract and request format |
 | Tests | Contract, provider, database, Redis readiness, OCR, candidate integrity, deterministic ranking, multipart/image validation, progressive cached-response validation, and normalization regressions |
 | Documents | Synchronized API, core, pipeline, Spring progressive, operations, and refactoring records |
 
-## 12. Cumulative Verification and Runtime Check
+## 13. Cumulative Verification and Runtime Check
 
 - Full suite: `.\.venv\Scripts\python.exe -m pytest -q`
-- Result: `290 passed, 1 skipped, 1 warning`
+- Result: `316 passed, 1 skipped, 1 warning`
 - The warning is an existing pytest cache-directory permission warning, not a product-code failure.
 - `git diff --check`: no whitespace errors; only Windows working-tree CRLF-to-LF notices.
 - Modified and new Python modules compiled successfully.
@@ -389,38 +443,30 @@ The fifth and final Phase 5 batch makes image-tail splicing continuous without r
 
 Automated tests made no paid OpenAI calls; provider paths use fakes/mocks. Environment-dependent checks such as real Redis multi-process testing remain opt-in.
 
-## 13. Remaining Work
+## 14. Follow-up Disposition
 
-### Phase 4-A low-priority follow-up
+### Phase 4-A low-priority follow-up complete
 
-- Deduplicate normalize, clamp, and slope helpers only where their edge-case semantics are demonstrably identical.
+- Complete: move identical `clamp` and linear `slope` helpers into the shared numeric module.
+- Intentionally separate: min-max normalization has different empty-input contracts.
 
 The inactive OpenAI prompt/client implementation remains out of scope while current runtime configuration uses `local_ocr` metadata and heuristic intent resolution.
 
-### Phase 4-B image/OCR follow-up
+### Phase 4-B image/OCR follow-up complete
 
-- Measure and, if justified, share decoded image/region/count preprocessing within one request.
-- Reduce private-helper test coupling opportunistically as public seams are introduced.
+- Complete: measure decode versus region cost and lazily share only expensive region/mask/count preprocessing within one decoded image.
+- Complete: replace direct private-helper image-test access with explicit package APIs and a runtime injection seam.
 
-### Phase 6 API and application assembly
+### Phase 1-3 follow-up remediation
 
-The Phase 6 implementation is complete. The original findings were resolved as follows:
+- Completed: source-candle reads require the resolved exchange and market type, and integrated/progressive paths preserve that identity.
+- Completed: blank logical request identifiers are rejected.
+- Completed: repository boundaries use structural `Protocol` contracts and PostgreSQL market-symbol/identity behavior has direct regression coverage.
+- Completed: restrict `APP_ENV` to `local`, `test`, `development`, `staging`, `production`, plus three aliases, and reject unknown values at startup.
+- Completed: configure a per-process PostgreSQL pool with minimum 1, maximum defaulting to `SEARCH_MAX_CONCURRENCY`, a 5-second acquisition timeout, lifespan ownership, and readiness integration.
+- Keep inactive OpenAI implementation and prompt changes deferred while the active backends remain local OCR and heuristic.
 
-| Priority | Finding at audit time | Current disposition |
-| --- | --- | --- |
-| High | Multipart handling buffered the full body and reread the image without limits | Resolved. Requests are streamed through Starlette's standard multipart parser, the actual body is bounded even without `Content-Length`, and request/image parts are read in bounded chunks with independent limits. |
-| High | The API documented JPEG/PNG but did not validate MIME, magic bytes, or maximum size | Resolved. PNG/JPEG magic bytes are authoritative, unsupported formats are rejected, explicit MIME mismatches fail, and byte/pixel/side limits remain enforced. |
-| High | Readiness checked only the DB and could report ready with invalid PostgreSQL/Redis configuration | Resolved. Readiness performs real connectivity checks for every configured PostgreSQL and Redis dependency and returns `503` when either is unavailable. |
-| Medium | The manual fallback parser used `body.split(boundary)` and carried RFC edge-case risk | Resolved. The raw compatibility parser and boundary scanning were removed; only the standard parser path remains. |
-| Medium | Every `request.form()` exception became an empty form, losing malformed-multipart cause | Resolved. Parser failures are preserved as structured malformed-multipart errors; there is no permissive raw fallback. |
-| Medium | Progressive routes serialized Pydantic models to raw `Response`, bypassing response validation | Resolved. Newly generated and idempotency-cached JSON are both validated against the endpoint response model before raw bytes are returned, preserving byte-stable cached responses. |
-| Medium | Unknown fields were ignored and excluded from idempotency hashes | Resolved. All external contract models use `extra="forbid"`, so unknown fields are rejected before canonical hashing. |
-| Medium | CORS always allowed credentials without validating origin combinations | Resolved by removing CORS entirely. This server is Spring-internal and has no supported browser-to-Python route. CQRS is unrelated to this deployment boundary. |
-| Low | Readiness lacked a response model and the app version duplicated `pyproject.toml` | Resolved. Health/readiness use typed response models and `app.__version__` is the single application/package version source used by setuptools and FastAPI. |
-
-The implementation intentionally does not preserve the non-standard multipart compatibility path. Standard Spring multipart requests remain supported through the framework parser. Contract, parser, image-format, readiness, CORS, and progressive cached-response regressions are covered by the full suite (`290 passed, 1 skipped`).
-
-## 14. Update Rules
+## 15. Update Rules
 
 - Keep completed Phase 6 behavior synchronized with the paired API, pipeline, and operations documents.
 - Record settled policy values and reasons in Section 4.

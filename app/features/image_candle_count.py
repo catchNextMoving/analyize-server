@@ -1,4 +1,5 @@
 from app.features.candle_detection import (
+    ColorCandleDetection,
     has_sufficient_candle_mask,
     prepare_color_candle_detection,
     sparse_monochrome_foreground,
@@ -7,7 +8,7 @@ from app.features.candle_masks import (
     clean_monochrome_component_mask,
     remove_floating_ui_components,
 )
-from app.features.chart_region import detect_chart_region
+from app.features.chart_region import ChartRegionDetection, detect_chart_region
 
 
 _PROBE_WINDOW_SIZE = 48
@@ -16,17 +17,76 @@ _X_PROFILE_THRESHOLD_RATIOS = (0.12, 0.15, 0.18, 0.20, 0.22, 0.25)
 _X_PROFILE_MIN_PEAK_DISTANCE_DIVISOR = 130
 
 
-def estimate_candle_count(cv2, np, image) -> int | None:
-    estimates = [
-        estimate
-        for estimate in (
-            _estimate_colored_candle_count(cv2, np, image),
-            _estimate_monochrome_candle_count(cv2, np, image),
-            _estimate_x_profile_candle_count(cv2, np, image),
+class ImageCandlePreprocessing:
+    """Lazy per-decoded-image cache for shared candle-count preprocessing."""
+
+    def __init__(self, cv2, np, image) -> None:
+        self.cv2 = cv2
+        self.np = np
+        self.image = image
+        self._region_detection: ChartRegionDetection | None = None
+        self._color_detections: dict[bool, ColorCandleDetection | None] = {}
+
+    def region_detection(self) -> ChartRegionDetection:
+        if self._region_detection is None:
+            self._region_detection = detect_chart_region(
+                self.cv2,
+                self.np,
+                self.image,
+                _PROBE_WINDOW_SIZE,
+            )
+        return self._region_detection
+
+    def color_detection(
+        self,
+        *,
+        trim_indicator_band: bool,
+    ) -> ColorCandleDetection | None:
+        if trim_indicator_band not in self._color_detections:
+            self._color_detections[trim_indicator_band] = (
+                prepare_color_candle_detection(
+                    self.cv2,
+                    self.np,
+                    self.image,
+                    _PROBE_WINDOW_SIZE,
+                    trim_indicator_band=trim_indicator_band,
+                    region_detection=self.region_detection(),
+                )
+            )
+        return self._color_detections[trim_indicator_band]
+
+
+def _preprocessing(
+    cv2,
+    np,
+    image,
+    preprocessing: ImageCandlePreprocessing | None,
+) -> ImageCandlePreprocessing:
+    return preprocessing or ImageCandlePreprocessing(cv2, np, image)
+
+
+def estimate_candle_count(
+    cv2,
+    np,
+    image,
+    *,
+    preprocessing: ImageCandlePreprocessing | None = None,
+) -> int | None:
+    shared = _preprocessing(cv2, np, image, preprocessing)
+    return select_largest_candle_count_estimate(
+        (
+            _estimate_colored_candle_count(cv2, np, image, shared),
+            _estimate_monochrome_candle_count(cv2, np, image, shared),
+            _estimate_x_profile_candle_count(cv2, np, image, shared),
         )
-        if estimate is not None
-    ]
-    return max(estimates) if estimates else None
+    )
+
+
+def select_largest_candle_count_estimate(
+    estimates: tuple[int | None, ...],
+) -> int | None:
+    valid_estimates = [estimate for estimate in estimates if estimate is not None]
+    return max(valid_estimates) if valid_estimates else None
 
 
 def estimate_periodic_candle_count(
@@ -35,10 +95,12 @@ def estimate_periodic_candle_count(
     image,
     *,
     expected_count: int | None,
+    preprocessing: ImageCandlePreprocessing | None = None,
 ) -> int | None:
     if expected_count is None:
         return None
-    region_detection = detect_chart_region(cv2, np, image, _PROBE_WINDOW_SIZE)
+    shared = _preprocessing(cv2, np, image, preprocessing)
+    region_detection = shared.region_detection()
     y_start, y_end, x_start, x_end = region_detection.region.as_tuple()
     crop = image[y_start:y_end, x_start:x_end]
     if crop.size == 0:
@@ -55,13 +117,18 @@ def estimate_periodic_candle_count(
         np.abs(cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)),
         axis=0,
     ).astype(float)
-    candle_x_range = estimate_visible_candle_x_range(cv2, np, image)
+    candle_x_range = estimate_visible_candle_x_range(
+        cv2,
+        np,
+        image,
+        preprocessing=shared,
+    )
     visible_width = (
         candle_x_range[1] - candle_x_range[0]
         if candle_x_range is not None
         else float(crop_width)
     )
-    return _periodic_count_from_edge_profile(
+    return periodic_count_from_edge_profile(
         np,
         vertical_edge_energy,
         visible_width=max(1.0, visible_width),
@@ -69,7 +136,7 @@ def estimate_periodic_candle_count(
     )
 
 
-def _periodic_count_from_edge_profile(
+def periodic_count_from_edge_profile(
     np,
     profile,
     *,
@@ -115,14 +182,14 @@ def _periodic_count_from_edge_profile(
     return best_count
 
 
-def _estimate_colored_candle_count(cv2, np, image) -> int | None:
-    detection = prepare_color_candle_detection(
-        cv2,
-        np,
-        image,
-        _PROBE_WINDOW_SIZE,
-        trim_indicator_band=False,
-    )
+def _estimate_colored_candle_count(
+    cv2,
+    np,
+    image,
+    preprocessing: ImageCandlePreprocessing,
+) -> int | None:
+    del np, image
+    detection = preprocessing.color_detection(trim_indicator_band=False)
     if detection is None:
         return None
     return _estimate_component_count(
@@ -134,8 +201,13 @@ def _estimate_colored_candle_count(cv2, np, image) -> int | None:
     )
 
 
-def _estimate_monochrome_candle_count(cv2, np, image) -> int | None:
-    region_detection = detect_chart_region(cv2, np, image, _PROBE_WINDOW_SIZE)
+def _estimate_monochrome_candle_count(
+    cv2,
+    np,
+    image,
+    preprocessing: ImageCandlePreprocessing,
+) -> int | None:
+    region_detection = preprocessing.region_detection()
     y_start, y_end, x_start, x_end = region_detection.region.as_tuple()
     crop = image[y_start:y_end, x_start:x_end]
     if crop.size == 0:
@@ -165,14 +237,14 @@ def _estimate_monochrome_candle_count(cv2, np, image) -> int | None:
     )
 
 
-def _estimate_x_profile_candle_count(cv2, np, image) -> int | None:
-    detection = prepare_color_candle_detection(
-        cv2,
-        np,
-        image,
-        _PROBE_WINDOW_SIZE,
-        trim_indicator_band=True,
-    )
+def _estimate_x_profile_candle_count(
+    cv2,
+    np,
+    image,
+    preprocessing: ImageCandlePreprocessing,
+) -> int | None:
+    del image
+    detection = preprocessing.color_detection(trim_indicator_band=True)
     if detection is None or not has_sufficient_candle_mask(cv2, detection):
         return None
 
@@ -208,15 +280,16 @@ def _estimate_x_profile_candle_count(cv2, np, image) -> int | None:
     return peak_counts[len(peak_counts) // 2]
 
 
-def estimate_visible_candle_x_range(cv2, np, image) -> tuple[float, float] | None:
+def estimate_visible_candle_x_range(
+    cv2,
+    np,
+    image,
+    *,
+    preprocessing: ImageCandlePreprocessing | None = None,
+) -> tuple[float, float] | None:
     """Return absolute center positions of the first and last detected candles."""
-    detection = prepare_color_candle_detection(
-        cv2,
-        np,
-        image,
-        _PROBE_WINDOW_SIZE,
-        trim_indicator_band=True,
-    )
+    shared = _preprocessing(cv2, np, image, preprocessing)
+    detection = shared.color_detection(trim_indicator_band=True)
     if detection is None or not has_sufficient_candle_mask(cv2, detection):
         return None
 
@@ -263,14 +336,14 @@ def estimate_visible_candle_x_range(cv2, np, image) -> tuple[float, float] | Non
     last_left, last_right = candle_runs[-1]
     return (
         detection.crop_x_start
-        + _edge_candle_run_center(
+        + edge_candle_run_center(
             first_left,
             first_right,
             typical_run_width,
             use_right_edge=False,
         ),
         detection.crop_x_start
-        + _edge_candle_run_center(
+        + edge_candle_run_center(
             last_left,
             last_right,
             typical_run_width,
@@ -279,7 +352,7 @@ def estimate_visible_candle_x_range(cv2, np, image) -> tuple[float, float] | Non
     )
 
 
-def _edge_candle_run_center(
+def edge_candle_run_center(
     left: int,
     right: int,
     typical_run_width: int,
@@ -334,7 +407,7 @@ def _estimate_component_count(
             continue
         x_centers.append(float(x + (component_width / 2)))
 
-    merged_count = _merged_x_position_count(
+    merged_count = merged_x_position_count(
         sorted(x_centers),
         width,
         merge_gap_ratio=merge_gap_ratio,
@@ -342,7 +415,7 @@ def _estimate_component_count(
     return merged_count if merged_count >= 3 else None
 
 
-def _merged_x_position_count(
+def merged_x_position_count(
     x_positions: list[float],
     width: int,
     merge_gap_ratio: float = 0.006,
@@ -360,7 +433,12 @@ def _merged_x_position_count(
 
 
 __all__ = [
+    "ImageCandlePreprocessing",
+    "edge_candle_run_center",
     "estimate_candle_count",
     "estimate_periodic_candle_count",
     "estimate_visible_candle_x_range",
+    "merged_x_position_count",
+    "periodic_count_from_edge_profile",
+    "select_largest_candle_count_estimate",
 ]

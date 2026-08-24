@@ -1,10 +1,12 @@
 import logging
+from collections.abc import Callable
 from time import perf_counter
 
 from app.core.deadline import current_request_id
 
 from app.domain.enums import WarningCode
 from app.domain.models import Candle
+from app.domain.numeric import clamp
 from app.features.candle_count import (
     resolve_candle_count_estimate,
     temporal_candle_count_estimate_from_metadata,
@@ -12,6 +14,7 @@ from app.features.candle_count import (
 from app.features.candle_window import choose_window_size
 from app.features.chart_metadata import ExtractedChartMetadata
 from app.features.image_candle_count import (
+    ImageCandlePreprocessing,
     estimate_candle_count,
     estimate_periodic_candle_count,
     estimate_visible_candle_x_range,
@@ -57,6 +60,12 @@ class ImageCandleExtractor:
 class ImageShapeExtractor:
     """Orchestrate normalized candle-shape extraction from chart pixels."""
 
+    def __init__(
+        self,
+        extraction_function: Callable[..., ImageShapeExtractionResult] | None = None,
+    ) -> None:
+        self.extraction_function = extraction_function or self._extract_shape_points
+
     def extract_shape_points(
         self,
         metadata: ExtractedChartMetadata,
@@ -65,7 +74,7 @@ class ImageShapeExtractor:
     ) -> ImageShapeExtractionResult:
         started_at = perf_counter()
         try:
-            return self._extract_shape_points(
+            return self.extraction_function(
                 metadata=metadata,
                 image_bytes=image_bytes,
                 target_window_size=target_window_size,
@@ -105,16 +114,23 @@ class ImageShapeExtractor:
         if image is None:
             return _failed_shape_extraction("OpenCV could not decode image")
 
+        preprocessing = ImageCandlePreprocessing(cv2, np, image)
         temporal_count = temporal_candle_count_estimate_from_metadata(metadata)
         periodic_count = estimate_periodic_candle_count(
             cv2,
             np,
             image,
             expected_count=temporal_count,
+            preprocessing=preprocessing,
         )
         candle_count = resolve_candle_count_estimate(
             metadata,
-            estimate_candle_count(cv2, np, image),
+            estimate_candle_count(
+                cv2,
+                np,
+                image,
+                preprocessing=preprocessing,
+            ),
             periodic_count,
             temporal_count,
         )
@@ -215,7 +231,7 @@ def _extraction_quality(
         1.0,
         len(extraction.points) / max(1, target_window_size),
     )
-    quality_score = _clamp(
+    quality_score = clamp(
         (body_detection_ratio * 0.65)
         + (wick_detection_ratio * 0.15)
         + (extraction.region_confidence * 0.10)
@@ -249,10 +265,6 @@ def _failed_shape_extraction(message: str) -> ImageShapeExtractionResult:
             )
         ],
     )
-
-
-def _clamp(value: float, lower: float, upper: float) -> float:
-    return max(lower, min(upper, value))
 
 
 __all__ = [

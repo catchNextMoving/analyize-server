@@ -174,10 +174,10 @@ confidence가 낮으면 해석 결과를 적용하지 않고 `low_search_intent_
 
 ## 4. Query Source Resolution
 
-metadata가 충분하면 DB 원본 OHLCV를 먼저 조회한다.
+metadata가 충분하면 DB 원본 OHLCV를 먼저 조회한다. 조회에는 catalog에서 확정한 `symbol + exchange + market_type`이 모두 필요하며 symbol-only 우선순위로 다른 시장을 대체하지 않는다.
 
 ```text
-symbol + interval + visible_start_time + visible_end_time
+symbol + exchange + market_type + interval + visible_start_time + visible_end_time
 -> MarketDataRepository.get_candles()
 ```
 

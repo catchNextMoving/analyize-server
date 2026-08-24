@@ -1,7 +1,6 @@
 from fastapi import APIRouter, Request, Response, status
 
 from app import __version__
-from app.repositories.postgres import PostgresConnectionFactory
 from app.schemas.health import HealthResponse, ReadinessResponse
 
 router = APIRouter(tags=["health"])
@@ -27,11 +26,11 @@ async def readiness_check(
     request: Request,
     response: Response,
 ) -> ReadinessResponse:
-    settings = request.app.state.settings
     database_status = "not_configured"
-    if settings.database_url:
+    postgres_connection_factory = request.app.state.postgres_connection_factory
+    if postgres_connection_factory is not None:
         try:
-            with PostgresConnectionFactory(settings).connect() as connection:
+            with postgres_connection_factory.connect() as connection:
                 connection.execute("select 1").fetchone()
             database_status = "ok"
         except Exception:
@@ -56,7 +55,7 @@ async def readiness_check(
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
     return ReadinessResponse(
         status=readiness_status,
-        service=settings.app_name,
+        service=request.app.state.settings.app_name,
         version=__version__,
         database=database_status,
         redis=redis_status,

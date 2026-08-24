@@ -162,8 +162,15 @@ def test_create_app_builds_analysis_service_once(monkeypatch) -> None:
     service = object()
     calls = []
 
-    def build_service(resolved_settings, *, openai_client=None):
-        calls.append((resolved_settings, openai_client))
+    def build_service(
+        resolved_settings,
+        *,
+        openai_client=None,
+        postgres_connection_factory=None,
+    ):
+        calls.append(
+            (resolved_settings, openai_client, postgres_connection_factory)
+        )
         return service
 
     monkeypatch.setattr(main, "get_settings", lambda: settings)
@@ -172,7 +179,7 @@ def test_create_app_builds_analysis_service_once(monkeypatch) -> None:
     app = main.create_app()
 
     assert app.state.analysis_service is service
-    assert calls == [(settings, None)]
+    assert calls == [(settings, None, None)]
 
 
 def test_fastapi_lifespan_opens_and_closes_shared_openai_client(monkeypatch) -> None:

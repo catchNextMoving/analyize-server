@@ -17,6 +17,17 @@ MAX_IMAGE_DIMENSION = 4096
 _SEARCH_REPOSITORY_BACKENDS = frozenset({"auto", "memory", "postgres"})
 _METADATA_EXTRACTOR_BACKENDS = frozenset({"heuristic", "local_ocr", "hybrid", "openai"})
 _SEARCH_INTENT_RESOLVER_BACKENDS = frozenset({"heuristic", "openai"})
+_APP_ENV_ALIASES = {
+    "local": "local",
+    "test": "test",
+    "dev": "development",
+    "development": "development",
+    "stage": "staging",
+    "staging": "staging",
+    "prod": "production",
+    "production": "production",
+}
+_DEPLOYMENT_APP_ENVS = frozenset({"staging", "production"})
 
 
 @dataclass(frozen=True)
@@ -29,6 +40,9 @@ class Settings:
     database_password: str | None = field(default=None, repr=False)
     database_connect_timeout_seconds: int = 5
     database_statement_timeout_seconds: int = 20
+    database_pool_min_size: int = 1
+    database_pool_max_size: int = 4
+    database_pool_acquire_timeout_seconds: float = 5.0
     database_max_source_candles: int = MAX_SOURCE_CANDLES
     search_max_image_bytes: int = MAX_IMAGE_BYTES
     search_max_image_pixels: int = MAX_IMAGE_PIXELS
@@ -60,7 +74,7 @@ class Settings:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "app_name", self.app_name.strip())
-        object.__setattr__(self, "app_env", self.app_env.strip().lower())
+        object.__setattr__(self, "app_env", _normalize_app_env(self.app_env))
         object.__setattr__(self, "api_prefix", self.api_prefix.strip())
         object.__setattr__(self, "database_url", _optional_text(self.database_url))
         object.__setattr__(self, "database_username", _optional_text(self.database_username))
@@ -106,8 +120,6 @@ class Settings:
 
         if not self.app_name:
             raise ValueError("APP_NAME must not be empty")
-        if not self.app_env:
-            raise ValueError("APP_ENV must not be empty")
         if (
             not self.api_prefix.startswith("/")
             or self.api_prefix == "/"
@@ -136,7 +148,7 @@ class Settings:
                 "SEARCH_DATABASE_URL or DATABASE_URL is required for the postgres backend"
             )
         if (
-            self.app_env in {"prod", "production"}
+            self.app_env in _DEPLOYMENT_APP_ENVS
             and self.search_repository_backend == "auto"
             and not self.database_url
         ):
@@ -186,6 +198,29 @@ class Settings:
             "DATABASE_STATEMENT_TIMEOUT_SECONDS",
             self.database_statement_timeout_seconds,
             1,
+            SEARCH_OPERATION_SLA_SECONDS - 1,
+        )
+        _require_int_between(
+            "DATABASE_POOL_MIN_SIZE",
+            self.database_pool_min_size,
+            1,
+            64,
+        )
+        _require_int_between(
+            "DATABASE_POOL_MAX_SIZE",
+            self.database_pool_max_size,
+            1,
+            64,
+        )
+        if self.database_pool_max_size < self.database_pool_min_size:
+            raise ValueError(
+                "DATABASE_POOL_MAX_SIZE must be greater than or equal to "
+                "DATABASE_POOL_MIN_SIZE"
+            )
+        _require_finite_range(
+            "DATABASE_POOL_ACQUIRE_TIMEOUT",
+            self.database_pool_acquire_timeout_seconds,
+            0.001,
             SEARCH_OPERATION_SLA_SECONDS - 1,
         )
         _require_int_between(
@@ -285,6 +320,19 @@ def _optional_text(value: str | None) -> str | None:
     return normalized or None
 
 
+def _normalize_app_env(value: str | None) -> str:
+    normalized = (value or "").strip().lower()
+    canonical = _APP_ENV_ALIASES.get(normalized)
+    if canonical is None:
+        choices = ", ".join(sorted(_APP_ENV_ALIASES))
+        raise ValueError(f"APP_ENV must be one of: {choices}")
+    return canonical
+
+
+def _is_deployment_env(value: str | None) -> bool:
+    return _normalize_app_env(value) in _DEPLOYMENT_APP_ENVS
+
+
 def _validate_choice(name: str, value: str, allowed: frozenset[str]) -> None:
     if value not in allowed:
         choices = ", ".join(sorted(allowed))
@@ -375,8 +423,9 @@ def _duration_seconds_env(name: str, default: str, min_value: float = 0.0) -> fl
 
 @lru_cache
 def get_settings() -> Settings:
-    app_env = _env("APP_ENV", "local")
+    app_env = _normalize_app_env(_env("APP_ENV", "local"))
     metadata_model = _env("OPENAI_METADATA_MODEL", "gpt-5.5")
+    search_max_concurrency = _int_env("SEARCH_MAX_CONCURRENCY", "4", min_value=1)
     return Settings(
         app_name=_env("APP_NAME", "Catch Next Moving API"),
         app_env=app_env,
@@ -395,6 +444,23 @@ def get_settings() -> Settings:
             "20",
             min_value=1,
             max_value=SEARCH_OPERATION_SLA_SECONDS - 1,
+        ),
+        database_pool_min_size=_int_env(
+            "DATABASE_POOL_MIN_SIZE",
+            "1",
+            min_value=1,
+            max_value=64,
+        ),
+        database_pool_max_size=_int_env(
+            "DATABASE_POOL_MAX_SIZE",
+            str(search_max_concurrency),
+            min_value=1,
+            max_value=64,
+        ),
+        database_pool_acquire_timeout_seconds=_duration_seconds_env(
+            "DATABASE_POOL_ACQUIRE_TIMEOUT",
+            "5s",
+            min_value=0.001,
         ),
         database_max_source_candles=_int_env(
             "DATABASE_MAX_SOURCE_CANDLES",
@@ -458,7 +524,7 @@ def get_settings() -> Settings:
         search_idempotency_required=_bool_env("SEARCH_IDEMPOTENCY_REQUIRED", "false"),
         progressive_response_v2_enabled=_bool_env("PROGRESSIVE_RESPONSE_V2_ENABLED", "false"),
         search_repository_backend=_env("SEARCH_REPOSITORY_BACKEND", "auto"),
-        search_max_concurrency=_int_env("SEARCH_MAX_CONCURRENCY", "4", min_value=1),
+        search_max_concurrency=search_max_concurrency,
         metadata_extractor_backend=_env("METADATA_EXTRACTOR_BACKEND", "local_ocr"),
         search_intent_resolver_backend=_env("SEARCH_INTENT_RESOLVER_BACKEND", "heuristic"),
         openai_api_key=_optional_env("OPENAI_API_KEY"),
@@ -494,7 +560,7 @@ get_settings.cache_clear = clear_settings_cache  # type: ignore[attr-defined]
 def _database_url(app_env: str) -> str | None:
     names = (
         ("SEARCH_DATABASE_URL", "DATABASE_URL", "DB_PROD_URL")
-        if app_env.strip().lower() in {"prod", "production"}
+        if _is_deployment_env(app_env)
         else ("SEARCH_DATABASE_URL", "DATABASE_URL", "DB_LOCAL_URL", "TEST_DB_URL")
     )
     value = _first_env(*names)
@@ -504,7 +570,7 @@ def _database_url(app_env: str) -> str | None:
 def _database_username(app_env: str) -> str | None:
     names = (
         ("SEARCH_DATABASE_USERNAME", "DATABASE_USERNAME", "DB_PROD_USERNAME", "TEST_DB_USERNAME")
-        if app_env.strip().lower() in {"prod", "production"}
+        if _is_deployment_env(app_env)
         else (
             "SEARCH_DATABASE_USERNAME",
             "DATABASE_USERNAME",
@@ -518,7 +584,7 @@ def _database_username(app_env: str) -> str | None:
 def _database_password(app_env: str) -> str | None:
     names = (
         ("SEARCH_DATABASE_PASSWORD", "DATABASE_PASSWORD", "DB_PROD_PASSWORD", "TEST_DB_PASSWORD")
-        if app_env.strip().lower() in {"prod", "production"}
+        if _is_deployment_env(app_env)
         else (
             "SEARCH_DATABASE_PASSWORD",
             "DATABASE_PASSWORD",

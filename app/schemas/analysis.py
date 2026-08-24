@@ -1,9 +1,16 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 from app.domain.enums import (
     AssetScope,
@@ -35,6 +42,9 @@ class ContractModel(BaseModel):
         populate_by_name=True,
         allow_inf_nan=False,
     )
+
+
+RequestId = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 
 def _aware_utc(value: datetime) -> datetime:
@@ -126,7 +136,7 @@ class SearchOptionRequest(ContractModel):
 
 
 class AnalysisSearchRequest(ContractModel):
-    request_id: str
+    request_id: RequestId
     thread_id: str | None = None
     user_message_id: str | None = None
     image_ref: str | None = None
@@ -296,7 +306,7 @@ class SourceChart(ContractModel):
 
 
 class SearchContext(ContractModel):
-    request_id: str
+    request_id: RequestId
     symbol: str | None = None
     timeframe: str | None = None
     market_type: str | None = None
@@ -444,7 +454,7 @@ class ProgressiveErrorResponse(ContractModel):
 
 class InputPatternResponse(ContractModel):
     status: SearchStatus
-    request_id: str
+    request_id: RequestId
     input_pattern: InputPattern | None = None
     search_context: SearchContext | None = None
     effective_search_options: SearchOptionRequest | None = None
@@ -454,7 +464,7 @@ class InputPatternResponse(ContractModel):
 
 
 class SearchResultsRequest(ContractModel):
-    request_id: str
+    request_id: RequestId
     input_pattern: InputPattern
     search_context: SearchContext
     search_options: SearchOptionRequest = Field(default_factory=SearchOptionRequest)
@@ -462,7 +472,7 @@ class SearchResultsRequest(ContractModel):
 
 class SearchResultsResponse(ContractModel):
     status: SearchStatus
-    request_id: str
+    request_id: RequestId
     result_set: ResultSet | None = None
     warnings: list[WarningMessage] = Field(default_factory=list)
     missing_fields: list[str] = Field(default_factory=list)
@@ -470,7 +480,7 @@ class SearchResultsResponse(ContractModel):
 
 class AnalysisSearchResponse(ContractModel):
     status: SearchStatus
-    request_id: str
+    request_id: RequestId
     search_profile: SearchProfile | None = None
     query_source: QuerySourceType | None = None
     query: QuerySummary | None = None

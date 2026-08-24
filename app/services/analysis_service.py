@@ -248,11 +248,20 @@ class AnalysisService:
             return []
         if interval is None or search_context.range_start is None or search_context.range_end is None:
             return []
+        source_exchange = (
+            search_context.source_chart.exchange
+            if search_context.source_chart is not None
+            else None
+        )
+        if not search_context.symbol or not search_context.market_type or not source_exchange:
+            return []
         return self.market_data.get_candles(
             symbol=search_context.symbol,
             interval=interval,
             start_time=search_context.range_start,
             end_time=search_context.range_end,
+            exchange=source_exchange,
+            market_type=search_context.market_type,
         )
 
     def _patch_recent_tail_from_image(
@@ -457,6 +466,7 @@ def create_analysis_service(
     settings: Settings | None = None,
     *,
     openai_client: OpenAIClient | None = None,
+    postgres_connection_factory: PostgresConnectionFactory | None = None,
 ) -> AnalysisService:
     resolved_settings = settings or get_settings()
     backend = resolved_settings.search_repository_backend.lower()
@@ -467,7 +477,9 @@ def create_analysis_service(
         backend == "auto" and resolved_settings.database_url is not None
     )
     if should_use_postgres:
-        connection_factory = PostgresConnectionFactory(resolved_settings)
+        connection_factory = postgres_connection_factory or PostgresConnectionFactory(
+            resolved_settings
+        )
         return AnalysisService(
             market_data=PostgresMarketDataRepository(connection_factory),
             candidate_search=PostgresCandidateSearchRepository(connection_factory),

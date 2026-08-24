@@ -118,7 +118,16 @@ def test_progressive_query_candle_reload_failure_is_not_treated_as_empty_data() 
     request = _progressive_request("req-progressive-candle-reload-failed")
 
     class FailingMarketDataRepository(MarketDataRepository):
-        def get_candles(self, symbol, interval, start_time, end_time):
+        def get_candles(
+            self,
+            symbol,
+            interval,
+            start_time,
+            end_time,
+            *,
+            exchange=None,
+            market_type=None,
+        ):
             raise RepositoryUnavailable("query candle reload unavailable")
 
     response = AnalysisService(
@@ -136,7 +145,16 @@ def test_unexpected_progressive_query_candle_reload_error_is_not_swallowed() -> 
     request = _progressive_request("req-progressive-candle-reload-bug")
 
     class BrokenMarketDataRepository(MarketDataRepository):
-        def get_candles(self, symbol, interval, start_time, end_time):
+        def get_candles(
+            self,
+            symbol,
+            interval,
+            start_time,
+            end_time,
+            *,
+            exchange=None,
+            market_type=None,
+        ):
             raise RuntimeError("query candle reload programming bug")
 
     with pytest.raises(RuntimeError, match="query candle reload programming bug"):

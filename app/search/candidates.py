@@ -2,13 +2,14 @@ import logging
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from statistics import mean
-from typing import Any
+from typing import Any, Protocol
 
 from app.core.deadline import current_request_id
 from app.domain.enums import CandleInterval, SearchProfile
 from app.domain.intervals import interval_duration
 from app.domain.listings import candidate_listing_from_market
 from app.domain.models import CandidateSegment, Candle, FEATURE_VERSION, SearchOptions, WindowFeature
+from app.domain.numeric import linear_slope
 from app.domain.search_policy import (
     SUPPORTED_SHORT_INTERVAL_EXCHANGES,
     SUPPORTED_SHORT_INTERVAL_MARKET_TYPES,
@@ -24,21 +25,20 @@ from app.search.similarity import l2_distance
 logger = logging.getLogger(__name__)
 
 
-class CandidateSearchRepository:
+class CandidateSearchRepository(Protocol):
     def search(
         self,
         query_feature: WindowFeature,
         interval: CandleInterval,
         options: SearchOptions,
-    ) -> list[CandidateSegment]:
-        raise NotImplementedError
+    ) -> list[CandidateSegment]: ...
 
 
 class FeatureTableNotFoundError(RuntimeError):
     pass
 
 
-class InMemoryCandidateSearchRepository(CandidateSearchRepository):
+class InMemoryCandidateSearchRepository:
     """Development adapter that mirrors the future pgvector repository contract."""
 
     def search(
@@ -167,7 +167,7 @@ def _passes_min(value: float | None, threshold: float | None) -> bool:
     return value is not None and value >= threshold
 
 
-class PostgresCandidateSearchRepository(CandidateSearchRepository):
+class PostgresCandidateSearchRepository:
     def __init__(self, connection_factory: PostgresConnectionFactory) -> None:
         self.connection_factory = connection_factory
 
@@ -524,15 +524,5 @@ def _quote_volume_metadata(candles: list[Candle]) -> dict[str, float | None]:
         "volume_spike_ratio": (
             float(max(quote_volumes) / avg_quote_volume) if avg_quote_volume > 0 else 0.0
         ),
-        "volume_trend_slope": float(_linear_slope(quote_volumes)),
+        "volume_trend_slope": float(linear_slope(quote_volumes)),
     }
-
-
-def _linear_slope(values: list[float]) -> float:
-    if len(values) < 2:
-        return 0.0
-    x_mean = (len(values) - 1) / 2
-    y_mean = mean(values)
-    numerator = sum((index - x_mean) * (value - y_mean) for index, value in enumerate(values))
-    denominator = sum((index - x_mean) ** 2 for index in range(len(values)))
-    return numerator / denominator if denominator else 0.0

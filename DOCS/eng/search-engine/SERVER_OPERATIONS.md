@@ -242,16 +242,19 @@ Requests carrying an Idempotency-Key fail closed with HTTP 503 when Redis is unc
 
 ## 11. Startup validation and the search time budget
 
-Configuration is loaded once when the application is created. Invalid backend names, API prefixes, IANA timezones, numeric ranges, and missing requirements for an active dependency fail startup instead of failing on the first search request. The active `postgres` backend requires a database URL, required idempotency requires a Redis host, and an active `openai` backend requires `OPENAI_API_KEY`. Credentials and connection URLs are excluded from the `Settings` representation so exception and debug output do not disclose them. Providers that are not active are not required to have credentials; `hybrid` metadata extraction without an OpenAI key continues to use its local fallback.
+Configuration is loaded once when the application is created. `APP_ENV` accepts `local`, `test`, `development`, `staging`, and `production`; aliases `dev`, `stage`, and `prod` normalize to their canonical names, while any other value fails startup. Staging and production use production database-variable precedence and require a database URL when the repository backend is `auto`. Invalid backend names, API prefixes, IANA timezones, numeric ranges, and missing requirements for an active dependency likewise fail startup instead of failing on the first search request. The active `postgres` backend requires a database URL, required idempotency requires a Redis host, and an active `openai` backend requires `OPENAI_API_KEY`. Credentials and connection URLs are excluded from the `Settings` representation so exception and debug output do not disclose them. Providers that are not active are not required to have credentials; `hybrid` metadata extraction without an OpenAI key continues to use its local fallback.
 
 Process environment variables take precedence over `.env` and profile files even when their value is explicitly empty. An empty value can therefore disable an optional inherited setting; startup still fails when that setting is required by an active backend. Configuration caches must be reset through `clear_settings_cache()` in tests or runtime setup code that intentionally changes environment inputs.
 
 A search operation has a 60-second operational budget. `OPENAI_REQUEST_TIMEOUT_SECONDS` must be from 1 through 59 seconds, `SEARCH_IDEMPOTENCY_IN_PROGRESS_TTL_SECONDS` must be at least 60 seconds, and the retry-after value must remain below the in-progress TTL. The synchronous search worker is not force-cancelled by an artificial asynchronous wrapper timeout; provider and repository operations must use bounded I/O timeouts so the worker can actually stop within the budget.
-The request deadline starts before the worker waits for a concurrency slot, so queue time is included in the 60-second budget. Each OpenAI call and PostgreSQL connection derives its timeout from the remaining budget. PostgreSQL sessions are read-only and apply a statement timeout; one source-chart candle query loads at most the configured number plus one overflow-detection row.
+The request deadline starts before the worker waits for a concurrency slot, so queue time is included in the 60-second budget. Each OpenAI call and PostgreSQL operation derives its timeout from the remaining budget. Each Python process owns one PostgreSQL connection pool for its FastAPI lifespan and shares it across repositories and readiness. The minimum pool size defaults to 1, the maximum defaults to `SEARCH_MAX_CONCURRENCY`, and acquisition defaults to 5 seconds, capped by the remaining request budget. PostgreSQL sessions are read-only and apply a statement timeout; one source-chart candle query loads at most the configured number plus one overflow-detection row.
 
 ```dotenv
 DATABASE_CONNECT_TIMEOUT_SECONDS=5
 DATABASE_STATEMENT_TIMEOUT_SECONDS=20
+DATABASE_POOL_MIN_SIZE=1
+DATABASE_POOL_MAX_SIZE=4
+DATABASE_POOL_ACQUIRE_TIMEOUT=5s
 DATABASE_MAX_SOURCE_CANDLES=3000
 SEARCH_MAX_IMAGE_BYTES=8388608
 SEARCH_MAX_IMAGE_PIXELS=12000000

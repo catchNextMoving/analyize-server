@@ -250,16 +250,19 @@ Redis가 설정되지 않았거나 연결·쓰기·`noeviction` 오류가 발생
 
 ## 11. 시작 시점 설정 검증과 검색 시간 예산
 
-설정은 애플리케이션 생성 시 한 번 읽는다. 잘못된 backend 이름, API prefix, IANA timezone, 수치 범위와 활성 의존성의 필수 설정 누락은 첫 검색 요청이 아니라 서버 시작 단계에서 실패한다. 활성 `postgres` backend에는 database URL이 필요하고, 멱등성 필수 모드에는 Redis host가 필요하며, 활성 `openai` backend에는 `OPENAI_API_KEY`가 필요하다. 예외 및 디버그 출력에 값이 노출되지 않도록 접속 URL과 자격 증명은 `Settings` 표현에서 제외한다. 활성화되지 않은 provider에는 자격 증명을 요구하지 않으며, OpenAI key가 없는 `hybrid` metadata 추출은 기존 local fallback을 계속 사용한다.
+설정은 애플리케이션 생성 시 한 번 읽는다. `APP_ENV`는 `local`, `test`, `development`, `staging`, `production`을 허용하며 `dev`, `stage`, `prod`는 각각 정식 이름으로 정규화하고 그 외 값은 시작 시 거절한다. staging과 production은 production DB 변수 우선순위를 사용하며 repository backend가 `auto`이면 database URL을 필수로 요구한다. 잘못된 backend 이름, API prefix, IANA timezone, 수치 범위와 활성 의존성의 필수 설정 누락도 첫 검색 요청이 아니라 서버 시작 단계에서 실패한다. 활성 `postgres` backend에는 database URL이 필요하고, 멱등성 필수 모드에는 Redis host가 필요하며, 활성 `openai` backend에는 `OPENAI_API_KEY`가 필요하다. 예외 및 디버그 출력에 값이 노출되지 않도록 접속 URL과 자격 증명은 `Settings` 표현에서 제외한다. 활성화되지 않은 provider에는 자격 증명을 요구하지 않으며, OpenAI key가 없는 `hybrid` metadata 추출은 기존 local fallback을 계속 사용한다.
 
 프로세스 환경 변수는 값이 명시적인 빈 문자열이어도 `.env`와 profile 파일보다 우선한다. 따라서 빈 값으로 상속된 선택 설정을 비활성화할 수 있지만, 활성 backend의 필수 설정이라면 시작 단계에서 실패한다. 테스트나 런타임 준비 코드가 의도적으로 환경 입력을 바꿀 때는 `clear_settings_cache()`로 설정 캐시를 초기화한다.
 
 검색 작업의 운영 시간 예산은 60초다. `OPENAI_REQUEST_TIMEOUT_SECONDS`는 1초 이상 59초 이하, `SEARCH_IDEMPOTENCY_IN_PROGRESS_TTL_SECONDS`는 60초 이상이어야 하고, retry-after 값은 in-progress TTL보다 작아야 한다. 동기 검색 worker는 실제 작업을 중단하지 못하는 인위적인 비동기 wrapper timeout으로 강제 취소하지 않는다. worker가 시간 예산 안에 실제로 종료될 수 있도록 provider와 repository 작업에는 제한된 I/O timeout을 사용해야 한다.
-요청 deadline은 worker가 동시성 slot을 기다리기 전에 시작하므로 queue 대기시간도 60초 예산에 포함한다. 각 OpenAI 호출과 PostgreSQL 연결은 남은 예산을 기준으로 timeout을 계산한다. PostgreSQL session은 읽기 전용이며 statement timeout을 적용하고, 원본 차트 candle 조회는 설정 상한에 overflow 판정용 1행을 더한 수까지만 읽는다.
+요청 deadline은 worker가 동시성 slot을 기다리기 전에 시작하므로 queue 대기시간도 60초 예산에 포함한다. 각 OpenAI 호출과 PostgreSQL 작업은 남은 예산을 기준으로 timeout을 계산한다. 각 Python 프로세스는 FastAPI lifespan 동안 PostgreSQL connection pool 하나를 소유하고 repository와 readiness가 함께 사용한다. pool 최소 크기 기본값은 1, 최대 크기는 `SEARCH_MAX_CONCURRENCY`, 획득 timeout은 5초이며 요청 잔여 시간보다 길게 기다리지 않는다. PostgreSQL session은 읽기 전용이며 statement timeout을 적용하고, 원본 차트 candle 조회는 설정 상한에 overflow 판정용 1행을 더한 수까지만 읽는다.
 
 ```dotenv
 DATABASE_CONNECT_TIMEOUT_SECONDS=5
 DATABASE_STATEMENT_TIMEOUT_SECONDS=20
+DATABASE_POOL_MIN_SIZE=1
+DATABASE_POOL_MAX_SIZE=4
+DATABASE_POOL_ACQUIRE_TIMEOUT=5s
 DATABASE_MAX_SOURCE_CANDLES=3000
 SEARCH_MAX_IMAGE_BYTES=8388608
 SEARCH_MAX_IMAGE_PIXELS=12000000

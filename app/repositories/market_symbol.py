@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Protocol
 
 from app.domain.market_policy import QUOTE_ASSET_PRIORITY
 from app.repositories.postgres import PostgresConnectionFactory
@@ -15,15 +15,13 @@ class MarketSymbol:
     status: str | None = None
 
 
-class MarketSymbolRepository:
-    def find_by_symbol(self, symbol: str) -> list[MarketSymbol]:
-        raise NotImplementedError
+class MarketSymbolRepository(Protocol):
+    def find_by_symbol(self, symbol: str) -> list[MarketSymbol]: ...
 
-    def find_by_base_asset(self, base_asset: str) -> list[MarketSymbol]:
-        raise NotImplementedError
+    def find_by_base_asset(self, base_asset: str) -> list[MarketSymbol]: ...
 
 
-class InMemoryMarketSymbolRepository(MarketSymbolRepository):
+class InMemoryMarketSymbolRepository:
     def __init__(self, symbols: list[MarketSymbol] | None = None) -> None:
         self.symbols = symbols or [
             MarketSymbol(
@@ -69,7 +67,7 @@ class InMemoryMarketSymbolRepository(MarketSymbolRepository):
         return [market_symbol for market_symbol in self.symbols if (market_symbol.base_asset or "").upper() == normalized]
 
 
-class PostgresMarketSymbolRepository(MarketSymbolRepository):
+class PostgresMarketSymbolRepository:
     def __init__(self, connection_factory: PostgresConnectionFactory) -> None:
         self.connection_factory = connection_factory
         self._columns: set[str] | None = None

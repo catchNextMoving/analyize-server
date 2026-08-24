@@ -91,6 +91,8 @@ class QueryPreparationService:
                     interval=metadata.interval,
                     start_time=metadata.date_range.start_time,
                     end_time=metadata.date_range.end_time,
+                    exchange=market_symbol.exchange if market_symbol else None,
+                    market_type=market_symbol.market_type if market_symbol else None,
                 )
             except RepositoryError:
                 return AnalysisSearchResponse(

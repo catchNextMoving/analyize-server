@@ -97,7 +97,16 @@ def test_window_size_above_144_is_rejected(monkeypatch) -> None:
 
 def test_external_chart_image_search_does_not_require_crypto_metadata() -> None:
     class ForbiddenMarketDataRepository(MarketDataRepository):
-        def get_candles(self, symbol, interval, start_time, end_time):
+        def get_candles(
+            self,
+            symbol,
+            interval,
+            start_time,
+            end_time,
+            *,
+            exchange=None,
+            market_type=None,
+        ):
             raise AssertionError("external image-only queries must not look up source OHLCV")
 
     class FixtureImageShapeExtractor(ImageShapeExtractor):
@@ -671,7 +680,16 @@ def test_integrated_scope_validation_skips_query_preparation() -> None:
             )
 
     class UnexpectedMarketDataRepository(MarketDataRepository):
-        def get_candles(self, symbol, interval, start_time, end_time):
+        def get_candles(
+            self,
+            symbol,
+            interval,
+            start_time,
+            end_time,
+            *,
+            exchange=None,
+            market_type=None,
+        ):
             raise AssertionError("scope validation must run before market-data lookup")
 
     class UnexpectedImageShapeExtractor(ImageShapeExtractor):
@@ -717,7 +735,16 @@ def test_input_pattern_scope_validation_skips_query_preparation() -> None:
             )
 
     class UnexpectedMarketDataRepository(MarketDataRepository):
-        def get_candles(self, symbol, interval, start_time, end_time):
+        def get_candles(
+            self,
+            symbol,
+            interval,
+            start_time,
+            end_time,
+            *,
+            exchange=None,
+            market_type=None,
+        ):
             raise AssertionError("scope validation must run before market-data lookup")
 
     class UnexpectedImageShapeExtractor(ImageShapeExtractor):
@@ -1297,6 +1324,30 @@ def test_search_results_rejects_incompatible_feature_version() -> None:
 
 
 def test_search_results_uses_search_context_source_and_reloads_query_candles() -> None:
+    class SpyMarketDataRepository(InMemoryMarketDataRepository):
+        def __init__(self) -> None:
+            self.identities = []
+
+        def get_candles(
+            self,
+            symbol,
+            interval,
+            start_time,
+            end_time,
+            *,
+            exchange=None,
+            market_type=None,
+        ):
+            self.identities.append((symbol, exchange, market_type))
+            return super().get_candles(
+                symbol,
+                interval,
+                start_time,
+                end_time,
+                exchange=exchange,
+                market_type=market_type,
+            )
+
     class SpyRankingService(RankingService):
         def __init__(self) -> None:
             self.query_candle_count = 0
@@ -1308,7 +1359,11 @@ def test_search_results_uses_search_context_source_and_reloads_query_candles() -
             return super().rerank(query_candles, candidates, weights, query_source, query_feature)
 
     ranking_service = SpyRankingService()
-    service = AnalysisService(ranking_service=ranking_service)
+    market_data = SpyMarketDataRepository()
+    service = AnalysisService(
+        market_data=market_data,
+        ranking_service=ranking_service,
+    )
     input_response = service.extract_input_pattern(
         AnalysisSearchRequest.model_validate(
             {
@@ -1348,6 +1403,10 @@ def test_search_results_uses_search_context_source_and_reloads_query_candles() -
     assert result_response.status == "ok"
     assert ranking_service.query_source == "db_ohlcv"
     assert ranking_service.query_candle_count == 48
+    assert market_data.identities == [
+        ("BTCUSDT", "BINANCE", "USD_M_FUTURES"),
+        ("BTCUSDT", "BINANCE", "USD_M_FUTURES"),
+    ]
 
 
 def test_multipart_search_compatibility_includes_progressive_snapshot(monkeypatch) -> None:
@@ -1655,7 +1714,16 @@ def _multipart_body(
 
 def test_db_miss_can_fallback_to_image_extracted_candles() -> None:
     class EmptyMarketDataRepository(MarketDataRepository):
-        def get_candles(self, symbol, interval, start_time, end_time):
+        def get_candles(
+            self,
+            symbol,
+            interval,
+            start_time,
+            end_time,
+            *,
+            exchange=None,
+            market_type=None,
+        ):
             return []
 
     class FixtureImageCandleExtractor(ImageCandleExtractor):
@@ -1713,7 +1781,16 @@ def test_db_miss_can_fallback_to_image_extracted_candles() -> None:
 
 def test_typed_market_data_failure_returns_structured_failed_response() -> None:
     class LimitedMarketDataRepository(MarketDataRepository):
-        def get_candles(self, symbol, interval, start_time, end_time):
+        def get_candles(
+            self,
+            symbol,
+            interval,
+            start_time,
+            end_time,
+            *,
+            exchange=None,
+            market_type=None,
+        ):
             raise RepositoryResultLimitExceeded("source candle limit exceeded")
 
     service = AnalysisService(market_data=LimitedMarketDataRepository())
@@ -1743,7 +1820,16 @@ def test_typed_market_data_failure_returns_structured_failed_response() -> None:
 
 def test_unexpected_market_data_error_is_not_swallowed() -> None:
     class BrokenMarketDataRepository(MarketDataRepository):
-        def get_candles(self, symbol, interval, start_time, end_time):
+        def get_candles(
+            self,
+            symbol,
+            interval,
+            start_time,
+            end_time,
+            *,
+            exchange=None,
+            market_type=None,
+        ):
             raise RuntimeError("programming bug")
 
     service = AnalysisService(market_data=BrokenMarketDataRepository())
@@ -1770,7 +1856,16 @@ def test_unexpected_market_data_error_is_not_swallowed() -> None:
 
 def test_db_miss_can_use_image_shape_points_without_fake_ohlcv() -> None:
     class EmptyMarketDataRepository(MarketDataRepository):
-        def get_candles(self, symbol, interval, start_time, end_time):
+        def get_candles(
+            self,
+            symbol,
+            interval,
+            start_time,
+            end_time,
+            *,
+            exchange=None,
+            market_type=None,
+        ):
             return []
 
     class FixtureImageShapeExtractor(ImageShapeExtractor):
@@ -1836,7 +1931,16 @@ def test_db_miss_can_use_image_shape_points_without_fake_ohlcv() -> None:
 
 def test_typed_market_data_failure_returns_structured_failed_response() -> None:
     class LimitedMarketDataRepository(MarketDataRepository):
-        def get_candles(self, symbol, interval, start_time, end_time):
+        def get_candles(
+            self,
+            symbol,
+            interval,
+            start_time,
+            end_time,
+            *,
+            exchange=None,
+            market_type=None,
+        ):
             raise RepositoryResultLimitExceeded("source candle limit exceeded")
 
     service = AnalysisService(market_data=LimitedMarketDataRepository())
@@ -1866,7 +1970,16 @@ def test_typed_market_data_failure_returns_structured_failed_response() -> None:
 
 def test_unexpected_market_data_error_is_not_swallowed() -> None:
     class BrokenMarketDataRepository(MarketDataRepository):
-        def get_candles(self, symbol, interval, start_time, end_time):
+        def get_candles(
+            self,
+            symbol,
+            interval,
+            start_time,
+            end_time,
+            *,
+            exchange=None,
+            market_type=None,
+        ):
             raise RuntimeError("programming bug")
 
     service = AnalysisService(market_data=BrokenMarketDataRepository())
@@ -1893,7 +2006,16 @@ def test_unexpected_market_data_error_is_not_swallowed() -> None:
 
 def test_image_shape_fallback_auto_selects_window_when_request_omits_window_size() -> None:
     class EmptyMarketDataRepository(MarketDataRepository):
-        def get_candles(self, symbol, interval, start_time, end_time):
+        def get_candles(
+            self,
+            symbol,
+            interval,
+            start_time,
+            end_time,
+            *,
+            exchange=None,
+            market_type=None,
+        ):
             return []
 
     class FixtureImageShapeExtractor(ImageShapeExtractor):
@@ -1958,7 +2080,16 @@ def test_image_shape_fallback_auto_selects_window_when_request_omits_window_size
 
 def test_partial_db_coverage_falls_back_to_image_shape_points() -> None:
     class PartialMarketDataRepository(MarketDataRepository):
-        def get_candles(self, symbol, interval, start_time, end_time):
+        def get_candles(
+            self,
+            symbol,
+            interval,
+            start_time,
+            end_time,
+            *,
+            exchange=None,
+            market_type=None,
+        ):
             return build_fixture_candles(
                 symbol="GUAUSDT",
                 interval=CandleInterval.ONE_DAY,
@@ -2024,7 +2155,16 @@ def test_partial_db_coverage_falls_back_to_image_shape_points() -> None:
 
 def test_db_coverage_at_threshold_patches_large_tail_from_image() -> None:
     class RecentLagMarketDataRepository(MarketDataRepository):
-        def get_candles(self, symbol, interval, start_time, end_time):
+        def get_candles(
+            self,
+            symbol,
+            interval,
+            start_time,
+            end_time,
+            *,
+            exchange=None,
+            market_type=None,
+        ):
             return build_fixture_candles(
                 symbol="BTCUSDT",
                 interval=CandleInterval.ONE_HOUR,
@@ -2095,7 +2235,16 @@ def test_db_coverage_at_threshold_patches_large_tail_from_image() -> None:
 
 def test_recent_tail_patch_failure_does_not_full_image_fallback() -> None:
     class RecentLagMarketDataRepository(MarketDataRepository):
-        def get_candles(self, symbol, interval, start_time, end_time):
+        def get_candles(
+            self,
+            symbol,
+            interval,
+            start_time,
+            end_time,
+            *,
+            exchange=None,
+            market_type=None,
+        ):
             return build_fixture_candles(
                 symbol="BTCUSDT",
                 interval=CandleInterval.ONE_HOUR,
@@ -2194,7 +2343,16 @@ def test_multipart_search_rejects_image_above_configured_limit(monkeypatch) -> N
 
 def test_low_quality_image_shape_requires_replacement_image() -> None:
     class EmptyMarketDataRepository(MarketDataRepository):
-        def get_candles(self, symbol, interval, start_time, end_time):
+        def get_candles(
+            self,
+            symbol,
+            interval,
+            start_time,
+            end_time,
+            *,
+            exchange=None,
+            market_type=None,
+        ):
             return []
 
     class LowQualityImageShapeExtractor(ImageShapeExtractor):

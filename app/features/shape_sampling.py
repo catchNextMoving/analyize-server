@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 
 from app.domain.models import CandleFeaturePoint
+from app.domain.numeric import clamp
 from app.features.candle_detection import prepare_color_candle_detection
 from app.features.candle_masks import (
     RawDetectedCandlePoint,
@@ -132,7 +133,7 @@ def extract_binned_candle_points(
                 body_top=body_top,
                 body_bottom=body_bottom,
                 body_ys=body_ys,
-                vertical_span=_clamp(
+                vertical_span=clamp(
                     total_range / max(1, crop_height - 1),
                     0.0,
                     1.0,
@@ -178,7 +179,7 @@ def extract_binned_candle_points(
         if point.point.upper_wick_ratio > 0.02
         or point.point.lower_wick_ratio > 0.02
     )
-    shape_points = _bucket_positioned_feature_points(
+    shape_points = bucket_positioned_feature_points(
         detected_points,
         target_window_size,
     )
@@ -217,13 +218,13 @@ def _detected_point_from_raw(
             price_level=float(
                 1.0 - (close_y / max(1, crop_height - 1))
             ),
-            signed_body_ratio=_clamp(signed_body_ratio, -1.0, 1.0),
-            upper_wick_ratio=_clamp(
+            signed_body_ratio=clamp(signed_body_ratio, -1.0, 1.0),
+            upper_wick_ratio=clamp(
                 (raw_point.body_top - raw_point.wick_top) / total_range,
                 0.0,
                 1.0,
             ),
-            lower_wick_ratio=_clamp(
+            lower_wick_ratio=clamp(
                 (raw_point.wick_bottom - raw_point.body_bottom) / total_range,
                 0.0,
                 1.0,
@@ -347,7 +348,7 @@ def _smooth_isolated_shape_noise(
     return smoothed
 
 
-def _bucket_positioned_feature_points(
+def bucket_positioned_feature_points(
     positioned_points: list[DetectedCandlePoint],
     target_window_size: int,
 ) -> list[ImageShapePoint]:
@@ -388,7 +389,7 @@ def _choose_bucket_point(
     bucket_points: list[ImageShapePoint],
     previous_point: ImageShapePoint | None,
 ) -> ImageShapePoint:
-    bucket_points = _remove_isolated_bucket_price_outlier(bucket_points)
+    bucket_points = remove_isolated_bucket_price_outlier(bucket_points)
     prices = [point.price_level for point in bucket_points]
     vertical_spans = [point.vertical_span for point in bucket_points]
     price_spread = max(prices) - min(prices)
@@ -430,7 +431,7 @@ def _choose_bucket_point(
     return _mean_shape_point(bucket_points)
 
 
-def _remove_isolated_bucket_price_outlier(
+def remove_isolated_bucket_price_outlier(
     points: list[ImageShapePoint],
 ) -> list[ImageShapePoint]:
     """Remove a lone close-price detection when the other samples agree."""
@@ -576,15 +577,13 @@ def _lerp(left: float, right: float, ratio: float) -> float:
     return left + (right - left) * ratio
 
 
-def _clamp(value: float, lower: float, upper: float) -> float:
-    return max(lower, min(upper, value))
-
-
 __all__ = [
     "DetectedCandlePoint",
     "ImageShapePoint",
     "ShapePointExtraction",
+    "bucket_positioned_feature_points",
     "extract_binned_candle_points",
     "normalize_shape_price_levels",
+    "remove_isolated_bucket_price_outlier",
     "with_normalized_feature_points",
 ]

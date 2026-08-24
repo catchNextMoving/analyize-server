@@ -170,6 +170,44 @@ def test_settings_requires_database_url_for_production_auto_backend() -> None:
 
 
 @pytest.mark.parametrize(
+    ("value", "canonical"),
+    [
+        ("local", "local"),
+        ("test", "test"),
+        ("dev", "development"),
+        ("development", "development"),
+        ("stage", "staging"),
+        ("staging", "staging"),
+        ("prod", "production"),
+        ("production", "production"),
+    ],
+)
+def test_settings_normalizes_supported_app_environments(
+    value: str,
+    canonical: str,
+) -> None:
+    database_url = (
+        "postgresql://localhost/search"
+        if canonical in {"staging", "production"}
+        else None
+    )
+
+    settings = Settings(app_env=value, database_url=database_url)
+
+    assert settings.app_env == canonical
+
+
+def test_settings_rejects_unknown_app_environment() -> None:
+    with pytest.raises(ValueError, match="APP_ENV must be one of"):
+        Settings(app_env="prodution")
+
+
+def test_staging_auto_backend_requires_database_url() -> None:
+    with pytest.raises(ValueError, match="DATABASE_URL"):
+        Settings(app_env="stage", search_repository_backend="auto")
+
+
+@pytest.mark.parametrize(
     "backend_field",
     ["metadata_extractor_backend", "search_intent_resolver_backend"],
 )
@@ -253,6 +291,35 @@ def test_database_io_limits_use_environment(monkeypatch) -> None:
 
     assert settings.database_statement_timeout_seconds == 15
     assert settings.database_max_source_candles == 500
+
+
+def test_database_pool_defaults_follow_search_concurrency(monkeypatch) -> None:
+    monkeypatch.setenv("SEARCH_MAX_CONCURRENCY", "7")
+
+    settings = get_settings()
+
+    assert settings.database_pool_min_size == 1
+    assert settings.database_pool_max_size == 7
+    assert settings.database_pool_acquire_timeout_seconds == 5.0
+
+
+def test_database_pool_settings_use_environment(monkeypatch) -> None:
+    monkeypatch.setenv("DATABASE_POOL_MIN_SIZE", "2")
+    monkeypatch.setenv("DATABASE_POOL_MAX_SIZE", "8")
+    monkeypatch.setenv("DATABASE_POOL_ACQUIRE_TIMEOUT", "750ms")
+
+    settings = get_settings()
+
+    assert settings.database_pool_min_size == 2
+    assert settings.database_pool_max_size == 8
+    assert settings.database_pool_acquire_timeout_seconds == 0.75
+
+
+def test_database_pool_settings_reject_invalid_bounds() -> None:
+    with pytest.raises(ValueError, match="DATABASE_POOL_MAX_SIZE"):
+        Settings(database_pool_min_size=3, database_pool_max_size=2)
+    with pytest.raises(ValueError, match="DATABASE_POOL_ACQUIRE_TIMEOUT"):
+        Settings(database_pool_acquire_timeout_seconds=60)
 
 
 def test_database_io_limits_must_fit_search_contract() -> None:

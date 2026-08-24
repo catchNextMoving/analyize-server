@@ -123,7 +123,7 @@ Structured metadata may be provided by Spring when already known:
 Request field rules:
 
 ```text
-request_id       required
+request_id       required, trimmed non-empty string
 search_profile   required for search; MVP supports fixed_window only
 distance_metric  MVP supports l2 only; cosine returns invalid_request
 window_size      optional; supported values are 12, 24, 48, 72, 96, 120, 144

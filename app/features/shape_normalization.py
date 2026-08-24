@@ -1,4 +1,5 @@
 from app.domain.models import CandleFeaturePoint
+from app.domain.numeric import clamp
 
 
 _IMAGE_PRICE_CURVE_EXPONENT = 0.58
@@ -86,7 +87,7 @@ def normalize_feature_price_levels(
 
 
 def image_price_level(price_level: float) -> float:
-    return _clamp(price_level, 0.0, 1.0) ** _IMAGE_PRICE_CURVE_EXPONENT
+    return clamp(price_level, 0.0, 1.0) ** _IMAGE_PRICE_CURVE_EXPONENT
 
 
 def _interpolate_feature_point(
@@ -104,7 +105,3 @@ def _interpolate_feature_point(
 
 def _lerp(left: float, right: float, ratio: float) -> float:
     return left + (right - left) * ratio
-
-
-def _clamp(value: float, lower: float, upper: float) -> float:
-    return max(lower, min(upper, value))

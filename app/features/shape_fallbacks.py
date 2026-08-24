@@ -1,4 +1,5 @@
 from app.domain.models import CandleFeaturePoint
+from app.domain.numeric import clamp
 from app.features.candle_detection import sparse_monochrome_foreground
 from app.features.candle_masks import (
     clean_monochrome_component_mask,
@@ -155,13 +156,13 @@ def _colored_feature_point(
         signed_body_ratio *= -1
     return CandleFeaturePoint(
         price_level=float(1.0 - (close_y / max(1, height - 1))),
-        signed_body_ratio=_clamp(signed_body_ratio, -1.0, 1.0),
-        upper_wick_ratio=_clamp(
+        signed_body_ratio=clamp(signed_body_ratio, -1.0, 1.0),
+        upper_wick_ratio=clamp(
             (body_top - wick_top) / total_range,
             0.0,
             1.0,
         ),
-        lower_wick_ratio=_clamp(
+        lower_wick_ratio=clamp(
             (wick_bottom - body_bottom) / total_range,
             0.0,
             1.0,
@@ -294,17 +295,17 @@ def _monochrome_feature_points(
         raw_points.append(
             CandleFeaturePoint(
                 price_level=float(price_level),
-                signed_body_ratio=_clamp(
+                signed_body_ratio=clamp(
                     inferred_sign * ((body_bottom - body_top) / total_range),
                     -1.0,
                     1.0,
                 ),
-                upper_wick_ratio=_clamp(
+                upper_wick_ratio=clamp(
                     (body_top - wick_top) / total_range,
                     0.0,
                     1.0,
                 ),
-                lower_wick_ratio=_clamp(
+                lower_wick_ratio=clamp(
                     (wick_bottom - body_bottom) / total_range,
                     0.0,
                     1.0,
@@ -343,10 +344,6 @@ def _merge_body(
     x2 = max(left[0] + left[2], right[0] + right[2])
     y2 = max(left[1] + left[3], right[1] + right[3])
     return x1, y1, x2 - x1, y2 - y1, left[4]
-
-
-def _clamp(value: float, lower: float, upper: float) -> float:
-    return max(lower, min(upper, value))
 
 
 __all__ = [

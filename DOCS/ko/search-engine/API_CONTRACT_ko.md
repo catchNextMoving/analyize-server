@@ -123,7 +123,7 @@ Spring이 이미 알고 있는 metadata는 명시해서 보낼 수 있다.
 Request field 규칙:
 
 ```text
-request_id       필수
+request_id       필수, 앞뒤 공백 제거 후 비어 있지 않은 문자열
 search_profile   검색 시 필수; MVP는 fixed_window만 지원
 distance_metric  MVP는 l2만 지원; cosine은 invalid_request 반환
 window_size      선택값; 지원 값은 12, 24, 48, 72, 96, 120, 144

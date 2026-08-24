@@ -10,6 +10,7 @@ from app.domain.enums import (
 )
 from app.domain.listings import listing_id_for_market, product_form_for_instrument_type
 from app.domain.models import CONTEXT_SCHEMA_VERSION
+from app.domain.numeric import clamp
 from app.features.chart_metadata import ExtractedChartMetadata
 from app.schemas.analysis import (
     AnalysisSearchRequest,
@@ -259,7 +260,7 @@ def _input_pattern_confidence(
     source: QuerySourceType,
 ) -> float:
     if metadata.confidence is not None:
-        return round(_clamp(float(metadata.confidence), 0.0, 1.0), 6)
+        return round(clamp(float(metadata.confidence), 0.0, 1.0), 6)
     if source == QuerySourceType.DB_OHLCV:
         return 1.0
     if source == QuerySourceType.DB_OHLCV_WITH_IMAGE_TAIL:
@@ -392,7 +393,3 @@ def _market_type_slug(market_type: str) -> str:
         "COIN_M_FUTURES": "coin_futures",
         "SPOT": "spot",
     }.get(market_type.upper(), market_type.lower())
-
-
-def _clamp(value: float, lower: float, upper: float) -> float:
-    return max(lower, min(upper, value))

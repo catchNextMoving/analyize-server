@@ -10,6 +10,7 @@ from app.clients.openai_client import OpenAIClient
 from app.core.concurrency import SearchTaskRunner
 from app.core.config import Settings, get_settings
 from app.repositories.idempotency import RedisIdempotencyStore
+from app.repositories.postgres import PostgresConnectionFactory
 from app.repositories.redis import RedisClient
 from app.services.analysis_service import create_analysis_service
 
@@ -18,17 +19,22 @@ from app.services.analysis_service import create_analysis_service
 async def _lifespan(app: FastAPI):
     redis_client = app.state.search_idempotency_redis_client
     openai_client = app.state.openai_client
-    if redis_client is not None:
-        redis_client.open()
-    if openai_client is not None:
-        openai_client.open()
+    postgres_connection_factory = app.state.postgres_connection_factory
     try:
+        if postgres_connection_factory is not None:
+            postgres_connection_factory.open()
+        if redis_client is not None:
+            redis_client.open()
+        if openai_client is not None:
+            openai_client.open()
         yield
     finally:
         if openai_client is not None:
             openai_client.close()
         if redis_client is not None:
             redis_client.close()
+        if postgres_connection_factory is not None:
+            postgres_connection_factory.close()
 
 
 def _uses_openai(settings: Settings) -> bool:
@@ -38,6 +44,13 @@ def _uses_openai(settings: Settings) -> bool:
             settings.metadata_extractor_backend in {"hybrid", "openai"}
             or settings.search_intent_resolver_backend == "openai"
         )
+    )
+
+
+def _uses_postgres(settings: Settings) -> bool:
+    return settings.search_repository_backend == "postgres" or (
+        settings.search_repository_backend == "auto"
+        and settings.database_url is not None
     )
 
 
@@ -53,6 +66,9 @@ def create_app() -> FastAPI:
     )
     app.state.search_task_runner = SearchTaskRunner(settings.search_max_concurrency)
     app.state.settings = settings
+    app.state.postgres_connection_factory = None
+    if _uses_postgres(settings):
+        app.state.postgres_connection_factory = PostgresConnectionFactory(settings)
     app.state.openai_client = None
     if _uses_openai(settings):
         assert settings.openai_api_key is not None
@@ -63,6 +79,7 @@ def create_app() -> FastAPI:
     app.state.analysis_service = create_analysis_service(
         settings,
         openai_client=app.state.openai_client,
+        postgres_connection_factory=app.state.postgres_connection_factory,
     )
     app.state.search_idempotency_redis_client = None
     app.state.search_idempotency_store = None

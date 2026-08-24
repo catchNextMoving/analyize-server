@@ -59,6 +59,12 @@ def test_source_chart_accepts_spring_alias_and_python_field_name() -> None:
     assert "sourceChart" in spring_request.model_dump(mode="json", by_alias=True)
 
 
+@pytest.mark.parametrize("request_id", ["", "   "])
+def test_request_contract_rejects_blank_request_id(request_id: str) -> None:
+    with pytest.raises(ValidationError, match="string_too_short"):
+        AnalysisSearchRequest(request_id=request_id)
+
+
 def test_date_range_requires_timezone_orders_values_and_normalizes_to_utc() -> None:
     with pytest.raises(ValidationError, match="timezone offset"):
         DateRange(

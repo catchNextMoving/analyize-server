@@ -8,6 +8,7 @@ from app.domain.models import (
     Candle,
     WindowFeature,
 )
+from app.domain.numeric import clamp, linear_slope
 from app.features.candle_window import build_candle_window_feature, resample_series
 from app.schemas.analysis import (
     CandidateListing,
@@ -94,7 +95,7 @@ class RankingService:
         final_score = weighted_sum / total_weight if total_weight else 0.0
 
         scores = ResultScores(
-            total=round(_clamp(final_score, 0.0, 1.0), 6),
+            total=round(clamp(final_score, 0.0, 1.0), 6),
             price_shape=round(price_shape, 6),
             candle_shape=round(candle_shape, 6),
             wick=round(wick, 6),
@@ -233,7 +234,13 @@ def _volume_pattern_similarity(
             (_series_similarity(query_volumes, candidate_volumes), 0.45),
             (_series_similarity(_deltas(query_volumes), _deltas(candidate_volumes)), 0.25),
             (_scalar_similarity(_spike_ratio(query_volumes), _spike_ratio(candidate_volumes)), 0.20),
-            (_scalar_similarity(_linear_slope(query_volumes), _linear_slope(candidate_volumes)), 0.10),
+            (
+                _scalar_similarity(
+                    linear_slope(query_volumes),
+                    linear_slope(candidate_volumes),
+                ),
+                0.10,
+            ),
         ]
     )
 
@@ -331,24 +338,10 @@ def _spike_ratio(values: list[float]) -> float:
     return max(values) / baseline
 
 
-def _linear_slope(values: list[float]) -> float:
-    if len(values) < 2:
-        return 0.0
-    x_mean = (len(values) - 1) / 2
-    y_mean = mean(values)
-    numerator = sum((index - x_mean) * (value - y_mean) for index, value in enumerate(values))
-    denominator = sum((index - x_mean) ** 2 for index in range(len(values)))
-    return numerator / denominator if denominator else 0.0
-
-
 def _weighted_average(items: list[tuple[float, float]]) -> float:
-    weighted_sum = sum(_clamp(value, 0.0, 1.0) * weight for value, weight in items)
+    weighted_sum = sum(clamp(value, 0.0, 1.0) * weight for value, weight in items)
     total_weight = sum(weight for _value, weight in items)
     return weighted_sum / total_weight if total_weight else 0.0
-
-
-def _clamp(value: float, lower: float, upper: float) -> float:
-    return max(lower, min(upper, value))
 
 
 def _effective_weights(weights: RerankWeights, query_source: QuerySourceType) -> RerankWeights:

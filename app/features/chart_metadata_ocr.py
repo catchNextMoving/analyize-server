@@ -13,6 +13,7 @@ from app.domain.enums import CandleInterval, ProductForm, WarningCode
 from app.domain.intervals import interval_duration
 from app.features.chart_metadata import ChartMetadataExtractor, ExtractedChartMetadata
 from app.features.image_candle_count import (
+    ImageCandlePreprocessing,
     estimate_candle_count,
     estimate_visible_candle_x_range,
 )
@@ -265,7 +266,13 @@ def _extract_local_chart_metadata(
     symbol = symbol_candidates[0].text.upper() if symbol_candidates else None
     interval = _parse_interval(interval_candidates[0].text) if interval_candidates else None
     time_ticks = _visible_time_ticks(ocr_candidates, image.shape[0], default_timezone)
-    candle_x_range = estimate_visible_candle_x_range(cv2, np, image)
+    preprocessing = ImageCandlePreprocessing(cv2, np, image)
+    candle_x_range = estimate_visible_candle_x_range(
+        cv2,
+        np,
+        image,
+        preprocessing=preprocessing,
+    )
     last_candle_x = candle_x_range[1] if candle_x_range is not None else None
     date_range = _infer_visible_date_range(
         time_ticks,
@@ -274,7 +281,12 @@ def _extract_local_chart_metadata(
         last_candle_x=last_candle_x,
     )
     if interval is None and date_range is not None and symbol is not None:
-        candle_count_estimate = estimate_candle_count(cv2, np, image)
+        candle_count_estimate = estimate_candle_count(
+            cv2,
+            np,
+            image,
+            preprocessing=preprocessing,
+        )
         interval = _infer_interval_from_date_range_and_candle_count(date_range, candle_count_estimate)
         if interval is not None:
             date_range = _infer_visible_date_range(

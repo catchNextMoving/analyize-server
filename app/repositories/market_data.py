@@ -1,5 +1,5 @@
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Protocol
 
 from app.domain.enums import CandleInterval
 from app.domain.intervals import interval_duration
@@ -8,18 +8,20 @@ from app.external_io import RepositoryResultLimitExceeded
 from app.repositories.postgres import PostgresConnectionFactory
 
 
-class MarketDataRepository:
+class MarketDataRepository(Protocol):
     def get_candles(
         self,
         symbol: str,
         interval: CandleInterval,
         start_time: datetime,
         end_time: datetime,
-    ) -> list[Candle]:
-        raise NotImplementedError
+        *,
+        exchange: str | None = None,
+        market_type: str | None = None,
+    ) -> list[Candle]: ...
 
 
-class InMemoryMarketDataRepository(MarketDataRepository):
+class InMemoryMarketDataRepository:
     """Development adapter used until the read-only market database is wired."""
 
     def get_candles(
@@ -28,7 +30,11 @@ class InMemoryMarketDataRepository(MarketDataRepository):
         interval: CandleInterval,
         start_time: datetime,
         end_time: datetime,
+        *,
+        exchange: str | None = None,
+        market_type: str | None = None,
     ) -> list[Candle]:
+        del exchange, market_type
         if symbol.upper() not in {"BTCUSDT", "ETHUSDT"}:
             return []
         if end_time <= start_time:
@@ -97,7 +103,7 @@ def build_fixture_candles(
     return candles
 
 
-class PostgresMarketDataRepository(MarketDataRepository):
+class PostgresMarketDataRepository:
     def __init__(self, connection_factory: PostgresConnectionFactory) -> None:
         self.connection_factory = connection_factory
 
@@ -107,7 +113,12 @@ class PostgresMarketDataRepository(MarketDataRepository):
         interval: CandleInterval,
         start_time: datetime,
         end_time: datetime,
+        *,
+        exchange: str | None = None,
+        market_type: str | None = None,
     ) -> list[Candle]:
+        if not exchange or not market_type:
+            return []
         with self.connection_factory.connect() as connection:
             rows = connection.execute(
                 """
@@ -116,14 +127,16 @@ class PostgresMarketDataRepository(MarketDataRepository):
                     from market_symbol
                     where upper(symbol) = upper(%s)
                       and status in ('TRADING', 'UNKNOWN')
-                    order by
-                        case market_type
-                            when 'USD_M_FUTURES' then 0
-                            when 'SPOT' then 1
-                            when 'COIN_M_FUTURES' then 2
-                            else 3
-                        end,
-                        id
+                      and upper(coalesce(to_jsonb(market_symbol) ->> 'market_type', '')) = upper(%s)
+                      and upper(coalesce(
+                            to_jsonb(market_symbol) ->> 'exchange',
+                            to_jsonb(market_symbol) ->> 'exchange_code',
+                            to_jsonb(market_symbol) ->> 'exchange_name',
+                            to_jsonb(market_symbol) ->> 'venue',
+                            to_jsonb(market_symbol) ->> 'data_provider',
+                            ''
+                      )) = upper(%s)
+                    order by id
                     limit 1
                 )
                 select
@@ -145,6 +158,8 @@ class PostgresMarketDataRepository(MarketDataRepository):
                 """,
                 (
                     symbol,
+                    market_type,
+                    exchange,
                     interval.value,
                     start_time,
                     end_time,

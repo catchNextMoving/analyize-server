@@ -1,8 +1,10 @@
+from contextlib import contextmanager
+
 from fastapi.testclient import TestClient
 
 from app import __version__
-import app.api.health as health
 import app.core.config as config
+import app.main as main
 from app.core.config import get_settings
 from app.main import create_app
 
@@ -71,17 +73,15 @@ def test_readiness_returns_ok_when_database_is_not_configured(monkeypatch) -> No
 
 def test_readiness_returns_503_when_database_is_unreachable(monkeypatch) -> None:
     class FailingConnectionFactory:
-        def __init__(self, settings) -> None:
-            del settings
-
         def connect(self):
             raise RuntimeError("database unavailable")
 
     monkeypatch.setattr(config, "_file_env_values", lambda: {})
     monkeypatch.setenv("SEARCH_DATABASE_URL", "postgresql://localhost:5432/search")
-    monkeypatch.setattr(health, "PostgresConnectionFactory", FailingConnectionFactory)
     get_settings.cache_clear()
-    client = TestClient(create_app())
+    app = create_app()
+    app.state.postgres_connection_factory = FailingConnectionFactory()
+    client = TestClient(app)
 
     response = client.get("/api/v1/health/readiness")
 
@@ -93,6 +93,65 @@ def test_readiness_returns_503_when_database_is_unreachable(monkeypatch) -> None
         "database": "unreachable",
         "redis": "not_configured",
     }
+
+
+def test_readiness_uses_the_app_scoped_database_pool(monkeypatch) -> None:
+    class Result:
+        def fetchone(self):
+            return (1,)
+
+    class ReadyConnection:
+        def execute(self, query):
+            assert query == "select 1"
+            return Result()
+
+    class ReadyConnectionFactory:
+        @contextmanager
+        def connect(self):
+            yield ReadyConnection()
+
+    monkeypatch.setattr(config, "_file_env_values", lambda: {})
+    monkeypatch.setenv("SEARCH_DATABASE_URL", "postgresql://localhost:5432/search")
+    get_settings.cache_clear()
+    app = create_app()
+    expected_factory = ReadyConnectionFactory()
+    app.state.postgres_connection_factory = expected_factory
+    client = TestClient(app)
+
+    response = client.get("/api/v1/health/readiness")
+
+    assert response.status_code == 200
+    assert response.json()["database"] == "ok"
+    assert app.state.postgres_connection_factory is expected_factory
+
+
+def test_fastapi_lifespan_opens_and_closes_app_scoped_database_pool(
+    monkeypatch,
+) -> None:
+    class ManagedConnectionFactory:
+        def __init__(self, settings) -> None:
+            self.settings = settings
+            self.opened = False
+            self.closed = False
+
+        def open(self) -> None:
+            self.opened = True
+
+        def close(self) -> None:
+            self.closed = True
+
+    monkeypatch.setattr(config, "_file_env_values", lambda: {})
+    monkeypatch.setenv("SEARCH_DATABASE_URL", "postgresql://localhost:5432/search")
+    monkeypatch.setattr(main, "PostgresConnectionFactory", ManagedConnectionFactory)
+    get_settings.cache_clear()
+    app = create_app()
+    managed_factory = app.state.postgres_connection_factory
+
+    with TestClient(app):
+        assert managed_factory.opened is True
+        assert managed_factory.closed is False
+
+    assert managed_factory.closed is True
 
 
 def test_readiness_returns_503_when_configured_redis_is_unreachable(

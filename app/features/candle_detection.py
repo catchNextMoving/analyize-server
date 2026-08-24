@@ -32,8 +32,14 @@ def prepare_color_candle_detection(
     target_window_size: int,
     *,
     trim_indicator_band: bool,
+    region_detection: ChartRegionDetection | None = None,
 ) -> ColorCandleDetection | None:
-    region_detection = detect_chart_region(cv2, np, image, target_window_size)
+    region_detection = region_detection or detect_chart_region(
+        cv2,
+        np,
+        image,
+        target_window_size,
+    )
     y_start, y_end, x_start, x_end = region_detection.region.as_tuple()
     if y_end <= y_start or x_end <= x_start:
         return None
