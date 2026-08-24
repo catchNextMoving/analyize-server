@@ -28,6 +28,10 @@ class ChartRegionDetection:
     confidence: float
     method: str
 
+    @property
+    def is_fallback(self) -> bool:
+        return self.method == "layout_fallback"
+
 
 def detect_chart_region(cv2, np, image, target_window_size: int) -> ChartRegionDetection:
     height, width = image.shape[:2]

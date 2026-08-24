@@ -19,13 +19,17 @@ POST /api/v1/searches
 - image: optional image/jpeg or image/png file
 ```
 
-For backward compatibility, the server also accepts `request` as a plain form text field containing a JSON string.
+The HTTP input adapter uses Starlette's standard streaming multipart parser. A bounded request stream enforces the configured image limit plus 1 MiB overhead even when `Content-Length` is absent. File parts are spooled by the parser and read in bounded chunks. The server never performs raw boundary splitting or legacy part-name recovery.
 
-The HTTP input adapter first reads `request` and `image` through FastAPI/Starlette's multipart form parser. If `request` is not available as a normal form key, the adapter scans the raw multipart body by boundary and recovers either the `name=request` part or an `application/json` part. This fallback is a compatibility layer for differences between Spring `RestClient` `application/json` multipart parts and python-multipart parsing. The recovered JSON must still pass the existing `AnalysisSearchRequest` Pydantic validation.
-
-If the `request` part is still missing, the server returns `400` with `missing_request_part` detail. The detail includes a summary of part names, filenames, and content types recognized by the form parser and raw parser for E2E debugging.
+Only one `request` and at most one `image` part are accepted; unknown or duplicate parts are rejected. `request` must be UTF-8 JSON and pass `AnalysisSearchRequest` validation. `image` magic must identify PNG or JPEG, an explicit MIME must agree with that signature, and byte/pixel/side limits are checked before OCR or image feature work.
 
 Search execution logic does not use natural language directly. Natural language first goes through search-intent interpretation and is normalized into `SearchOption`, metadata supplements, filters, and reranking weights. Search then runs from those structured settings.
+
+The FastAPI application constructs one `AnalysisService` object graph from validated startup settings and stores it on application state. Integrated and progressive routes reuse that instance, including repository/provider objects and their internal caches, instead of rebuilding it per request. Invalid backend/provider configuration therefore fails during application creation.
+
+After each flow prepares its query feature, query-candle source, and effective options, both use the same `SearchExecutionService` for candidate lookup, feature-table/repository failure conversion, empty-candidate handling, lazy query-candle loading, reranking, and final `top_k` truncation. The common result uses `not_found` internally. The integrated response preserves top-level `not_found`, while the progressive response preserves its established top-level `ok` with `result_set.status=not_found` representation.
+
+`AnalysisService` coordinates this flow through four focused components: `SearchRequestResolver` for metadata/intent/catalog interpretation, `QueryPreparationService` for DB/image source selection and fallback, `SearchExecutionService` for candidate search and reranking, and `SearchResponseMapper` for external response construction. Integrated and progressive options use the same `search_options` policy builder. Quote and market-type ordering is defined once in `domain/market_policy.py`.
 
 ## 2. Chart Metadata Extraction
 
@@ -171,10 +175,10 @@ When confidence is low, the server does not apply the interpreted values and ret
 
 ## 4. Query Source Resolution
 
-Once metadata is complete, the server first reads source OHLCV from the database.
+Once metadata is complete, the server first reads source OHLCV from the database. The lookup requires the catalog-resolved `symbol + exchange + market_type`; it never substitutes another market by symbol-only priority.
 
 ```text
-symbol + interval + visible_start_time + visible_end_time
+symbol + exchange + market_type + interval + visible_start_time + visible_end_time
 -> MarketDataRepository.get_candles()
 ```
 
@@ -195,6 +199,8 @@ warning = image_extracted_fallback
 
 Then the OpenCV-based image shape extractor runs. The fallback must create normalized structural features, not fabricated absolute OHLC prices.
 
+
+Unexpected local-OCR postprocessing or OpenCV shape-heuristic failures are converted at the public extraction boundary into safe fixed warnings. Structured logs record the request ID, failure stage, exception type, and elapsed time without putting raw exception text in the API response.
 OpenCV is an optional dependency. When it is not installed, the extractor returns a failure warning and the server falls back to the legacy candle adapter or a structured `not_found` response.
 
 ## 5. Image Fallback Shape Extraction
@@ -214,6 +220,9 @@ CandleFeaturePoint
 
 Quality fields:
 
+- chart_region_method
+- chart_region_confidence
+- chart_region_fallback_used
 ```text
 ImageExtractionQuality
 - chart_region_detected
@@ -223,9 +232,9 @@ ImageExtractionQuality
 - quality_score
 ```
 
-If no points are detected, the server stops with `image_candle_extraction_failed`. A fully populated target vector can still be low quality when direct detection coverage is poor and interpolation supplied most points. If quality is low but some points exist, the extractor returns them with a warning, and the search pipeline decides whether to use them for tail patching or full fallback based on the query source situation.
+If shape points cannot be produced, full image fallback stops before candidate search and returns `needs_clarification`, `missing_fields=["image"]`, and `image_candle_extraction_failed` with `이미지로부터 차트 특징을 추출하지 못했습니다. 이미지를 다시 첨부해 주세요.` A fully populated target vector can still be low quality when direct detection coverage is poor and interpolation supplied most points. A shape `quality_score` below `0.35` is never used for a full search or a recent-tail patch. This low-quality case returns the same clarification state with `low_image_quality` and `이미지 품질이 저조합니다. 다른 이미지를 선택해 주세요.` A low-quality tail patch is skipped and the usable DB source remains unchanged.
 
-`ChartRegionDetector` resolves the price-panel boundary before candle extraction. On portrait mobile screenshots it uses repeated long vertical grid lines to locate the top, bottom, and right price-axis boundary of the price panel. It uses screen-ratio and colored-foreground fallbacks only when structural detection fails. Separating the volume panel at this stage prevents low-price candles from being clipped by the crop.
+`ChartRegionDetector` resolves the price-panel boundary before candle extraction. On portrait mobile screenshots it first uses repeated long vertical grid lines; colored foreground is the second actual detection method. Only when both fail does it use `layout_fallback`. `chart_region_detected` is true only for an actual detector, while `chart_region_fallback_used` records the layout estimate separately. A fallback can still be usable when direct candle evidence passes the same quality threshold. Separating the volume panel at this stage prevents low-price candles from being clipped by the crop.
 
 `ImageShapeExtractor` splits candle color masks inside the detected price panel into target-window bins and creates normalized structure points. It removes the indicator legend band, horizontal overlays, and the right price axis. In the monochrome fallback, vertically repeated dense square components at the same x position are treated as floating controls and excluded. Empty bins are interpolated from nearby feature points, but quality is based on directly detected bin coverage, wick evidence, chart-region confidence, and output coverage rather than final point count alone. Contour-based candle separation remains as a secondary fallback.
 
@@ -237,6 +246,8 @@ When `search_options.window_size` is explicitly provided, image fallback uses th
 4. Pixel candidates from colored and monochrome connected components
 
 A badge value wins when it is consistent with the recognized time range. Without a badge, the x-axis periodic estimate is combined with the temporal estimate. A connected-component estimate is discarded when dense candles have merged and it is materially smaller than the other evidence. The resolved count maps to the nearest supported fixed-window size among `12, 24, 48, 72, 96, 120, 144`. Plain image enlargement is not part of the default path because it does not add source information.
+
+If all count evidence is absent or unreliable, the extractor does not probe or default to a 48-candle window. It stops before running shape strategies or candidate search and returns the image-extraction clarification contract above. An explicit Spring-provided window remains usable even when image count estimation fails.
 
 The remaining production hardening work is to expand regression fixtures for brokerage-specific panel layouts and candle color thresholds.
 
@@ -277,7 +288,7 @@ Endpoint smoke:
 
 This smoke verifies that the pipeline starts with `query.symbol=GUAUSDT`, `query.interval=1d`, `query.range_start=2026-04-12T09:00:00+09:00`, and `query.range_end=2026-06-21T09:00:00+09:00` without an OpenAI call.
 
-Keep the fallback policy: if OCR confidence is low or any required field among symbol, interval, and date_range is missing, route to the OpenAI backend or ask the user for clarification.
+Keep the fallback policy: local OCR values below the confidence threshold do not confirm symbol, interval, date range, asset class, product form, or candle-count hints. Hybrid mode routes the still-missing fields to the OpenAI backend. Local-only mode continues only with independently usable image-shape evidence or asks the user for clarification.
 
 ## 7. OpenAI Metadata Smoke Test
 
@@ -361,6 +372,8 @@ No DB candles exist
 
 In production, market collection may lag behind the submitted chart. When DB coverage remains at or above the configured minimum, the search server extracts the missing tail structure from the submitted image and appends it to the DB-based query feature without applying a separate tail-length limit.
 
+The splice preserves every DB-derived feature point unchanged. For `N` missing tail intervals, image extraction must provide the point immediately before the missing tail plus the `N` missing points. The predecessor image point is aligned to the last DB point, and each missing image point keeps its price delta from that predecessor after scaling the image price range to the DB price range. Only the `N` missing points are appended. This keeps DB data authoritative while retaining the first missing interval's movement and the rest of the image tail. If either price range is flat, appended price levels remain anchored to the last DB price while the extracted body, wick, and volume ratios are preserved.
+
 This patch is not handled by immediate exchange API calls on the request path. High request volume would quickly create rate-limit and cost pressure. Exchange API backfill belongs in a separate batch/collection layer; the search-engine request path first uses image-based tail patching.
 
 A test DB missing all May/June data is not treated as recent lag and must not be used as the DB query source. It falls through to full image fallback.
@@ -427,6 +440,8 @@ embedding <-> query_embedding
 
 If feature tables are not available yet, the server returns `not_found` with a `feature_table_not_found` warning instead of crashing.
 
+Feature rows are read in deterministic ranked pages. Only candidates backed by the exact `window_size` of contiguous DB candles count toward the `top_k * 10` valid-candidate target. When an incomplete window is excluded, the repository continues with the next page until the target is filled or the ranked feature rows are exhausted.
+
 Currently supported metadata filters:
 
 ```text
@@ -470,6 +485,8 @@ product_form_scope = SAME_PRODUCT_FORM
 ```
 
 If metadata required by the selected scope is missing, the server does not widen to an unrestricted search and returns `needs_clarification`. This rule does not apply to the default `ANY_*` scopes. Asset class, exact instrument type, and cash/derivative product form are independent filters.
+
+For integrated search and progressive `/input-pattern`, this required-scope check runs immediately after metadata, intent, and catalog resolution and before DB candle reads or image-feature extraction. Metadata interpretation remains first because image, prompt, filename, and catalog evidence can supply the required values. Progressive `/results` validates persisted scope before reconstructing the feature or executing search.
 
 ## 11. Second-Stage Reranking
 

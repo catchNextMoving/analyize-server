@@ -1,13 +1,23 @@
+import logging
 import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 from statistics import mean
+from time import perf_counter
+from uuid import uuid4
 from zoneinfo import ZoneInfo
 
+from app.core.deadline import current_request_id
 from app.domain.enums import CandleInterval, ProductForm, WarningCode
+from app.domain.intervals import interval_duration
 from app.features.chart_metadata import ChartMetadataExtractor, ExtractedChartMetadata
-from app.features.chart_shape import estimate_candle_count, estimate_visible_candle_x_range
+from app.features.image_candle_count import (
+    ImageCandlePreprocessing,
+    estimate_candle_count,
+    estimate_visible_candle_x_range,
+)
+from app.features.ocr_runtime import OcrRuntimeError, get_rapid_ocr_engine
 from app.schemas.analysis import AnalysisSearchRequest, DateRange, WarningMessage
 
 
@@ -47,6 +57,8 @@ _CANDLE_COUNT_BADGE_MAX_Y_RATIO = 0.45
 _CANDLE_COUNT_BADGE_MIN_VALUE = 12
 _CANDLE_COUNT_BADGE_MAX_VALUE = 3000
 _CANDLE_COUNT_BADGE_MIN_CONFIDENCE = 0.45
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -125,7 +137,8 @@ class LocalChartMetadataExtractor(ChartMetadataExtractor):
             default_timezone=self.default_timezone,
         )
         warnings = [*fallback.warnings, *local.warnings]
-        if local.confidence < self.min_confidence:
+        local_is_usable = local.confidence >= self.min_confidence
+        if not local_is_usable:
             warnings.append(
                 WarningMessage(
                     code=WarningCode.LOW_METADATA_CONFIDENCE,
@@ -133,9 +146,9 @@ class LocalChartMetadataExtractor(ChartMetadataExtractor):
                 )
             )
 
-        symbol = fallback.symbol or local.symbol
-        interval = fallback.interval or local.interval
-        date_range = fallback.date_range or local.date_range
+        symbol = fallback.symbol or (local.symbol if local_is_usable else None)
+        interval = fallback.interval or (local.interval if local_is_usable else None)
+        date_range = fallback.date_range or (local.date_range if local_is_usable else None)
         uncertain_fields = tuple(
             field
             for field, value in (
@@ -151,19 +164,31 @@ class LocalChartMetadataExtractor(ChartMetadataExtractor):
             date_range=date_range,
             warnings=warnings,
             instrument_name=fallback.instrument_name,
-            asset_class=fallback.asset_class or local.asset_class,
-            instrument_type=fallback.instrument_type or local.instrument_type,
-            product_form=fallback.product_form or local.product_form,
+            asset_class=fallback.asset_class or (local.asset_class if local_is_usable else None),
+            instrument_type=fallback.instrument_type or (
+                local.instrument_type if local_is_usable else None
+            ),
+            product_form=fallback.product_form or (
+                local.product_form if local_is_usable else None
+            ),
             exchange=fallback.exchange,
             chart_type=fallback.chart_type,
             confidence=local.confidence,
             uncertain_fields=uncertain_fields,
             visible_time_ticks=tuple(tick.raw_text for tick in local.visible_time_ticks),
-            candle_count_hint=local.candle_count_hint,
-            date_range_is_inferred=local.date_range is not None and fallback.date_range is None,
+            candle_count_hint=local.candle_count_hint if local_is_usable else None,
+            date_range_is_inferred=(
+                local_is_usable
+                and local.date_range is not None
+                and fallback.date_range is None
+            ),
             date_range_inference_reason=(
                 "local OCR x-axis tick interpolation"
-                if local.date_range is not None and fallback.date_range is None
+                if (
+                    local_is_usable
+                    and local.date_range is not None
+                    and fallback.date_range is None
+                )
                 else fallback.date_range_inference_reason
             ),
         )
@@ -174,50 +199,62 @@ def extract_local_chart_metadata(
     default_timezone: str = "Asia/Seoul",
     debug_dir: str | Path | None = None,
 ) -> LocalMetadataExtraction:
+    started_at = perf_counter()
+    try:
+        return _extract_local_chart_metadata(
+            image_bytes=image_bytes,
+            default_timezone=default_timezone,
+            debug_dir=debug_dir,
+        )
+    except Exception as exc:
+        logger.warning(
+            "Local OCR metadata processing failed",
+            extra={
+                "request_id": current_request_id(),
+                "failure_stage": "local_ocr_metadata_processing",
+                "error_type": type(exc).__name__,
+                "elapsed_ms": round(
+                    (perf_counter() - started_at) * 1000
+                ),
+            },
+        )
+        return _failed_local_metadata("local OCR metadata extraction failed")
+
+
+def _extract_local_chart_metadata(
+    image_bytes: bytes,
+    default_timezone: str = "Asia/Seoul",
+    debug_dir: str | Path | None = None,
+) -> LocalMetadataExtraction:
     try:
         import cv2
         import numpy as np
-        from rapidocr_onnxruntime import RapidOCR
-    except Exception as exc:
-        return LocalMetadataExtraction(
-            symbol=None,
-            interval=None,
-            date_range=None,
-            confidence=0.0,
-            symbol_candidates=(),
-            interval_candidates=(),
-            visible_time_ticks=(),
-            candle_count_hint=None,
-            warnings=(
-                WarningMessage(
-                    code=WarningCode.METADATA_EXTRACTION_FAILED,
-                    message=f"local OCR dependencies are unavailable: {exc}",
-                ),
-            ),
-        )
+    except ImportError:
+        return _failed_local_metadata("local OCR dependencies are unavailable")
 
     image_array = np.frombuffer(image_bytes, dtype=np.uint8)
     image = cv2.imdecode(image_array, cv2.IMREAD_COLOR)
     if image is None:
-        return LocalMetadataExtraction(
-            symbol=None,
-            interval=None,
-            date_range=None,
-            confidence=0.0,
-            symbol_candidates=(),
-            interval_candidates=(),
-            visible_time_ticks=(),
-            candle_count_hint=None,
-            warnings=(
-                WarningMessage(
-                    code=WarningCode.METADATA_EXTRACTION_FAILED,
-                    message="OpenCV could not decode image for local OCR metadata extraction",
-                ),
-            ),
+        return _failed_local_metadata(
+            "OpenCV could not decode image for local OCR metadata extraction"
         )
 
     debug_images = _write_debug_images(cv2, image, debug_dir)
-    ocr_candidates = _run_ocr(RapidOCR(), image)
+    started_at = perf_counter()
+    try:
+        raw_ocr_result = get_rapid_ocr_engine().run(image)
+    except OcrRuntimeError as exc:
+        logger.warning(
+            "Local OCR metadata extraction failed",
+            extra={
+                "request_id": current_request_id(),
+                "failure_stage": "local_ocr_metadata",
+                "error_type": type(exc).__name__,
+                "elapsed_ms": round((perf_counter() - started_at) * 1000),
+            },
+        )
+        return _failed_local_metadata("local OCR metadata extraction failed")
+    ocr_candidates = _parse_ocr_result(raw_ocr_result)
     candle_count_hint = _candle_count_badge_hint(ocr_candidates, image)
     asset_class, instrument_type, product_form = _classify_instrument(ocr_candidates)
     symbol_candidates = _symbol_candidates(ocr_candidates, image.shape[0])
@@ -229,7 +266,13 @@ def extract_local_chart_metadata(
     symbol = symbol_candidates[0].text.upper() if symbol_candidates else None
     interval = _parse_interval(interval_candidates[0].text) if interval_candidates else None
     time_ticks = _visible_time_ticks(ocr_candidates, image.shape[0], default_timezone)
-    candle_x_range = estimate_visible_candle_x_range(cv2, np, image)
+    preprocessing = ImageCandlePreprocessing(cv2, np, image)
+    candle_x_range = estimate_visible_candle_x_range(
+        cv2,
+        np,
+        image,
+        preprocessing=preprocessing,
+    )
     last_candle_x = candle_x_range[1] if candle_x_range is not None else None
     date_range = _infer_visible_date_range(
         time_ticks,
@@ -238,7 +281,12 @@ def extract_local_chart_metadata(
         last_candle_x=last_candle_x,
     )
     if interval is None and date_range is not None and symbol is not None:
-        candle_count_estimate = estimate_candle_count(cv2, np, image)
+        candle_count_estimate = estimate_candle_count(
+            cv2,
+            np,
+            image,
+            preprocessing=preprocessing,
+        )
         interval = _infer_interval_from_date_range_and_candle_count(date_range, candle_count_estimate)
         if interval is not None:
             date_range = _infer_visible_date_range(
@@ -265,6 +313,23 @@ def extract_local_chart_metadata(
     )
 
 
+def _failed_local_metadata(message: str) -> LocalMetadataExtraction:
+    return LocalMetadataExtraction(
+        symbol=None,
+        interval=None,
+        date_range=None,
+        confidence=0.0,
+        symbol_candidates=(),
+        interval_candidates=(),
+        visible_time_ticks=(),
+        candle_count_hint=None,
+        warnings=(
+            WarningMessage(
+                code=WarningCode.METADATA_EXTRACTION_FAILED,
+                message=message,
+            ),
+        ),
+    )
 def _classify_instrument(
     candidates: list[OcrTextCandidate],
 ) -> tuple[str | None, str | None, ProductForm | None]:
@@ -279,8 +344,7 @@ def _classify_instrument(
     return "equity", "common_stock", ProductForm.CASH
 
 
-def _run_ocr(ocr, image) -> list[OcrTextCandidate]:
-    result, _ = ocr(image)
+def _parse_ocr_result(result) -> list[OcrTextCandidate]:
     candidates: list[OcrTextCandidate] = []
     for item in result or []:
         if len(item) < 3:
@@ -405,7 +469,7 @@ def _interval_candidate_score(candidate: OcrTextCandidate, image) -> float:
     try:
         import cv2
         import numpy as np
-    except Exception:
+    except ImportError:
         return candidate.confidence
     height, width = image.shape[:2]
     left = max(0, int(min(point[0] for point in candidate.box)) - _INTERVAL_SCORE_CROP_LEFT_PADDING)
@@ -743,7 +807,7 @@ def _infer_visible_date_range(
     if not uses_detected_candle_end:
         end_time = max(max_tick, end_time)
     elif interval is not None:
-        end_time += _interval_duration(interval)
+        end_time += interval_duration(interval)
     if end_time <= start_time:
         return None
     return DateRange(start_time=start_time, end_time=end_time)
@@ -760,14 +824,8 @@ def _infer_interval_from_date_range_and_candle_count(
         return None
     seconds_per_candle = total_seconds / candle_count
     intervals = {
-        CandleInterval.FIVE_MINUTES: timedelta(minutes=5).total_seconds(),
-        CandleInterval.FIFTEEN_MINUTES: timedelta(minutes=15).total_seconds(),
-        CandleInterval.THIRTY_MINUTES: timedelta(minutes=30).total_seconds(),
-        CandleInterval.ONE_HOUR: timedelta(hours=1).total_seconds(),
-        CandleInterval.FOUR_HOURS: timedelta(hours=4).total_seconds(),
-        CandleInterval.ONE_DAY: timedelta(days=1).total_seconds(),
-        CandleInterval.THREE_DAYS: timedelta(days=3).total_seconds(),
-        CandleInterval.ONE_WEEK: timedelta(weeks=1).total_seconds(),
+        interval: interval_duration(interval).total_seconds()
+        for interval in CandleInterval
     }
     return min(intervals, key=lambda interval: abs(intervals[interval] - seconds_per_candle))
 
@@ -778,23 +836,10 @@ def _round_to_interval_anchor(
     anchor: datetime,
 ) -> datetime:
     if interval is not None:
-        duration = _interval_duration(interval)
+        duration = interval_duration(interval)
         step_count = round((value - anchor) / duration)
         return anchor + (duration * step_count)
     return _round_to_nearest_hour(value)
-
-
-def _interval_duration(interval: CandleInterval) -> timedelta:
-    return {
-        CandleInterval.FIVE_MINUTES: timedelta(minutes=5),
-        CandleInterval.FIFTEEN_MINUTES: timedelta(minutes=15),
-        CandleInterval.THIRTY_MINUTES: timedelta(minutes=30),
-        CandleInterval.ONE_HOUR: timedelta(hours=1),
-        CandleInterval.FOUR_HOURS: timedelta(hours=4),
-        CandleInterval.ONE_DAY: timedelta(days=1),
-        CandleInterval.THREE_DAYS: timedelta(days=3),
-        CandleInterval.ONE_WEEK: timedelta(weeks=1),
-    }[interval]
 
 
 def _round_to_nearest_hour(value: datetime) -> datetime:
@@ -829,8 +874,8 @@ def _metadata_confidence(
 def _write_debug_images(cv2, image, debug_dir: str | Path | None) -> list[str]:
     if debug_dir is None:
         return []
-    directory = Path(debug_dir)
-    directory.mkdir(parents=True, exist_ok=True)
+    directory = Path(debug_dir) / f"ocr-{uuid4().hex}"
+    directory.mkdir(parents=True, exist_ok=False)
     height, width = image.shape[:2]
     crops = {
         "top_bar.jpg": image[0 : int(height * _DEBUG_TOP_BAR_BOTTOM_RATIO), 0:width],
@@ -843,6 +888,7 @@ def _write_debug_images(cv2, image, debug_dir: str | Path | None) -> list[str]:
     paths: list[str] = []
     for name, crop in crops.items():
         path = directory / name
-        cv2.imwrite(str(path), crop)
+        if not cv2.imwrite(str(path), crop):
+            raise OSError(f"failed to write OCR debug image: {name}")
         paths.append(str(path))
     return paths

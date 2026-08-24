@@ -1,9 +1,11 @@
+import logging
 from datetime import datetime, timezone
 from hashlib import sha256
 from typing import Any, Protocol
 from uuid import uuid4
 
 from app.core.canonical import canonical_json
+from app.core.deadline import current_request_id
 from app.core.idempotency import (
     ClaimDecision,
     IdempotencyClaim,
@@ -11,6 +13,9 @@ from app.core.idempotency import (
     IdempotencyStoreUnavailable,
 )
 from app.domain.models import CONTEXT_SCHEMA_VERSION, FEATURE_VERSION
+
+
+logger = logging.getLogger(__name__)
 
 
 class RedisScriptClient(Protocol):
@@ -159,8 +164,17 @@ class RedisIdempotencyStore:
         except IdempotencyCompletionLost:
             raise
         except Exception as exc:
-            raise IdempotencyStoreUnavailable("search idempotency Redis operation failed") from exc
-
+            logger.warning(
+                "search idempotency Redis operation failed",
+                extra={
+                    "request_id": current_request_id(),
+                    "failure_stage": "redis_idempotency",
+                    "error_type": type(exc).__name__,
+                },
+            )
+            raise IdempotencyStoreUnavailable(
+                "search idempotency Redis operation failed"
+            ) from exc
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()

@@ -1,6 +1,12 @@
 from dataclasses import dataclass
 
 from app.domain.listings import instrument_type_for_market_type, listing_id_for_market
+from app.domain.market_policy import (
+    CRYPTO_QUOTE_ASSETS,
+    USD_SETTLED_QUOTE_ASSETS,
+    market_type_rank,
+    quote_asset_rank,
+)
 from app.repositories.market_symbol import MarketSymbol, MarketSymbolRepository
 
 
@@ -52,23 +58,6 @@ class MarketSymbolResolver:
         return _fallback_from_symbol(normalized_symbol, market_type_hint, exchange_hint)
 
 
-_QUOTE_PRIORITY = {
-    "USDT": 0,
-    "USDC": 1,
-    "USD": 2,
-    "FDUSD": 3,
-    "BUSD": 4,
-    "BTC": 5,
-    "ETH": 6,
-}
-_MARKET_TYPE_PRIORITY = {
-    "USD_M_FUTURES": 0,
-    "SPOT": 1,
-    "COIN_M_FUTURES": 2,
-}
-_CRYPTO_QUOTES = tuple(_QUOTE_PRIORITY)
-
-
 def _choose_best_match(
     matches: list[MarketSymbol],
     market_type_hint: str | None,
@@ -82,8 +71,8 @@ def _choose_best_match(
         key=lambda match: (
             0 if normalized_market_type_hint and (match.market_type or "").upper() == normalized_market_type_hint else 1,
             0 if normalized_exchange_hint and _normalize_exchange(match.exchange) == normalized_exchange_hint else 1,
-            _QUOTE_PRIORITY.get((match.quote_asset or _infer_quote_asset(match.symbol) or "").upper(), 99),
-            _MARKET_TYPE_PRIORITY.get((match.market_type or "").upper(), 99),
+            quote_asset_rank(match.quote_asset or _infer_quote_asset(match.symbol)),
+            market_type_rank(match.market_type),
             match.symbol,
         ),
     )[0]
@@ -164,7 +153,7 @@ def _asset_class(exchange: str | None, symbol: str) -> str:
 
 def _infer_market_type(symbol: str) -> str | None:
     quote_asset = _infer_quote_asset(symbol)
-    if quote_asset in {"USDT", "USDC", "FDUSD", "BUSD"}:
+    if quote_asset in USD_SETTLED_QUOTE_ASSETS:
         return "USD_M_FUTURES"
     if quote_asset == "USD":
         return "COIN_M_FUTURES"
@@ -180,7 +169,7 @@ def _infer_base_asset(symbol: str) -> str | None:
 
 def _infer_quote_asset(symbol: str) -> str | None:
     normalized = symbol.upper()
-    for quote_asset in _CRYPTO_QUOTES:
+    for quote_asset in CRYPTO_QUOTE_ASSETS:
         if normalized.endswith(quote_asset) and len(normalized) > len(quote_asset):
             return quote_asset
     return None

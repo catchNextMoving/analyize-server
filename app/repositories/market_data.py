@@ -1,23 +1,27 @@
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Protocol
 
 from app.domain.enums import CandleInterval
+from app.domain.intervals import interval_duration
 from app.domain.models import Candle
+from app.external_io import RepositoryInvalidResponse, RepositoryResultLimitExceeded
 from app.repositories.postgres import PostgresConnectionFactory
 
 
-class MarketDataRepository:
+class MarketDataRepository(Protocol):
     def get_candles(
         self,
         symbol: str,
         interval: CandleInterval,
         start_time: datetime,
         end_time: datetime,
-    ) -> list[Candle]:
-        raise NotImplementedError
+        *,
+        exchange: str | None = None,
+        market_type: str | None = None,
+    ) -> list[Candle]: ...
 
 
-class InMemoryMarketDataRepository(MarketDataRepository):
+class InMemoryMarketDataRepository:
     """Development adapter used until the read-only market database is wired."""
 
     def get_candles(
@@ -26,13 +30,17 @@ class InMemoryMarketDataRepository(MarketDataRepository):
         interval: CandleInterval,
         start_time: datetime,
         end_time: datetime,
+        *,
+        exchange: str | None = None,
+        market_type: str | None = None,
     ) -> list[Candle]:
+        del exchange, market_type
         if symbol.upper() not in {"BTCUSDT", "ETHUSDT"}:
             return []
         if end_time <= start_time:
             return []
 
-        step = _interval_step(interval)
+        step = interval_duration(interval)
         candle_count = _fixture_candle_count(start_time, end_time, step)
         return build_fixture_candles(
             symbol=symbol.upper(),
@@ -51,19 +59,6 @@ def _fixture_candle_count(start_time: datetime, end_time: datetime, step: timede
     if total_seconds <= 0 or step_seconds <= 0:
         return 0
     return max(1, min(1000, int(total_seconds // step_seconds)))
-
-
-def _interval_step(interval: CandleInterval) -> timedelta:
-    return {
-        CandleInterval.FIVE_MINUTES: timedelta(minutes=5),
-        CandleInterval.FIFTEEN_MINUTES: timedelta(minutes=15),
-        CandleInterval.THIRTY_MINUTES: timedelta(minutes=30),
-        CandleInterval.ONE_HOUR: timedelta(hours=1),
-        CandleInterval.FOUR_HOURS: timedelta(hours=4),
-        CandleInterval.ONE_DAY: timedelta(days=1),
-        CandleInterval.THREE_DAYS: timedelta(days=3),
-        CandleInterval.ONE_WEEK: timedelta(weeks=1),
-    }[interval]
 
 
 def build_fixture_candles(
@@ -108,7 +103,7 @@ def build_fixture_candles(
     return candles
 
 
-class PostgresMarketDataRepository(MarketDataRepository):
+class PostgresMarketDataRepository:
     def __init__(self, connection_factory: PostgresConnectionFactory) -> None:
         self.connection_factory = connection_factory
 
@@ -118,7 +113,12 @@ class PostgresMarketDataRepository(MarketDataRepository):
         interval: CandleInterval,
         start_time: datetime,
         end_time: datetime,
+        *,
+        exchange: str | None = None,
+        market_type: str | None = None,
     ) -> list[Candle]:
+        if not exchange or not market_type:
+            return []
         with self.connection_factory.connect() as connection:
             rows = connection.execute(
                 """
@@ -127,14 +127,16 @@ class PostgresMarketDataRepository(MarketDataRepository):
                     from market_symbol
                     where upper(symbol) = upper(%s)
                       and status in ('TRADING', 'UNKNOWN')
-                    order by
-                        case market_type
-                            when 'USD_M_FUTURES' then 0
-                            when 'SPOT' then 1
-                            when 'COIN_M_FUTURES' then 2
-                            else 3
-                        end,
-                        id
+                      and upper(coalesce(to_jsonb(market_symbol) ->> 'market_type', '')) = upper(%s)
+                      and upper(coalesce(
+                            to_jsonb(market_symbol) ->> 'exchange',
+                            to_jsonb(market_symbol) ->> 'exchange_code',
+                            to_jsonb(market_symbol) ->> 'exchange_name',
+                            to_jsonb(market_symbol) ->> 'venue',
+                            to_jsonb(market_symbol) ->> 'data_provider',
+                            ''
+                      )) = upper(%s)
+                    order by id
                     limit 1
                 )
                 select
@@ -152,10 +154,28 @@ class PostgresMarketDataRepository(MarketDataRepository):
                   and c.open_time >= %s
                   and c.open_time < %s
                 order by c.open_time
+                limit %s
                 """,
-                (symbol, interval.value, start_time, end_time),
+                (
+                    symbol,
+                    market_type,
+                    exchange,
+                    interval.value,
+                    start_time,
+                    end_time,
+                    self.connection_factory.settings.database_max_source_candles + 1,
+                ),
             ).fetchall()
-        return [_row_to_candle(row) for row in rows]
+        if len(rows) > self.connection_factory.settings.database_max_source_candles:
+            raise RepositoryResultLimitExceeded(
+                "source candle query exceeded DATABASE_MAX_SOURCE_CANDLES"
+            )
+        try:
+            return [_row_to_candle(row) for row in rows]
+        except (KeyError, TypeError, ValueError, OverflowError) as exc:
+            raise RepositoryInvalidResponse(
+                "market data repository returned an invalid candle row"
+            ) from exc
 
 
 def _row_to_candle(row: dict[str, Any]) -> Candle:
@@ -167,5 +187,9 @@ def _row_to_candle(row: dict[str, Any]) -> Candle:
         low=float(row["low_price"]),
         close=float(row["close_price"]),
         volume=float(row["volume"] or 0.0),
-        quote_volume=float(row["quote_asset_volume"] or 0.0),
+        quote_volume=(
+            float(row["quote_asset_volume"])
+            if row["quote_asset_volume"] is not None
+            else None
+        ),
     )

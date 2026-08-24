@@ -9,7 +9,7 @@ from threading import Event, Lock
 import pytest
 from fastapi.testclient import TestClient
 
-import app.api.analysis as analysis_api
+import app.main as main
 from app.core.concurrency import SearchTaskRunner
 from app.core.config import Settings, get_settings
 from app.core.idempotency import (
@@ -31,6 +31,26 @@ from app.repositories.idempotency import (
 )
 from app.repositories.redis import RedisClient
 from app.schemas.analysis import InputPatternResponse, SearchResultsResponse
+from app.services.progressive_search import (
+    ProgressiveResponseValidationError,
+    validate_progressive_response_json,
+)
+
+
+_VALID_PNG = (
+    b"\x89PNG\r\n\x1a\n"
+    + b"\x00" * 8
+    + (1).to_bytes(4, "big")
+    + (1).to_bytes(4, "big")
+)
+
+
+def test_progressive_response_json_rejects_invalid_cached_contract() -> None:
+    with pytest.raises(ProgressiveResponseValidationError):
+        validate_progressive_response_json(
+            '{"status":"ok"}',
+            SearchResultsResponse,
+        )
 
 
 class FakeRedisClient:
@@ -196,9 +216,14 @@ class CountingInputPatternService:
 def _idempotent_client(monkeypatch, service: CountingInputPatternService, redis_client=None) -> TestClient:
     monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
     monkeypatch.setenv("SEARCH_IDEMPOTENCY_REQUIRED", "true")
+    monkeypatch.setenv("SEARCH_IDEMPOTENCY_REDIS_HOST", "redis.test")
     monkeypatch.setenv("PROGRESSIVE_RESPONSE_V2_ENABLED", "false")
     get_settings.cache_clear()
-    monkeypatch.setattr(analysis_api, "create_analysis_service", lambda: service)
+    monkeypatch.setattr(
+        main,
+        "create_analysis_service",
+        lambda *_args, **_kwargs: service,
+    )
     app = create_app()
     app.state.search_idempotency_store = _store(redis_client)
     return TestClient(app)
@@ -214,7 +239,7 @@ def _input_pattern_call(client: TestClient, request_id: str = "req-idempotent", 
         "/api/v1/searches/input-pattern",
         headers={"Idempotency-Key": f"chart-search:{request_id}:input-pattern"},
         data={"request": json.dumps(request)},
-        files={"image": ("BTCUSDT_1h_2024-01-01_2024-01-03.png", b"image", "image/png")},
+        files={"image": ("BTCUSDT_1h_2024-01-01_2024-01-03.png", _VALID_PNG, "image/png")},
     )
 
 
@@ -355,13 +380,13 @@ def test_required_and_invalid_idempotency_key_contract(monkeypatch) -> None:
     missing = client.post(
         "/api/v1/searches/input-pattern",
         data={"request": json.dumps(request)},
-        files={"image": ("chart.png", b"image", "image/png")},
+        files={"image": ("chart.png", _VALID_PNG, "image/png")},
     )
     invalid = client.post(
         "/api/v1/searches/input-pattern",
         headers={"Idempotency-Key": "chart-search:other:input-pattern"},
         data={"request": json.dumps(request)},
-        files={"image": ("chart.png", b"image", "image/png")},
+        files={"image": ("chart.png", _VALID_PNG, "image/png")},
     )
 
     assert missing.status_code == 400
@@ -387,7 +412,7 @@ def test_legacy_response_flag_hides_additive_fields_from_strict_spring_dto(monke
                 }
             )
         },
-        files={"image": ("BTCUSDT_1h_2024-01-01_2024-01-03.png", b"image", "image/png")},
+        files={"image": ("BTCUSDT_1h_2024-01-01_2024-01-03.png", _VALID_PNG, "image/png")},
     )
     body = response.json()
 
@@ -418,7 +443,7 @@ def test_v2_input_returns_effective_options_hash_and_results_reject_changes(monk
                 }
             )
         },
-        files={"image": ("BTCUSDT_1h_2024-01-01_2024-01-03.png", b"image", "image/png")},
+        files={"image": ("BTCUSDT_1h_2024-01-01_2024-01-03.png", _VALID_PNG, "image/png")},
     )
     assert prepared.status_code == 200
     body = prepared.json()
@@ -486,10 +511,15 @@ class CountingResultsService:
 def test_results_endpoint_reuses_completed_search_response(monkeypatch) -> None:
     monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
     monkeypatch.setenv("SEARCH_IDEMPOTENCY_REQUIRED", "true")
+    monkeypatch.setenv("SEARCH_IDEMPOTENCY_REDIS_HOST", "redis.test")
     monkeypatch.setenv("PROGRESSIVE_RESPONSE_V2_ENABLED", "false")
     get_settings.cache_clear()
     service = CountingResultsService()
-    monkeypatch.setattr(analysis_api, "create_analysis_service", lambda: service)
+    monkeypatch.setattr(
+        main,
+        "create_analysis_service",
+        lambda *_args, **_kwargs: service,
+    )
     app = create_app()
     app.state.search_idempotency_store = _store()
     client = TestClient(app)
@@ -543,7 +573,7 @@ def test_v2_results_never_exceed_effective_result_limit(monkeypatch) -> None:
             files={
                 "image": (
                     "BTCUSDT_1h_2024-01-01_2024-01-03.png",
-                    b"image",
+                    _VALID_PNG,
                     "image/png",
                 )
             },

@@ -1,66 +1,80 @@
-# Backend Integration Notes
+# Backend Integration Contract
 
-## Purpose
-This document records the minimum backend context the FastAPI analysis server should know while the chart search feature is being designed.
+This document contains only the cross-project contract between Spring and the FastAPI Search Engine Server. Search-server internals are documented in `PIPELINE.md`; Spring implementation choices that do not affect this contract remain Spring-owned.
 
-## Service Boundary
-The FastAPI server should focus on analysis and search computation. It should not own user sessions, billing, credit debit, chat history, or attachment authorization.
+## 1. Service Boundary
 
-Spring API owns:
+Spring owns authentication, authorization, user-facing persistence, billing or credit changes, chat state, attachment authorization, durable search orchestration, and final result persistence.
 
-- OAuth session authentication
-- user and credit domain
-- chat thread/message/attachment persistence
-- uploaded image storage metadata
-- request ownership checks
-- final API responses to the frontend
+The Search Engine Server owns chart metadata and shape extraction, search-intent resolution, source OHLCV reads, fixed-window feature construction, historical candidate search, reranking, and structured search responses. It writes only analysis-owned caches, read models, feature indexes, and idempotency state.
 
-FastAPI owns:
+## 2. Endpoints
 
-- image preprocessing and chart-region analysis
-- extraction of chart/pattern features
-- conversion of interpreted intent into search parameters when needed
-- candidate scoring and ranking
-- structured analysis output for Spring to persist
+| Endpoint | Input | Purpose |
+| --- | --- | --- |
+| `POST /api/v1/searches/input-pattern` | multipart `request` JSON and optional `image` | Analyze the source chart and return a portable search checkpoint |
+| `POST /api/v1/searches/results` | JSON | Search and rerank from the persisted checkpoint |
+| `POST /api/v1/searches` | multipart `request` JSON and optional `image` | Backward-compatible integrated analysis and search |
+| `POST /api/v1/analysis/search` | JSON | Internal image-free integrated search |
 
-## Expected Request Shape
-The Spring API should call FastAPI with a backend-internal request after user input has been accepted.
+The multipart part names are exactly `request` and `image`. The image is optional, but when present it must be JPEG or PNG and stay within the configured byte, pixel, and dimension limits. See `API_CONTRACT.md` for the complete payload and error schemas.
 
-The request should include:
+## 3. Progressive Checkpoint Contract
+
+When `PROGRESSIVE_RESPONSE_V2_ENABLED=true`, `/input-pattern` returns:
 
 ```text
-request_id
-thread_id
-user_message_id
-image reference or readable internal URL
-prompt text
-confirmed symbol when available
-confirmed timeframe when available
-confirmed market_scope when available
-interpreted intent JSON when available
-search limits/options
+input_pattern
+search_context
+effective_search_options
+effective_search_options_hash
 ```
 
-FastAPI should treat missing or uncertain required metadata as a structured error or clarification requirement, not as a generic failure.
+Spring persists and passes these values back exactly as returned. It does not reconstruct the feature vector, recompute effective options, or recompute the canonical options hash. `search_context` is self-contained JSON and does not depend on a Python process or temporary file.
 
-## Expected Response Shape
-FastAPI should return structured data, not only prose.
+`/results` validates the effective-options hash, `featureVersion`, and `contextSchemaVersion` before candidate work. Spring must treat HTTP `409` version/hash mismatches as a failed search contract rather than retrying with modified data.
 
-Useful response fields:
+## 4. Idempotency Contract
+
+Progressive technical retries use stage-specific headers:
 
 ```text
-status
-detected_metadata
-interpreted_intent
-query_features
-candidate_results
-ranking_explanation
-warnings
+Idempotency-Key: chart-search:{requestId}:input-pattern
+Idempotency-Key: chart-search:{requestId}:results
 ```
 
-Candidate results should identify historical windows by market symbol/listing, timeframe, window start/end time, similarity score, and after-window outcome metrics when available.
+When a valid header is supplied, Redis ownership is acquired before OpenAI calls or major search work. Concurrent duplicates return `REQUEST_IN_PROGRESS`, key reuse with a different payload returns `IDEMPOTENCY_KEY_REUSED`, and an unavailable idempotency store returns `IDEMPOTENCY_STORE_UNAVAILABLE`. Completed responses are reused without executing the stage again.
 
-## Data Access Direction
-For MVP, prefer Spring-orchestrated calls where possible. If FastAPI needs direct database access later for high-volume similarity search, keep it read-only for market/search feature data and avoid writing user-facing state directly.
+`SEARCH_IDEMPOTENCY_REQUIRED` controls whether calls without the header remain temporarily accepted during rollout. The dedicated search-idempotency Redis must not be shared with Spring Session or SSE Redis.
 
-User-facing state should flow back through Spring so chat history, credit ledger, and search request/result state stay consistent.
+## 5. Outcome Contract
+
+Normal search outcomes are HTTP 200 domain responses with one of:
+
+```text
+ok
+needs_clarification
+invalid_request
+not_found
+failed
+```
+
+Progressive infrastructure and contract failures use HTTP `400`, `409`, or `503` with a machine-readable error code. Spring should preserve the code and use `request_id`, `thread_id`, and `user_message_id` as available trace keys.
+
+A successful progressive search may still contain `result_set.status=not_found`. Expected market-data, candidate-repository, and ranking-data failures are returned as structured warnings such as `market_data_lookup_failed`, `candidate_search_failed`, and `ranking_failed`; raw provider or database exceptions are not part of the contract.
+
+## 6. Completion Conditions for Cross-Project Integration
+
+Integration is complete when:
+
+- Spring sends the documented multipart or JSON shape and stable `request_id`.
+- Progressive retries use the exact stage-specific idempotency key.
+- Spring persists and returns the V2 checkpoint and effective options unchanged.
+- Spring distinguishes HTTP contract/infrastructure errors from HTTP 200 domain outcomes.
+- User-facing persistence and state changes remain in Spring.
+
+Detailed contracts:
+
+- `API_CONTRACT.md`
+- `PROGRESSIVE_ENDPOINTS_FOR_SPRING.md`
+- `SERVER_OPERATIONS.md`

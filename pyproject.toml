@@ -1,13 +1,13 @@
 [project]
 name = "catchnextmoving-analyize"
-version = "0.1.0"
+dynamic = ["version"]
 description = "FastAPI server for Catch Next Moving analysis."
 requires-python = ">=3.11"
 dependencies = [
     "anyio>=4,<5",
     "fastapi>=0.115,<1.0",
     "openai>=1.99,<3.0",
-    "psycopg[binary]>=3.2,<4.0",
+    "psycopg[binary,pool]>=3.2,<4.0",
     "python-multipart>=0.0.9,<1.0",
     "python-dotenv>=1.0,<2.0",
     "redis>=5.2,<7.0",
@@ -32,3 +32,6 @@ testpaths = ["tests"]
 
 [tool.setuptools.packages.find]
 include = ["app*"]
+
+[tool.setuptools.dynamic]
+version = {attr = "app.__version__"}

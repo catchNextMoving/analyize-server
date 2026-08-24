@@ -32,6 +32,24 @@ image: image/jpeg or image/png
 
 `request` uses the same shape as the existing `/api/v1/searches` `request` part. Spring should pass `chart_search_request.id` as `request_id`.
 
+Request example:
+
+```json
+{
+  "request_id": "123",
+  "thread_id": "10",
+  "user_message_id": "20",
+  "image_ref": "30",
+  "prompt_text": "Find similar chart windows.",
+  "search_options": {
+    "search_profile": "fixed_window",
+    "window_size": 48,
+    "distance_metric": "l2",
+    "top_k": 20
+  }
+}
+```
+
 Response shape:
 
 ```json
@@ -126,7 +144,7 @@ Request body:
 }
 ```
 
-Spring must pass through the `search_context` returned by `/input-pattern`. Spring persists and passes through `search_context`, `effective_search_options`, and `effective_search_options_hash` exactly as returned by `/input-pattern`; Spring does not recompute the hash. `/results` recomputes the canonical-JSON SHA-256 of the submitted options and compares it with `search_context.effectiveSearchOptionsHash`. A mismatch returns HTTP 409 `SEARCH_OPTIONS_MISMATCH`. Unsupported `featureVersion` and `contextSchemaVersion` values return HTTP 409 `FEATURE_VERSION_MISMATCH` and `CONTEXT_SCHEMA_VERSION_MISMATCH`; Spring marks the search FAILED. For `querySource=db_ohlcv`, `/results` reloads current DB candles, so an uncached retry may differ from its first execution. Once the success response is recorded as COMPLETED in Redis, the same key reuses that response.
+Spring must pass through the `search_context` returned by `/input-pattern`. Spring persists and passes through `search_context`, `effective_search_options`, and `effective_search_options_hash` exactly as returned by `/input-pattern`; Spring does not recompute the hash. `/results` recomputes the canonical-JSON SHA-256 of the submitted options and compares it with `search_context.effectiveSearchOptionsHash`. A mismatch returns HTTP 409 `SEARCH_OPTIONS_MISMATCH`. Unsupported `featureVersion` and `contextSchemaVersion` values return HTTP 409 `FEATURE_VERSION_MISMATCH` and `CONTEXT_SCHEMA_VERSION_MISMATCH`; Spring marks the search FAILED. For `querySource=db_ohlcv`, `/results` reloads current DB candles, so an uncached retry may differ from its first execution. If that reload fails, `/results` returns `status=failed` with `market_data_lookup_failed` instead of reranking with an empty candle list. Expected ranking-data incompatibility returns `status=failed` with `ranking_failed`. Once the success response is recorded as COMPLETED in Redis, the same key reuses that response.
 
 Response shape:
 
@@ -269,7 +287,7 @@ Error bodies use `{"status":"error","error":{"code":"...","message":"..."}}`. Wh
 
 ## 8. Result Count and Measured Response Sizes
 
-For progressive calls, `search_options.top_k` is Spring's final `resultLimit` and its allowed values are 10, 20, and 30. The Search Engine Server derives its internal candidate pool as `top_k * 5`. `/results` truncates final results to `top_k`.
+For progressive calls, `search_options.top_k` is Spring's final `resultLimit` and its allowed values are 10, 20, and 30. The Search Engine Server derives its valid-candidate target as `top_k * 10`; incomplete candle windows do not count and later ranked feature rows backfill them. `/results` truncates final results to `top_k`.
 
 Compact UTF-8 JSON measured on the in-memory fixture on 2026-08-23:
 

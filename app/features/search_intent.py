@@ -1,7 +1,9 @@
 import re
 from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import Any
+from typing import Any, TypeVar
+
+from pydantic import BaseModel
 
 from app.domain.enums import CandleInterval, SearchProfile, WarningCode
 from app.features.chart_metadata import ExtractedChartMetadata
@@ -13,6 +15,16 @@ from app.schemas.analysis import (
     SearchOptionRequest,
     WarningMessage,
 )
+
+ModelT = TypeVar("ModelT", bound=BaseModel)
+
+
+def _validated_update(model: ModelT, update: dict[str, Any]) -> ModelT:
+    payload = model.model_dump(mode="python")
+    payload.update(update)
+    validated = type(model).model_validate(payload)
+    object.__setattr__(validated, "__pydantic_fields_set__", model.model_fields_set | update.keys())
+    return validated
 
 
 @dataclass(frozen=True)
@@ -51,7 +63,7 @@ class HeuristicSearchIntentResolver(SearchIntentResolver):
         resolved_metadata = _metadata_with_prompt_hints(metadata, prompt)
         resolved_options = _options_with_prompt_hints(request.search_options, prompt)
         return SearchIntentResolution(
-            request=request.model_copy(update={"search_options": resolved_options}),
+            request=_validated_update(request, {"search_options": resolved_options}),
             metadata=resolved_metadata,
             warnings=[],
         )
@@ -86,7 +98,7 @@ def resolution_from_payload(
     resolved_metadata = _merge_metadata_payload(metadata, payload.get("metadata_overrides") or {})
     resolved_options = _merge_search_options_payload(request.search_options, payload)
     return SearchIntentResolution(
-        request=request.model_copy(update={"search_options": resolved_options}),
+        request=_validated_update(request, {"search_options": resolved_options}),
         metadata=resolved_metadata,
         warnings=warnings,
     )
@@ -116,7 +128,8 @@ def _options_with_prompt_hints(
         if filters.min_volume_spike_ratio is not None
         else _volume_spike_floor_from_prompt(prompt)
     )
-    updated_filters = filters.model_copy(
+    updated_filters = _validated_update(
+        filters,
         update={
             "market_types": market_types,
             "exclude_symbols": exclude_symbols,
@@ -128,7 +141,8 @@ def _options_with_prompt_hints(
     if "rerank_weights" not in options.model_fields_set:
         rerank_weights = _boost_weights_from_prompt(rerank_weights, prompt)
 
-    return options.model_copy(
+    return _validated_update(
+        options,
         update={
             "filters": updated_filters,
             "rerank_weights": rerank_weights,
@@ -176,7 +190,7 @@ def _merge_search_options_payload(
         top_k = _optional_int(option_payload.get("top_k"))
         if top_k is not None:
             update["top_k"] = top_k
-    return options.model_copy(update=update)
+    return _validated_update(options, update=update)
 
 
 def _merge_filters_payload(filters: SearchFilters, payload: dict[str, Any]) -> SearchFilters:
@@ -204,7 +218,7 @@ def _merge_filters_payload(filters: SearchFilters, payload: dict[str, Any]) -> S
             value = _parse_datetime(payload.get(field))
             if value is not None:
                 update[field] = value
-    return filters.model_copy(update=update)
+    return _validated_update(filters, update)
 
 
 def _merge_weights_payload(weights: RerankWeights, payload: dict[str, Any]) -> RerankWeights:
@@ -215,7 +229,7 @@ def _merge_weights_payload(weights: RerankWeights, payload: dict[str, Any]) -> R
         value = _optional_float(payload.get(field))
         if value is not None:
             update[field] = max(0.0, value)
-    return weights.model_copy(update=update)
+    return _validated_update(weights, update)
 
 
 def _extract_symbol_hint(prompt: str) -> str | None:
@@ -290,7 +304,7 @@ def _boost_weights_from_prompt(weights: RerankWeights, prompt: str) -> RerankWei
         update["volatility"] = max(weights.volatility, 0.15)
     if "가격" in prompt or "흐름" in prompt or "price shape" in lower or "비슷하게 오른" in prompt:
         update["price_shape"] = max(weights.price_shape, 0.4)
-    return weights.model_copy(update=update) if update else weights
+    return _validated_update(weights, update) if update else weights
 
 
 def _volume_spike_floor_from_prompt(prompt: str) -> float | None:

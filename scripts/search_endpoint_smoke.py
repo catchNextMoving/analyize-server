@@ -17,7 +17,7 @@ def main() -> None:
     parser.add_argument("--date-end", default=None, help="Date range end, ISO-8601.")
     parser.add_argument("--search-profile", choices=[SearchProfile.FIXED_WINDOW.value], default="fixed_window")
     parser.add_argument("--window-size", type=int, default=48)
-    parser.add_argument("--top-k", type=int, default=3)
+    parser.add_argument("--top-k", type=int, default=20)
     parser.add_argument("--repository-backend", default=None)
     parser.add_argument("--metadata-backend", default=None)
     parser.add_argument("--intent-backend", default=None)

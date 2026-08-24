@@ -425,8 +425,10 @@ chart_window_feature_multiscale_er48_1h   -> HNSW index
 
 ```text
 내부 후보 풀:
-top_k * 5
+top_k * 10
 ```
+
+여기서 `pool`은 재랭킹을 위해 준비한 후보 캔들 구간 모음을 뜻하며 thread pool이나 worker pool과는 무관하다. 완전한 DB OHLCV 윈도우가 있는 후보만 목표 개수에 포함한다. 불완전한 윈도우를 제외하면 목표 개수를 채우거나 더 이상 후보가 없을 때까지 다음 순위 feature row를 계속 조회한다.
 
 ## 9. Metadata Filter
 
@@ -593,11 +595,13 @@ MVP 현재 구현에서는 거래량/거래대금 hard filter를 `min_avg_quote_
 }
 ```
 
-검색 로직은 자연어를 직접 처리하지 않는다. 항상 변환된 `SearchOption` 기준으로 동작한다.
+요청 해석 단계는 설정된 heuristic 또는 OpenAI resolver로 `prompt_text`를 해석할 수 있다. 후보 검색과 ranking은 raw 자연어를 직접 사용하지 않고 해석된 metadata와 effective `SearchOptions`만 사용한다.
 
 ## 11. 2차 Reranking
 
 1차 후보의 원본 OHLCV를 조회해서 정밀 비교한다.
+
+후보는 원본 캔들 수가 `window_size`와 정확히 같고 open time이 후보 interval 기준으로 연속일 때만 reranking 대상이 된다. 불완전하거나 불연속인 window는 제외하고 구조화 로그에 기록한다. 1차 동점은 요청 interval을 우선한 뒤 안정적인 후보 key로 정렬하며, 최종 점수와 vector distance가 모두 같은 완전 동점은 repository 순서를 유지한다.
 
 reranking 요소:
 
@@ -613,6 +617,8 @@ reranking 요소:
 ```
 
 거래량은 이 단계에서 반영한다.
+
+`quote_volume`은 누락과 실제 0을 구분하며 단위가 다른 base-asset `volume`으로 대체하지 않는다. 비교 양쪽 중 하나라도 quote volume이 누락되면 해당 비교의 `volume_pattern` component를 비활성화한다.
 
 `MULTI_SCALE` profile의 reranking은 시간축 비율을 추가로 고려한다.
 
@@ -685,6 +691,7 @@ search_intent_interpretation_failed
 low_search_intent_confidence
 unsupported_search_intent
 market_data_lookup_failed
+market_symbol_lookup_failed
 db_ohlcv_not_found
 db_ohlcv_partial_coverage
 db_ohlcv_recent_lag
@@ -695,6 +702,7 @@ image_candle_extraction_failed
 unsupported_symbol
 feature_table_not_found
 candidate_search_failed
+ranking_failed
 low_candidate_count
 development_adapter
 ```

@@ -1,13 +1,20 @@
 import base64
 import json
+import logging
 from datetime import datetime, timezone
+from time import perf_counter
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from app.clients.openai_client import OpenAIClient
 from app.domain.enums import CandleInterval, WarningCode
+from app.external_io import ProviderError, ProviderInvalidResponse
 from app.domain.listings import normalize_product_form
 from app.features.chart_metadata import ChartMetadataExtractor, ExtractedChartMetadata
 from app.schemas.analysis import AnalysisSearchRequest, DateRange, WarningMessage
+
+
+logger = logging.getLogger(__name__)
 
 
 CHART_METADATA_PROMPT = """\
@@ -57,6 +64,7 @@ class OpenAIChartMetadataExtractor(ChartMetadataExtractor):
         confidence_threshold: float = 0.65,
         default_timezone: str = "Asia/Seoul",
         fallback_extractor: ChartMetadataExtractor | None = None,
+        client: OpenAIClient | None = None,
     ) -> None:
         self.api_key = api_key
         self.model = model
@@ -64,6 +72,7 @@ class OpenAIChartMetadataExtractor(ChartMetadataExtractor):
         self.confidence_threshold = confidence_threshold
         self.default_timezone = _zoneinfo(default_timezone)
         self.fallback_extractor = fallback_extractor or ChartMetadataExtractor()
+        self.client = client or OpenAIClient(api_key, timeout_seconds)
 
     def extract(
         self,
@@ -79,9 +88,19 @@ class OpenAIChartMetadataExtractor(ChartMetadataExtractor):
         if not image_bytes or not fallback.missing_fields:
             return fallback
 
+        started_at = perf_counter()
         try:
             payload = self._request_metadata(image_bytes, image_filename)
-        except Exception:
+        except ProviderError as exc:
+            logger.warning(
+                "OpenAI chart metadata extraction failed",
+                extra={
+                    "request_id": request.request_id,
+                    "failure_stage": "openai_metadata",
+                    "error_type": type(exc).__name__,
+                    "elapsed_ms": round((perf_counter() - started_at) * 1000),
+                },
+            )
             return ExtractedChartMetadata(
                 symbol=fallback.symbol,
                 interval=fallback.interval,
@@ -152,10 +171,8 @@ class OpenAIChartMetadataExtractor(ChartMetadataExtractor):
         )
 
     def _request_metadata(self, image_bytes: bytes, image_filename: str | None) -> dict[str, Any]:
-        from openai import OpenAI
-
-        client = OpenAI(api_key=self.api_key, timeout=self.timeout_seconds)
-        response = client.responses.create(
+        response = self.client.create_response(
+            timeout_seconds=self.timeout_seconds,
             model=self.model,
             input=[
                 {
@@ -188,8 +205,14 @@ class OpenAIChartMetadataExtractor(ChartMetadataExtractor):
         )
         output_text = getattr(response, "output_text", None)
         if not output_text:
-            raise ValueError("OpenAI response did not include output_text")
-        return json.loads(output_text)
+            raise ProviderInvalidResponse("OpenAI response did not include output_text")
+        try:
+            payload = json.loads(output_text)
+        except json.JSONDecodeError as exc:
+            raise ProviderInvalidResponse("OpenAI response was not valid JSON") from exc
+        if not isinstance(payload, dict):
+            raise ProviderInvalidResponse("OpenAI response must be a JSON object")
+        return payload
 
 
 def _metadata_from_payload(

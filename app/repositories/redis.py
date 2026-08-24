@@ -2,6 +2,8 @@ from threading import Lock
 from typing import Any
 
 from app.core.config import Settings
+from app.core.deadline import remaining_timeout_seconds
+from app.external_io import RepositoryUnavailable
 
 
 class RedisClient:
@@ -27,17 +29,23 @@ class RedisClient:
             client.close()
 
     def eval(self, script: str, key_count: int, key: str, *args: str) -> Any:
+        remaining_timeout_seconds(
+            self.settings.search_idempotency_redis_command_timeout_seconds
+        )
         return self.open().eval(script, key_count, key, *args)
 
     @property
     def raw_client(self) -> Any:
         return self.open()
 
+    def ping(self) -> bool:
+        return bool(self.open().ping())
+
     def _create_client(self) -> Any:
         try:
             from redis import Redis
         except ImportError as exc:
-            raise RuntimeError("redis is required for Redis connections") from exc
+            raise RepositoryUnavailable("redis package is required for Redis connections") from exc
 
         return Redis(
             host=self.settings.search_idempotency_redis_host,

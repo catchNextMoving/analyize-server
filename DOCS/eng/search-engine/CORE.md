@@ -424,8 +424,10 @@ External `top_k` is the final result count. Because stage 1 retrieves candidates
 
 ```text
 internal candidate pool:
-top_k * 5
+top_k * 10
 ```
+
+Here, `pool` means the ranked collection of candidate candle windows prepared for reranking; it is unrelated to a thread or worker pool. Only candidates backed by a complete DB OHLCV window count toward this target. When an incomplete window is excluded, the repository continues with the next ranked feature rows until the target count is filled or no candidates remain.
 
 ## 9. Metadata Filter
 
@@ -592,11 +594,13 @@ In the current MVP implementation, volume/quote-volume hard filters are supporte
 }
 ```
 
-The search logic does not process natural language directly. It always runs from the converted `SearchOption`.
+The request-resolution stage may interpret `prompt_text` with the configured heuristic or OpenAI resolver. Candidate search and ranking never consume raw natural language; they run only from the resolved metadata and effective `SearchOptions`.
 
 ## 11. Stage 2 Reranking
 
 Load the original OHLCV for Stage 1 candidates and compare them precisely.
+
+A candidate is eligible for reranking only when its raw candle count exactly matches `window_size` and its open times form a contiguous series for the candidate interval. Incomplete or discontinuous windows are excluded and recorded in structured logs. Stage 1 ties prefer the requested interval and then stable candidate keys; exact final-score and vector-distance ties preserve that repository order.
 
 Reranking factors:
 
@@ -612,6 +616,8 @@ volume increase/decrease trend
 ```
 
 Volume is applied at this stage.
+
+`quote_volume` preserves the distinction between missing data and a real zero. It never falls back to base-asset `volume` because the units differ. If either side lacks quote-volume data, the `volume_pattern` component is disabled for that comparison.
 
 `MULTI_SCALE` reranking additionally considers the time-axis ratio.
 
@@ -684,6 +690,7 @@ search_intent_interpretation_failed
 low_search_intent_confidence
 unsupported_search_intent
 market_data_lookup_failed
+market_symbol_lookup_failed
 db_ohlcv_not_found
 db_ohlcv_partial_coverage
 db_ohlcv_recent_lag
@@ -694,6 +701,7 @@ image_candle_extraction_failed
 unsupported_symbol
 feature_table_not_found
 candidate_search_failed
+ranking_failed
 low_candidate_count
 development_adapter
 ```

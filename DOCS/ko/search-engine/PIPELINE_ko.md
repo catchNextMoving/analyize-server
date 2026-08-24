@@ -19,13 +19,17 @@ POST /api/v1/searches
 - image: optional image/jpeg 또는 image/png file
 ```
 
-하위 호환을 위해 `request`를 일반 form text field의 JSON string으로 보내는 방식도 허용한다.
+HTTP 입력 adapter는 Starlette의 표준 streaming multipart parser를 사용한다. 제한된 request stream이 `Content-Length`가 없어도 설정 image 한도와 overhead 1 MiB를 합친 전체 한도를 강제한다. file part는 parser가 spool하고 서버는 제한된 chunk로 읽는다. raw boundary split이나 과거 part-name 복구는 수행하지 않는다.
 
-HTTP 입력 adapter는 먼저 FastAPI/Starlette의 multipart form parser로 `request`와 `image`를 읽는다. `request`가 표준 form key로 잡히지 않으면 raw multipart body를 boundary 기준으로 다시 훑어 `name=request` part 또는 `application/json` part를 복구한다. 이 fallback은 Spring `RestClient`가 만드는 `application/json` multipart part와 python-multipart 해석 차이를 흡수하기 위한 호환 계층이다. 복구된 JSON은 반드시 기존 `AnalysisSearchRequest` Pydantic validation을 통과해야 한다.
-
-`request` part가 끝까지 없으면 `400`과 `missing_request_part` detail을 반환한다. detail에는 form parser와 raw parser가 인식한 part 이름, filename, content type 요약을 포함해 E2E 디버깅에 사용한다.
+`request`는 정확히 하나, `image`는 최대 하나만 허용하며 unknown·duplicate part는 거절한다. `request`는 UTF-8 JSON이며 `AnalysisSearchRequest` validation을 통과해야 한다. `image` magic은 PNG 또는 JPEG여야 하고 명시된 MIME은 signature와 일치해야 하며 OCR/image feature 작업 전에 byte·pixel·한 변 제한을 확인한다.
 
 검색 실행 로직은 자연어를 직접 사용하지 않는다. 자연어는 먼저 검색 의도 해석 단계를 거쳐 `SearchOption`, metadata 보완값, filter, reranking weight로 정규화되고, 이후 검색은 이 구조화된 설정을 기준으로 실행한다.
+
+FastAPI application은 startup에서 검증한 설정으로 `AnalysisService` 객체 graph를 한 번 구성해 application state에 저장한다. integrated와 progressive route는 요청마다 다시 만들지 않고 repository/provider 객체와 내부 cache를 포함한 같은 instance를 재사용한다. 따라서 잘못된 backend/provider 구성은 첫 검색이 아니라 application 생성 시 실패한다.
+
+각 흐름이 query feature, query candle source와 effective options를 준비한 뒤에는 같은 `SearchExecutionService`가 후보 조회, feature table/저장소 실패 변환, 빈 후보 처리, lazy query candle 로딩, reranking과 최종 `top_k` 절단을 담당한다. 공통 결과는 내부적으로 `not_found`를 사용한다. integrated 응답은 top-level `not_found`를 유지하고 progressive 응답은 기존 계약인 top-level `ok`, `result_set.status=not_found` 표현을 유지한다.
+
+`AnalysisService`는 네 개의 집중된 컴포넌트로 이 흐름을 조정한다. `SearchRequestResolver`는 metadata/intent/catalog 해석, `QueryPreparationService`는 DB/image source 선택과 fallback, `SearchExecutionService`는 후보 검색과 reranking, `SearchResponseMapper`는 외부 응답 조립을 담당한다. integrated와 progressive 옵션은 같은 `search_options` 정책 builder를 사용한다. quote와 market type 순서는 `domain/market_policy.py` 한 곳에서 정의한다.
 
 ## 2. Chart Metadata Extraction
 
@@ -170,10 +174,10 @@ confidence가 낮으면 해석 결과를 적용하지 않고 `low_search_intent_
 
 ## 4. Query Source Resolution
 
-metadata가 충분하면 DB 원본 OHLCV를 먼저 조회한다.
+metadata가 충분하면 DB 원본 OHLCV를 먼저 조회한다. 조회에는 catalog에서 확정한 `symbol + exchange + market_type`이 모두 필요하며 symbol-only 우선순위로 다른 시장을 대체하지 않는다.
 
 ```text
-symbol + interval + visible_start_time + visible_end_time
+symbol + exchange + market_type + interval + visible_start_time + visible_end_time
 -> MarketDataRepository.get_candles()
 ```
 
@@ -194,6 +198,8 @@ warning = image_extracted_fallback
 
 이때 OpenCV 기반 image shape extractor를 실행한다. fallback은 절대 OHLC 가격을 조작하지 않고 normalized 구조 feature를 만든다.
 
+
+local OCR 후처리 또는 OpenCV shape heuristic의 예상 밖 실패는 public extraction 경계에서 안전한 고정 warning으로 변환한다. 구조화 로그에는 request ID, failure stage, exception type과 elapsed time을 기록하고 raw exception 문구는 API 응답에 넣지 않는다.
 OpenCV는 optional dependency다. 설치되지 않은 환경에서는 extractor가 실패 warning을 반환하고, 서버는 기존 candle fallback adapter 또는 `not_found` 응답으로 내려간다.
 
 ## 5. Image Fallback Shape Extraction
@@ -213,6 +219,9 @@ CandleFeaturePoint
 
 품질 정보:
 
+- chart_region_method
+- chart_region_confidence
+- chart_region_fallback_used
 ```text
 ImageExtractionQuality
 - chart_region_detected
@@ -222,9 +231,9 @@ ImageExtractionQuality
 - quality_score
 ```
 
-포인트가 전혀 없으면 `image_candle_extraction_failed`로 종료한다. 보간 후 target point 수가 모두 채워졌더라도 직접 검출 coverage가 낮으면 낮은 품질로 판정한다. 품질이 낮지만 일부 포인트가 있으면 warning을 포함해 반환하고, 검색 파이프라인은 요청 source 상황에 따라 tail patch 또는 fallback 사용 여부를 결정한다.
+shape point를 만들지 못하면 전체 image fallback은 후보 검색 전에 중단하고 `needs_clarification`, `missing_fields=["image"]`, `image_candle_extraction_failed`, `이미지로부터 차트 특징을 추출하지 못했습니다. 이미지를 다시 첨부해 주세요.`를 반환한다. 보간 후 target point 수가 모두 채워졌더라도 직접 검출 coverage가 낮으면 낮은 품질로 판정한다. shape `quality_score`가 `0.35` 미만이면 전체 검색과 최근 tail patch에 사용하지 않는다. 이 저품질 경로는 같은 clarification 상태와 `low_image_quality`, `이미지 품질이 저조합니다. 다른 이미지를 선택해 주세요.`를 반환한다. 저품질 tail patch는 건너뛰고 사용 가능한 DB 원본은 그대로 유지한다.
 
-`ChartRegionDetector`는 candle 추출 전에 가격 panel 경계를 먼저 결정한다. 세로형 모바일 화면에서는 반복되는 긴 세로 grid line을 이용해 가격 panel의 상·하단과 우측 가격축 경계를 찾고, 구조적 검출이 실패할 때만 화면 비율 및 색상 전경 기반 fallback을 사용한다. 이 단계에서 거래량 panel을 가격 chart에서 분리하므로 저점 candle이 crop 하단에서 잘리는 것을 방지한다.
+`ChartRegionDetector`는 candle 추출 전에 가격 panel 경계를 결정한다. 세로형 모바일 화면에서는 반복되는 긴 세로 grid line을 먼저 사용하고 colored foreground를 두 번째 실제 탐지 방식으로 사용한다. 둘 다 실패할 때만 `layout_fallback`을 적용한다. `chart_region_detected`는 실제 detector가 성공했을 때만 true이며, `chart_region_fallback_used`가 layout 추정을 별도로 기록한다. fallback도 직접 candle 근거가 동일한 품질 임계값을 통과하면 사용할 수 있다. 이 단계에서 거래량 panel을 가격 chart에서 분리하므로 저점 candle이 crop 하단에서 잘리는 것을 방지한다.
 
 `ImageShapeExtractor`는 검출된 가격 panel 안에서 candle 색상 mask를 target window bin으로 나눠 normalized 구조 point를 만든다. chart 상단 지표 범례 band, 가로 overlay, 우측 가격축을 제거하고, monochrome fallback에서는 같은 x 위치에 세로로 반복되는 고밀도 사각형 UI를 floating control로 판단해 제외한다. 빈 bin은 주변 feature point로 보간하되, 품질 점수는 최종 point 수가 아니라 직접 검출된 bin 비율, wick 증거 비율, chart region confidence, 출력 coverage를 함께 사용한다. contour 기반 candle 분리는 보조 fallback으로 유지한다.
 
@@ -236,6 +245,8 @@ ImageExtractionQuality
 4. 색상·monochrome 연결요소 기반 pixel 후보 수
 
 badge 값은 날짜 범위와 모순되지 않을 때 최우선으로 사용한다. badge가 없으면 x축 주기와 시간 범위 추정치를 결합하고, 작은 candle이 서로 붙어 연결요소 수가 현저히 작아진 경우에는 연결요소 추정치를 폐기한다. 최종 candle 수는 지원 fixed-window 크기인 `12, 24, 48, 72, 96, 120, 144` 중 가장 가까운 값으로 매핑한다. 단순 이미지 확대는 정보량을 늘리지 않으므로 기본 경로에서 사용하지 않는다.
+
+모든 candle 수 근거가 없거나 신뢰할 수 없으면 extractor는 48개 window를 probe하거나 기본값으로 사용하지 않는다. shape 전략과 후보 검색 전에 중단하고 위의 이미지 특징 추출 실패 계약을 반환한다. Spring이 window를 명시했다면 이미지 candle 수 추정에 실패해도 해당 window를 사용할 수 있다.
 
 추가 운영 보강 항목은 증권사별 panel layout 및 candle 색상 threshold 회귀 fixture 확장이다.
 
@@ -360,6 +371,8 @@ DB candle이 아예 없음
 
 운영에서는 수집 지연으로 DB가 제출된 차트보다 뒤처질 수 있다. DB coverage가 설정된 최소값 이상이면 별도의 tail 길이 제한을 적용하지 않고, 사용자가 보낸 이미지에서 누락 tail 구조를 추출해 DB 기반 query feature 뒤에 붙인다.
 
+접합 과정에서는 DB에서 만든 모든 feature point를 변경하지 않고 그대로 유지한다. 누락 tail이 `N`개면 이미지 추출 결과에는 누락 구간 직전 point 1개와 누락된 `N`개 point가 있어야 한다. 직전 image point를 마지막 DB point에 맞춘 뒤, image 가격 범위를 DB 가격 범위로 scale하여 각 누락 image point가 직전 point에서 움직인 가격 차이를 보존한다. DB 뒤에는 누락된 `N`개 point만 추가한다. 따라서 DB 구간은 authoritative data로 그대로 남고 첫 누락 구간의 상승·하락과 이후 image tail 움직임도 유지된다. 두 가격 범위 중 하나가 flat이면 추가 point의 가격은 마지막 DB 가격에 고정하되 추출된 body, wick, volume ratio는 보존한다.
+
 이 보강은 거래소 API 즉시 호출로 처리하지 않는다. 요청량이 커지면 외부 API rate limit과 비용 문제가 커지기 때문이다. 거래소 API 기반 backfill은 별도 배치/수집 계층에서 다루고, 검색엔진 요청 경로에서는 이미지 기반 꼬리 보강을 우선한다.
 
 반대로 테스트 DB처럼 5~6월 전체가 비어 있는 경우는 단순 최근 지연이 아니므로 DB source로 사용하지 않고 전체 image fallback으로 내려간다.
@@ -426,6 +439,8 @@ embedding <-> query_embedding
 
 feature table이 아직 없으면 서버는 실패로 터뜨리지 않고 `not_found`와 `feature_table_not_found` warning을 반환한다.
 
+Feature row는 결정적인 ranking page 단위로 조회한다. 정확히 `window_size`개의 연속된 DB candle을 가진 후보만 `top_k * 10` 유효 후보 목표값에 포함한다. 불완전한 window를 제외하면 목표값을 채우거나 ranking feature row가 소진될 때까지 다음 page를 계속 조회한다.
+
 현재 지원하는 metadata filter:
 
 ```text
@@ -469,6 +484,8 @@ product_form_scope = SAME_PRODUCT_FORM
 ```
 
 선택한 scope가 요구하는 query metadata가 없으면 전체 검색으로 넓히지 않고 `needs_clarification`을 반환한다. 기본 `ANY_*` scope에서는 이 규칙을 적용하지 않는다. 자산군, 정확한 상품 유형, 현물·파생 product form은 서로 독립된 필터다.
+
+integrated 검색과 progressive `/input-pattern`의 필수 scope 검증은 metadata, intent, catalog 해석 직후이면서 DB candle 조회와 이미지 feature 추출 전에 수행한다. 이미지·prompt·파일명·catalog가 필수 값을 채울 수 있으므로 metadata 해석은 먼저 유지한다. progressive `/results`는 저장된 scope를 feature 복원과 검색 실행 전에 검증한다.
 
 ## 11. 2차 Reranking
 
