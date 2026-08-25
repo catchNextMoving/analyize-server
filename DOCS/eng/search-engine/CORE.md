@@ -85,7 +85,7 @@ window_size 120 -> stride 12
 window_size 144 -> stride 12
 ```
 
-`FIXED_WINDOW` resampling rule: choose the closest `window_size` based on the number of candles detected in the user image or the candle count the user wants to search for.
+`FIXED_WINDOW` resampling rule: choose the closest `window_size` from the candle count detected in the attached chart or loaded from its resolved DB range.
 
 The `MULTI_SCALE` profile does not use this `window_size` directly. It separates the original segment length, `raw_window_size`, from the embedding length, `embedding_resolution`.
 

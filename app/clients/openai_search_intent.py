@@ -30,7 +30,7 @@ The search engine can execute only the schema below. Do not invent unsupported f
 
 Separate intent into:
 - metadata_overrides: symbol, interval, date_range when explicitly stated
-- search_options: search_profile, window_size, top_k
+- search_options: search_profile, top_k
 - filters: hard filters that remove candidates
 - rerank_weights: preferences for final ordering
 - unsupported_conditions: conditions that cannot be represented by the schema
@@ -51,7 +51,6 @@ Qualitative defaults:
 Supported MVP values:
 - search_profile: fixed_window
 - interval: 5m, 15m, 30m, 1h, 4h, 1d, 3d, 1w
-- window_size: 12, 24, 48, 72, 96, 120, 144
 - top_k: 10, 20, or 30
 - market_types: USD_M_FUTURES, SPOT, COIN_M_FUTURES
 - distance_metric is not interpreted here; the server currently supports l2.
@@ -237,13 +236,9 @@ def _search_intent_schema() -> dict[str, Any]:
                 "additionalProperties": False,
                 "properties": {
                     "search_profile": {"type": ["string", "null"], "enum": ["fixed_window", None]},
-                    "window_size": {
-                        "type": ["integer", "null"],
-                        "enum": [12, 24, 48, 72, 96, 120, 144, None],
-                    },
                     "top_k": {"type": ["integer", "null"], "enum": [10, 20, 30, None]},
                 },
-                "required": ["search_profile", "window_size", "top_k"],
+                "required": ["search_profile", "top_k"],
             },
             "filters": {
                 "type": "object",

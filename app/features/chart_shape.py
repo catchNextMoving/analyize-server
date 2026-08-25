@@ -116,21 +116,28 @@ class ImageShapeExtractor:
 
         preprocessing = ImageCandlePreprocessing(cv2, np, image)
         temporal_count = temporal_candle_count_estimate_from_metadata(metadata)
+        pixel_count = estimate_candle_count(
+            cv2,
+            np,
+            image,
+            preprocessing=preprocessing,
+        )
+        periodic_pixel_lower_bound = (
+            pixel_count
+            if preprocessing.region_detection().method == "price_volume_split"
+            else None
+        )
         periodic_count = estimate_periodic_candle_count(
             cv2,
             np,
             image,
             expected_count=temporal_count,
+            pixel_count_estimate=periodic_pixel_lower_bound,
             preprocessing=preprocessing,
         )
         candle_count = resolve_candle_count_estimate(
             metadata,
-            estimate_candle_count(
-                cv2,
-                np,
-                image,
-                preprocessing=preprocessing,
-            ),
+            pixel_count,
             periodic_count,
             temporal_count,
         )

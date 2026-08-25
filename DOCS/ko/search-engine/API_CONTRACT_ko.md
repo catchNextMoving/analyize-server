@@ -71,7 +71,6 @@ body:
   "prompt_text": "Find historically similar chart windows.",
   "search_options": {
     "search_profile": "fixed_window",
-    "window_size": 48,
     "distance_metric": "l2",
     "top_k": 20,
     "filters": {
@@ -113,7 +112,6 @@ Spring이 이미 알고 있는 metadata는 명시해서 보낼 수 있다.
   },
   "search_options": {
     "search_profile": "fixed_window",
-    "window_size": 48,
     "distance_metric": "l2",
     "top_k": 10
   }
@@ -126,7 +124,7 @@ Request field 규칙:
 request_id       필수, 앞뒤 공백 제거 후 비어 있지 않은 문자열
 search_profile   검색 시 필수; MVP는 fixed_window만 지원
 distance_metric  MVP는 l2만 지원; cosine은 invalid_request 반환
-window_size      선택값; 지원 값은 12, 24, 48, 72, 96, 120, 144
+window_size      최초 AnalysisSearchRequest(/analysis/search, /searches, /input-pattern)에서는 거절; 차트에서 파생한 뒤 query, search_context, effective_search_options로 반환
 top_k            최종 반환 결과 수, 10·20·30 중 하나; 유효한 내부 1차 후보 목표값은 top_k * 10(100·200·300)
 symbol           이미지 metadata extraction으로 찾을 수 있으면 생략 가능
 interval         이미지 metadata extraction으로 찾을 수 있으면 생략 가능; 지원 값은 5m, 15m, 30m, 1h, 4h, 1d, 3d, 1w
@@ -213,7 +211,12 @@ Spring과 프론트엔드는 MVP 연동에서 위 필드명과 의미를 고정 
     "distance_metric": "l2",
     "feature_version": "chart-window-v1"
   },
-  "search_options": {},
+  "search_options": {
+    "search_profile": "fixed_window",
+    "window_size": 48,
+    "distance_metric": "l2",
+    "top_k": 10
+  },
   "warnings": [],
   "missing_fields": [],
   "results": [],

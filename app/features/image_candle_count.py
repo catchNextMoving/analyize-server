@@ -95,9 +95,10 @@ def estimate_periodic_candle_count(
     image,
     *,
     expected_count: int | None,
+    pixel_count_estimate: int | None = None,
     preprocessing: ImageCandlePreprocessing | None = None,
 ) -> int | None:
-    if expected_count is None:
+    if expected_count is None and pixel_count_estimate is None:
         return None
     shared = _preprocessing(cv2, np, image, preprocessing)
     region_detection = shared.region_detection()
@@ -128,11 +129,22 @@ def estimate_periodic_candle_count(
         if candle_x_range is not None
         else float(crop_width)
     )
-    return periodic_count_from_edge_profile(
+    if expected_count is not None:
+        return periodic_count_from_edge_profile(
+            np,
+            vertical_edge_energy,
+            visible_width=max(1.0, visible_width),
+            expected_count=expected_count,
+        )
+    assert pixel_count_estimate is not None
+    minimum_count = max(pixel_count_estimate + 1, round(pixel_count_estimate * 1.5))
+    maximum_count = max(minimum_count, round(pixel_count_estimate * 3.0))
+    return bounded_periodic_count_from_edge_profile(
         np,
         vertical_edge_energy,
         visible_width=max(1.0, visible_width),
-        expected_count=expected_count,
+        minimum_count=minimum_count,
+        maximum_count=maximum_count,
     )
 
 
@@ -143,8 +155,54 @@ def periodic_count_from_edge_profile(
     visible_width: float,
     expected_count: int,
 ) -> int | None:
-    if len(profile) < 16 or expected_count <= 0:
+    if expected_count <= 0:
         return None
+    candidates = _periodic_count_candidates(np, profile, visible_width)
+    if not candidates:
+        return None
+
+    best_count: int | None = None
+    best_score = 0.0
+    for prominence, count in candidates:
+        relative_error = abs(count - expected_count) / expected_count
+        score = prominence / (1.0 + relative_error * 10.0)
+        if score > best_score:
+            best_score = score
+            best_count = count
+    return best_count
+
+
+def bounded_periodic_count_from_edge_profile(
+    np,
+    profile,
+    *,
+    visible_width: float,
+    minimum_count: int,
+    maximum_count: int,
+) -> int | None:
+    if minimum_count <= 0 or maximum_count < minimum_count:
+        return None
+    candidates = [
+        (prominence, count)
+        for prominence, count in _periodic_count_candidates(
+            np,
+            profile,
+            visible_width,
+        )
+        if minimum_count <= count <= maximum_count
+    ]
+    if not candidates:
+        return None
+    return max(candidates, key=lambda item: (item[0], -item[1]))[1]
+
+
+def _periodic_count_candidates(
+    np,
+    profile,
+    visible_width: float,
+) -> list[tuple[float, int]]:
+    if len(profile) < 16:
+        return []
     trend_width = max(9, int(round(len(profile) / 40)))
     if trend_width % 2 == 0:
         trend_width += 1
@@ -161,26 +219,20 @@ def periodic_count_from_edge_profile(
         and spectrum[index] >= spectrum[index + 1]
     ]
     if not candidate_indices:
-        return None
+        return []
     baseline = float(np.median(spectrum[candidate_indices]))
     if baseline <= 0:
-        return None
+        return []
 
-    best_count: int | None = None
-    best_score = 0.0
+    candidates: list[tuple[float, int]] = []
     for index in candidate_indices:
         prominence = float(spectrum[index]) / baseline
         if prominence < 2.5:
             continue
         period = 1.0 / float(frequencies[index])
         count = max(1, round(visible_width / period) + 1)
-        relative_error = abs(count - expected_count) / expected_count
-        score = prominence / (1.0 + relative_error * 10.0)
-        if score > best_score:
-            best_score = score
-            best_count = count
-    return best_count
-
+        candidates.append((prominence, count))
+    return candidates
 
 def _estimate_colored_candle_count(
     cv2,
@@ -434,6 +486,7 @@ def merged_x_position_count(
 
 __all__ = [
     "ImageCandlePreprocessing",
+    "bounded_periodic_count_from_edge_profile",
     "edge_candle_run_center",
     "estimate_candle_count",
     "estimate_periodic_candle_count",

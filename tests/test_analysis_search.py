@@ -72,7 +72,7 @@ def test_short_interval_duration_is_supported() -> None:
     assert interval_duration(CandleInterval.THIRTY_MINUTES) == timedelta(minutes=30)
 
 
-def test_window_size_above_144_is_rejected(monkeypatch) -> None:
+def test_initial_window_size_is_rejected(monkeypatch) -> None:
     monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
     get_settings.cache_clear()
     client = TestClient(create_app())
@@ -87,7 +87,7 @@ def test_window_size_above_144_is_rejected(monkeypatch) -> None:
                 "start_time": "2024-01-01T00:00:00+00:00",
                 "end_time": "2024-01-01T12:00:00+00:00",
             },
-            "search_options": {"window_size": 168},
+            "search_options": {"window_size": 48},
         },
     )
 
@@ -171,12 +171,13 @@ def test_external_chart_image_search_does_not_require_crypto_metadata() -> None:
     input_response = service.extract_input_pattern(request, image_bytes=b"external-stock-image")
     assert input_response.input_pattern is not None
     assert input_response.search_context is not None
+    assert input_response.effective_search_options is not None
     progressive_response = service.search_results(
         SearchResultsRequest(
             request_id=request.request_id,
             input_pattern=input_response.input_pattern,
             search_context=input_response.search_context,
-            search_options=request.search_options,
+            search_options=input_response.effective_search_options,
         )
     )
     assert progressive_response.status == "ok"
@@ -200,7 +201,6 @@ def test_analysis_search_uses_prompt_intent_before_missing_metadata_check(monkey
             },
             "search_options": {
                 "search_profile": "fixed_window",
-                "window_size": 48,
                 "top_k": 10,
             },
         },
@@ -235,7 +235,6 @@ def test_analysis_search_returns_ranked_candidates_with_fixture_adapters(monkeyp
             },
             "search_options": {
                 "search_profile": "fixed_window",
-                "window_size": 48,
                 "top_k": 10,
             },
         },
@@ -287,7 +286,6 @@ def test_analysis_search_uses_ten_times_result_limit_for_candidate_pool(monkeypa
             },
             "search_options": {
                 "search_profile": "fixed_window",
-                "window_size": 48,
                 "top_k": 10,
             },
         },
@@ -313,7 +311,6 @@ def test_analysis_search_requires_search_profile_for_search(monkeypatch) -> None
                 "end_time": "2024-01-03T00:00:00+00:00",
             },
             "search_options": {
-                "window_size": 48,
                 "top_k": 10,
             },
         },
@@ -342,7 +339,6 @@ def test_analysis_search_rejects_unsupported_cosine_distance_metric(monkeypatch)
             },
             "search_options": {
                 "search_profile": "fixed_window",
-                "window_size": 48,
                 "distance_metric": "cosine",
             },
         },
@@ -372,7 +368,6 @@ def test_analysis_search_rejects_ambiguous_volume_candidate_filter(monkeypatch) 
             },
             "search_options": {
                 "search_profile": "fixed_window",
-                "window_size": 48,
                 "filters": {
                     "min_quote_volume": 1000000,
                 },
@@ -400,7 +395,6 @@ def test_analysis_search_accepts_quote_volume_candidate_filters(monkeypatch) -> 
             },
             "search_options": {
                 "search_profile": "fixed_window",
-                "window_size": 48,
                 "top_k": 10,
                 "filters": {
                     "min_avg_quote_volume": 0,
@@ -450,7 +444,6 @@ def test_analysis_search_applies_quote_volume_candidate_filters(
             },
             "search_options": {
                 "search_profile": "fixed_window",
-                "window_size": 48,
                 "top_k": 10,
                 "filters": {
                     filter_name: filter_value,
@@ -482,7 +475,6 @@ def test_analysis_search_applies_metadata_filters_with_fixture_adapters(monkeypa
             },
             "search_options": {
                 "search_profile": "fixed_window",
-                "window_size": 48,
                 "top_k": 10,
                 "filters": {
                     "exclude_symbols": ["BTCUSDT"],
@@ -515,7 +507,6 @@ def test_analysis_search_applies_same_symbol_scope(monkeypatch) -> None:
             },
             "search_options": {
                 "search_profile": "fixed_window",
-                "window_size": 48,
                 "top_k": 30,
                 "filters": {
                     "symbol_mode": "SAME_SYMBOL_ONLY",
@@ -548,7 +539,6 @@ def test_analysis_search_applies_exact_timeframe_scope(monkeypatch) -> None:
             },
             "search_options": {
                 "search_profile": "fixed_window",
-                "window_size": 48,
                 "top_k": 30,
                 "filters": {
                     "timeframe_mode": "EXACT_TIMEFRAME",
@@ -581,7 +571,6 @@ def test_analysis_search_supports_short_interval_exact_scope(monkeypatch) -> Non
             },
             "search_options": {
                 "search_profile": "fixed_window",
-                "window_size": 48,
                 "top_k": 30,
                 "filters": {"timeframe_mode": "EXACT_TIMEFRAME"},
             },
@@ -612,7 +601,6 @@ def test_analysis_search_applies_same_time_unit_scope(monkeypatch) -> None:
             },
             "search_options": {
                 "search_profile": "fixed_window",
-                "window_size": 48,
                 "top_k": 20,
                 "filters": {
                     "timeframe_mode": "SAME_TIME_UNIT",
@@ -638,7 +626,7 @@ def test_analysis_search_requires_instrument_type_for_same_instrument_scope(monk
         data={
             "request": (
                 '{"request_id":"req-same-instrument-missing",'
-                '"search_options":{"search_profile":"fixed_window","window_size":48,"top_k":10}}'
+                '"search_options":{"search_profile":"fixed_window","top_k":10}}'
             )
         },
         files={"image": ("BTCUSDT_1h_2024-01-01_2024-01-03.png", _VALID_PNG, "image/png")},
@@ -653,7 +641,7 @@ def test_analysis_search_requires_instrument_type_for_same_instrument_scope(monk
             "search_context": prepared["search_context"],
             "search_options": {
                 "search_profile": "fixed_window",
-                "window_size": 48,
+                "window_size": prepared["search_context"]["windowSize"],
                 "top_k": 10,
                 "filters": {"instrument_type_scope": "SAME_INSTRUMENT_TYPE"},
             },
@@ -706,7 +694,6 @@ def test_integrated_scope_validation_skips_query_preparation() -> None:
             "request_id": "req-integrated-early-scope",
             "search_options": {
                 "search_profile": "fixed_window",
-                "window_size": 48,
                 "top_k": 10,
                 "filters": {"symbol_mode": "SAME_SYMBOL_ONLY"},
             },
@@ -761,7 +748,6 @@ def test_input_pattern_scope_validation_skips_query_preparation() -> None:
             "request_id": "req-progressive-early-scope",
             "search_options": {
                 "search_profile": "fixed_window",
-                "window_size": 48,
                 "top_k": 10,
                 "filters": {"symbol_mode": "SAME_SYMBOL_ONLY"},
             },
@@ -793,7 +779,6 @@ def test_analysis_search_applies_same_instrument_scope_when_market_type_is_known
             },
             "search_options": {
                 "search_profile": "fixed_window",
-                "window_size": 48,
                 "top_k": 10,
                 "filters": {
                     "market_types": ["USD_M_FUTURES"],
@@ -827,7 +812,6 @@ def test_analysis_search_returns_not_found_when_filters_remove_all_candidates(mo
             },
             "search_options": {
                 "search_profile": "fixed_window",
-                "window_size": 48,
                 "top_k": 10,
                 "filters": {
                     "market_types": ["SPOT"],
@@ -879,7 +863,6 @@ def test_feature_table_missing_returns_structured_not_found() -> None:
                 },
                 "search_options": {
                     "search_profile": "fixed_window",
-                    "window_size": 48,
                 },
             }
         )
@@ -899,7 +882,7 @@ def test_multipart_search_extracts_metadata_from_filename(monkeypatch) -> None:
         data={
             "request": (
                 '{"request_id":"req-005",'
-                '"search_options":{"search_profile":"fixed_window","window_size":48,"top_k":10}}'
+                '"search_options":{"search_profile":"fixed_window","top_k":10}}'
             )
         },
         files={
@@ -928,7 +911,6 @@ def test_multipart_search_accepts_json_request_part(monkeypatch) -> None:
             "request_id": "req-json-part",
             "search_options": {
                 "search_profile": "fixed_window",
-                "window_size": 48,
                 "top_k": 10,
             },
         }
@@ -964,7 +946,7 @@ def test_multipart_input_pattern_endpoint_returns_progressive_contract(monkeypat
         data={
             "request": (
                 '{"request_id":"req-input-pattern",'
-                '"search_options":{"search_profile":"fixed_window","window_size":48,"top_k":10}}'
+                '"search_options":{"search_profile":"fixed_window","top_k":10}}'
             )
         },
         files={
@@ -1011,7 +993,7 @@ def test_search_results_endpoint_returns_chart_targets(monkeypatch) -> None:
         data={
             "request": (
                 '{"request_id":"req-progressive-results",'
-                '"search_options":{"search_profile":"fixed_window","window_size":48,"top_k":10}}'
+                '"search_options":{"search_profile":"fixed_window","top_k":10}}'
             )
         },
         files={
@@ -1033,7 +1015,7 @@ def test_search_results_endpoint_returns_chart_targets(monkeypatch) -> None:
             "search_context": input_pattern_body["search_context"],
             "search_options": {
                 "search_profile": "fixed_window",
-                "window_size": 48,
+                "window_size": input_pattern_body["search_context"]["windowSize"],
                 "top_k": 10,
             },
         },
@@ -1158,7 +1140,6 @@ def test_input_pattern_uses_catalog_identity_when_exchange_is_not_market() -> No
                 "request_id": "req-tradingview-crypto-asset-class",
                 "search_options": {
                     "search_profile": "fixed_window",
-                    "window_size": 48,
                     "top_k": 10,
                 },
             }
@@ -1187,7 +1168,6 @@ def test_input_pattern_normalizes_bare_crypto_base_symbol() -> None:
                 },
                 "search_options": {
                     "search_profile": "fixed_window",
-                    "window_size": 48,
                     "top_k": 10,
                 },
             }
@@ -1247,7 +1227,6 @@ def test_search_results_rejects_mismatched_search_context_options() -> None:
                 },
                 "search_options": {
                     "search_profile": "fixed_window",
-                    "window_size": 48,
                     "top_k": 10,
                 },
             }
@@ -1289,7 +1268,6 @@ def test_search_results_rejects_incompatible_feature_version() -> None:
                 },
                 "search_options": {
                     "search_profile": "fixed_window",
-                    "window_size": 48,
                     "top_k": 10,
                 },
             }
@@ -1309,7 +1287,7 @@ def test_search_results_rejects_incompatible_feature_version() -> None:
                 "search_context": stale_search_context.model_dump(by_alias=True),
                 "search_options": {
                     "search_profile": "fixed_window",
-                    "window_size": 48,
+                    "window_size": input_response.search_context.window_size,
                     "top_k": 10,
                 },
             }
@@ -1376,7 +1354,6 @@ def test_search_results_uses_search_context_source_and_reloads_query_candles() -
                 },
                 "search_options": {
                     "search_profile": "fixed_window",
-                    "window_size": 48,
                     "top_k": 10,
                 },
             }
@@ -1393,7 +1370,7 @@ def test_search_results_uses_search_context_source_and_reloads_query_candles() -
                 "search_context": input_response.search_context.model_dump(by_alias=True),
                 "search_options": {
                     "search_profile": "fixed_window",
-                    "window_size": 48,
+                    "window_size": input_response.search_context.window_size,
                     "top_k": 10,
                 },
             }
@@ -1419,7 +1396,7 @@ def test_multipart_search_compatibility_includes_progressive_snapshot(monkeypatc
         data={
             "request": (
                 '{"request_id":"req-progressive-compat",'
-                '"search_options":{"search_profile":"fixed_window","window_size":48,"top_k":10}}'
+                '"search_options":{"search_profile":"fixed_window","top_k":10}}'
             )
         },
         files={
@@ -1483,7 +1460,6 @@ def test_multipart_search_rejects_nonstandard_extended_request_part_name(monkeyp
             "request_id": "req-raw-fallback",
             "search_options": {
                 "search_profile": "fixed_window",
-                "window_size": 48,
                 "top_k": 10,
             },
         },
@@ -1559,7 +1535,7 @@ def test_multipart_search_rejects_unsupported_image_signature(monkeypatch) -> No
         data={
             "request": (
                 '{"request_id":"req-invalid-image",'
-                '"search_options":{"search_profile":"fixed_window","window_size":48,"top_k":10}}'
+                '"search_options":{"search_profile":"fixed_window","top_k":10}}'
             )
         },
         files={
@@ -1585,7 +1561,7 @@ def test_multipart_search_rejects_image_content_type_mismatch(monkeypatch) -> No
         data={
             "request": (
                 '{"request_id":"req-image-mime",'
-                '"search_options":{"search_profile":"fixed_window","window_size":48,"top_k":10}}'
+                '"search_options":{"search_profile":"fixed_window","top_k":10}}'
             )
         },
         files={
@@ -1611,7 +1587,7 @@ def test_multipart_search_rejects_unknown_part(monkeypatch) -> None:
         data={
             "request": (
                 '{"request_id":"req-unknown-part",'
-                '"search_options":{"search_profile":"fixed_window","window_size":48,"top_k":10}}'
+                '"search_options":{"search_profile":"fixed_window","top_k":10}}'
             ),
             "unexpected": "value",
         },
@@ -1632,7 +1608,7 @@ def test_multipart_search_rejects_duplicate_image_part(monkeypatch) -> None:
         data={
             "request": (
                 '{"request_id":"req-duplicate-image",'
-                '"search_options":{"search_profile":"fixed_window","window_size":48,"top_k":10}}'
+                '"search_options":{"search_profile":"fixed_window","top_k":10}}'
             )
         },
         files=[
@@ -1657,7 +1633,6 @@ def _spring_e2e_request() -> dict:
         "date_range": None,
         "search_options": {
             "search_profile": "fixed_window",
-            "window_size": 48,
             "distance_metric": "l2",
             "top_k": 20,
             "filters": {
@@ -1742,8 +1717,18 @@ def test_db_miss_can_fallback_to_image_extracted_candles() -> None:
                 count=48,
             )
 
+    class CountOnlyImageShapeExtractor(ImageShapeExtractor):
+        def extract_shape_points(self, metadata, image_bytes, target_window_size):
+            assert target_window_size is None
+            return ImageShapeExtractionResult(
+                points=[],
+                quality=ImageExtractionQuality(candle_count_estimate=48),
+                warnings=[],
+            )
+
     service = AnalysisService(
         market_data=EmptyMarketDataRepository(),
+        image_shape_extractor=CountOnlyImageShapeExtractor(),
         image_candle_extractor=FixtureImageCandleExtractor(),
     )
 
@@ -1759,7 +1744,6 @@ def test_db_miss_can_fallback_to_image_extracted_candles() -> None:
                 },
                 "search_options": {
                     "search_profile": "fixed_window",
-                    "window_size": 48,
                     "top_k": 10,
                 },
             }
@@ -1807,7 +1791,6 @@ def test_typed_market_data_failure_returns_structured_failed_response() -> None:
                 },
                 "search_options": {
                     "search_profile": "fixed_window",
-                    "window_size": 48,
                     "top_k": 10,
                 },
             }
@@ -1844,7 +1827,6 @@ def test_unexpected_market_data_error_is_not_swallowed() -> None:
             },
             "search_options": {
                 "search_profile": "fixed_window",
-                "window_size": 48,
                 "top_k": 10,
             },
         }
@@ -1876,7 +1858,7 @@ def test_db_miss_can_use_image_shape_points_without_fake_ohlcv() -> None:
             target_window_size: int,
         ):
             assert image_bytes == b"image"
-            assert target_window_size == 48
+            assert target_window_size is None
             return ImageShapeExtractionResult(
                 points=[
                     CandleFeaturePoint(
@@ -1914,7 +1896,6 @@ def test_db_miss_can_use_image_shape_points_without_fake_ohlcv() -> None:
                 },
                 "search_options": {
                     "search_profile": "fixed_window",
-                    "window_size": 48,
                     "top_k": 10,
                 },
             }
@@ -1957,7 +1938,6 @@ def test_typed_market_data_failure_returns_structured_failed_response() -> None:
                 },
                 "search_options": {
                     "search_profile": "fixed_window",
-                    "window_size": 48,
                     "top_k": 10,
                 },
             }
@@ -1994,7 +1974,6 @@ def test_unexpected_market_data_error_is_not_swallowed() -> None:
             },
             "search_options": {
                 "search_profile": "fixed_window",
-                "window_size": 48,
                 "top_k": 10,
             },
         }
@@ -2137,7 +2116,6 @@ def test_partial_db_coverage_falls_back_to_image_shape_points() -> None:
                 },
                 "search_options": {
                     "search_profile": "fixed_window",
-                    "window_size": 48,
                     "top_k": 10,
                 },
             }
@@ -2213,7 +2191,6 @@ def test_db_coverage_at_threshold_patches_large_tail_from_image() -> None:
                 },
                 "search_options": {
                     "search_profile": "fixed_window",
-                    "window_size": 48,
                     "top_k": 10,
                 },
             }
@@ -2297,7 +2274,6 @@ def test_recent_tail_patch_failure_does_not_full_image_fallback() -> None:
                 },
                 "search_options": {
                     "search_profile": "fixed_window",
-                    "window_size": 48,
                     "top_k": 10,
                 },
             }
@@ -2325,7 +2301,7 @@ def test_multipart_search_rejects_image_above_configured_limit(monkeypatch) -> N
         data={
             "request": (
                 '{"request_id":"req-image-too-large",'
-                '"search_options":{"search_profile":"fixed_window","window_size":48,"top_k":10}}'
+                '"search_options":{"search_profile":"fixed_window","top_k":10}}'
             )
         },
         files={
@@ -2392,7 +2368,6 @@ def test_low_quality_image_shape_requires_replacement_image() -> None:
             },
             "search_options": {
                 "search_profile": "fixed_window",
-                "window_size": 48,
                 "top_k": 10,
             },
         }
@@ -2497,7 +2472,6 @@ def test_low_quality_image_shape_is_not_used_for_tail_patch() -> None:
             count=46,
         ),
         image_bytes=b"image",
-        requested_window_size=48,
         missing_tail_intervals=2,
         source_warnings=source_warnings,
     )

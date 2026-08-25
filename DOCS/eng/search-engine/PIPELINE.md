@@ -234,20 +234,20 @@ ImageExtractionQuality
 
 If shape points cannot be produced, full image fallback stops before candidate search and returns `needs_clarification`, `missing_fields=["image"]`, and `image_candle_extraction_failed` with `이미지로부터 차트 특징을 추출하지 못했습니다. 이미지를 다시 첨부해 주세요.` A fully populated target vector can still be low quality when direct detection coverage is poor and interpolation supplied most points. A shape `quality_score` below `0.35` is never used for a full search or a recent-tail patch. This low-quality case returns the same clarification state with `low_image_quality` and `이미지 품질이 저조합니다. 다른 이미지를 선택해 주세요.` A low-quality tail patch is skipped and the usable DB source remains unchanged.
 
-`ChartRegionDetector` resolves the price-panel boundary before candle extraction. On portrait mobile screenshots it first uses repeated long vertical grid lines; colored foreground is the second actual detection method. Only when both fail does it use `layout_fallback`. `chart_region_detected` is true only for an actual detector, while `chart_region_fallback_used` records the layout estimate separately. A fallback can still be usable when direct candle evidence passes the same quality threshold. Separating the volume panel at this stage prevents low-price candles from being clipped by the crop.
+`ChartRegionDetector` resolves the price-panel boundary before candle extraction. On portrait mobile screenshots it first uses repeated long vertical grid lines; colored foreground is the second initial detection method, and `layout_fallback` supplies an initial candidate only when both fail. Within that candidate, cleaned candle-color row activity is checked for a sustained inactive gap with price evidence above and volume evidence below. When found, the boundary is trimmed at the gap and reported as `price_volume_split`; otherwise the initial boundary is retained. `chart_region_detected` is true only for evidence-backed detection, while `chart_region_fallback_used` records an unrefined layout estimate separately. A fallback can still be usable when direct candle evidence passes the same quality threshold. Separating the volume panel at this stage prevents volume bars from becoming false low-price candles.
 
 `ImageShapeExtractor` splits candle color masks inside the detected price panel into target-window bins and creates normalized structure points. It removes the indicator legend band, horizontal overlays, and the right price axis. In the monochrome fallback, vertically repeated dense square components at the same x position are treated as floating controls and excluded. Empty bins are interpolated from nearby feature points, but quality is based on directly detected bin coverage, wick evidence, chart-region confidence, and output coverage rather than final point count alone. Contour-based candle separation remains as a secondary fallback.
 
-When `search_options.window_size` is explicitly provided, image fallback uses that window size. When the request omits window size, candle count is resolved from the following evidence:
+Initial requests do not accept `search_options.window_size`. Image fallback always resolves candle count from the following chart evidence before choosing an internal fixed-window size:
 
-1. OCR of a standalone candle-count badge near the chart's upper-right corner
+1. OCR of a standalone candle-count badge near the chart's upper-right corner; compact near-square price-axis or current-candle markers are excluded
 2. Repeating x-axis pitch derived from vertical edge energy in the price panel
 3. Calendar or weekday candle count derived from interval and date range
 4. Pixel candidates from colored and monochrome connected components
 
-A badge value wins when it is consistent with the recognized time range. Without a badge, the x-axis periodic estimate is combined with the temporal estimate. A connected-component estimate is discarded when dense candles have merged and it is materially smaller than the other evidence. The resolved count maps to the nearest supported fixed-window size among `12, 24, 48, 72, 96, 120, 144`. Plain image enlargement is not part of the default path because it does not add source information.
+A badge value wins when it is consistent with the recognized time range. Without a badge, the x-axis periodic estimate is combined with the temporal estimate. When temporal evidence is absent on a price/volume-split mobile chart, the connected-component count is treated as a lower bound and the strongest periodic count between 1.5 and 3 times that bound is used; this recovers candles merged by moving-average and overlay lines. A connected-component estimate is discarded when dense candles have merged and it is materially smaller than the other evidence. The resolved count maps to the nearest supported fixed-window size among `12, 24, 48, 72, 96, 120, 144`. Plain image enlargement is not part of the default path because it does not add source information.
 
-If all count evidence is absent or unreliable, the extractor does not probe or default to a 48-candle window. It stops before running shape strategies or candidate search and returns the image-extraction clarification contract above. An explicit Spring-provided window remains usable even when image count estimation fails.
+If all count evidence is absent or unreliable, the extractor does not probe or default to a 48-candle window. It stops before running shape strategies or candidate search and returns the image-extraction clarification contract above.
 
 The remaining production hardening work is to expand regression fixtures for brokerage-specific panel layouts and candle color thresholds.
 
@@ -288,7 +288,7 @@ Endpoint smoke:
 
 This smoke verifies that the pipeline starts with `query.symbol=GUAUSDT`, `query.interval=1d`, `query.range_start=2026-04-12T09:00:00+09:00`, and `query.range_end=2026-06-21T09:00:00+09:00` without an OpenAI call.
 
-Keep the fallback policy: local OCR values below the confidence threshold do not confirm symbol, interval, date range, asset class, product form, or candle-count hints. Hybrid mode routes the still-missing fields to the OpenAI backend. Local-only mode continues only with independently usable image-shape evidence or asks the user for clarification.
+The aggregate local OCR confidence remains a diagnostic summary across symbol, interval, time ticks, and date range. Field acceptance is evaluated independently: symbol and interval use the confidence of the matching OCR candidate, while an inferred date range requires at least two sufficiently confident time ticks. A low aggregate score adds `low_metadata_confidence` but does not discard another field whose own evidence passes the threshold. Hybrid mode routes only the still-missing fields to the OpenAI backend. Local-only mode continues with accepted fields and independently usable image-shape evidence or asks the user for clarification.
 
 ## 7. OpenAI Metadata Smoke Test
 

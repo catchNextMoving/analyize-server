@@ -15,6 +15,9 @@ from app.core.idempotency import (
 from app.domain.models import CONTEXT_SCHEMA_VERSION, FEATURE_VERSION
 
 
+_IDEMPOTENCY_EXECUTION_VERSION = "image-analysis-v2"
+
+
 logger = logging.getLogger(__name__)
 
 
@@ -110,6 +113,7 @@ class RedisIdempotencyStore:
             "execution_token": execution_token,
             "stage": stage,
             "feature_version": FEATURE_VERSION,
+            "execution_version": _IDEMPOTENCY_EXECUTION_VERSION,
             "context_schema_version": CONTEXT_SCHEMA_VERSION,
             "created_at": _utc_now(),
             "completed_at": None,
@@ -156,7 +160,16 @@ class RedisIdempotencyStore:
 
     def redis_key(self, idempotency_key: str, stage: str) -> str:
         key_digest = sha256(idempotency_key.encode("utf-8")).hexdigest()
-        return ":".join((self.key_prefix, stage, FEATURE_VERSION, CONTEXT_SCHEMA_VERSION, key_digest))
+        return ":".join(
+            (
+                self.key_prefix,
+                stage,
+                FEATURE_VERSION,
+                CONTEXT_SCHEMA_VERSION,
+                _IDEMPOTENCY_EXECUTION_VERSION,
+                key_digest,
+            )
+        )
 
     def _eval(self, script: str, key: str, *args: str) -> Any:
         try:

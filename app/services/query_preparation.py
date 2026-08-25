@@ -122,7 +122,6 @@ class QueryPreparationService:
                     metadata=metadata,
                     query_candles=query_candles,
                     image_bytes=image_bytes,
-                    requested_window_size=request.search_options.window_size,
                     missing_tail_intervals=coverage.missing_tail_intervals,
                     source_warnings=source_warnings,
                 )
@@ -131,7 +130,7 @@ class QueryPreparationService:
                     query_source = QuerySourceType.DB_OHLCV_WITH_IMAGE_TAIL
                     detected_candle_count = len(query_candles) + coverage.missing_tail_intervals
                 else:
-                    window_size = request.search_options.window_size or choose_window_size(
+                    window_size = choose_window_size(
                         len(query_candles) + coverage.missing_tail_intervals
                     )
                     validation_response = _validate_window_size(request, window_size)
@@ -171,9 +170,7 @@ class QueryPreparationService:
             query_source = QuerySourceType.IMAGE_EXTRACTED
 
         if query_feature is None:
-            window_size = request.search_options.window_size or choose_window_size(
-                len(query_candles)
-            )
+            window_size = choose_window_size(len(query_candles))
             validation_response = _validate_window_size(request, window_size)
             if validation_response is not None:
                 return validation_response
@@ -206,7 +203,6 @@ class QueryPreparationService:
         source_warnings: list[WarningMessage],
         db_lookup_attempted: bool,
     ) -> tuple[list[Candle], WindowFeature | None, int] | AnalysisSearchResponse:
-        requested_window_size = request.search_options.window_size
         if db_lookup_attempted:
             if not any(
                 warning.code
@@ -231,7 +227,7 @@ class QueryPreparationService:
         shape_result = self.image_shape_extractor.extract_shape_points(
             metadata=metadata,
             image_bytes=image_bytes,
-            target_window_size=requested_window_size,
+            target_window_size=None,
         )
         source_warnings.extend(shape_result.warnings)
         if shape_result.points and not shape_result.is_usable:
@@ -255,7 +251,7 @@ class QueryPreparationService:
             detected_candle_count = (
                 shape_result.quality.candle_count_estimate or len(shape_result.points)
             )
-            window_size = requested_window_size or len(shape_result.points)
+            window_size = len(shape_result.points)
             validation_response = _validate_window_size(request, window_size)
             if validation_response is not None:
                 return validation_response
@@ -268,9 +264,7 @@ class QueryPreparationService:
                 detected_candle_count,
             )
 
-        fallback_window_size = requested_window_size or _fallback_window_size_from_shape_result(
-            shape_result
-        )
+        fallback_window_size = _fallback_window_size_from_shape_result(shape_result)
         query_candles = (
             self.image_candle_extractor.extract_candles(
                 metadata=metadata,
@@ -298,13 +292,12 @@ class QueryPreparationService:
         metadata: ExtractedChartMetadata,
         query_candles: list[Candle],
         image_bytes: bytes | None,
-        requested_window_size: int | None,
         missing_tail_intervals: int,
         source_warnings: list[WarningMessage],
     ) -> WindowFeature | None:
         if missing_tail_intervals <= 0:
             return None
-        target_window_size = requested_window_size or choose_window_size(
+        target_window_size = choose_window_size(
             len(query_candles) + missing_tail_intervals
         )
         shape_result = self.image_shape_extractor.extract_shape_points(

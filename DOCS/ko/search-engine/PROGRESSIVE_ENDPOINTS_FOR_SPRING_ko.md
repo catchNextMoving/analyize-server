@@ -43,12 +43,13 @@ image: image/jpeg 또는 image/png
   "prompt_text": "비슷한 차트 구간 찾아줘",
   "search_options": {
     "search_profile": "fixed_window",
-    "window_size": 48,
     "distance_metric": "l2",
     "top_k": 20
   }
 }
 ```
+
+`window_size`는 최초 사용자 또는 Spring 입력값이 아니다. Search Engine이 인식하거나 조회한 차트 candle 수에서 파생해 `search_context.windowSize`와 `effective_search_options.window_size`로 반환하며, Spring은 이 파생값을 변경하지 않고 `/results`로 전달해야 한다.
 
 응답 예시:
 
@@ -299,7 +300,7 @@ Progressive UX에서는 `/input-pattern`, `/results` 단계별 endpoint 사용�
 
 ## 7. Idempotency 및 오류 계약
 
-두 progressive endpoint는 같은 `request_id`의 기술적 재호출에 대해 `Idempotency-Key`를 사용한다. 물리 Redis key는 key prefix, stage, 현재 feature/context version, `Idempotency-Key`의 SHA-256으로 구성하고, canonical payload hash와 `/input-pattern` 이미지 bytes hash는 Redis value에 저장해 비교한다. payload hash를 물리 key에 넣지 않으므로 같은 key의 다른 payload를 `IDEMPOTENCY_KEY_REUSED`로 판정할 수 있다.
+두 progressive endpoint는 같은 `request_id`의 기술적 재호출에 대해 `Idempotency-Key`를 사용한다. 물리 Redis key는 key prefix, stage, 현재 feature/context version, 검색 실행 version(`image-analysis-v2`), `Idempotency-Key`의 SHA-256으로 구성한다. 이전 분석 pipeline의 완료 응답을 재사용하면 안 되는 변경에서는 검색 실행 version을 올린다. 또한 canonical payload hash와 `/input-pattern` 이미지 bytes hash는 Redis value에 저장해 비교한다. payload hash를 물리 key에 넣지 않으므로 같은 key의 다른 payload를 `IDEMPOTENCY_KEY_REUSED`로 판정할 수 있다.
 
 - 최초 요청은 OpenAI/검색 연산 전에 원자적 Lua script로 `IN_PROGRESS` 실행권을 획득한다.
 - 같은 key와 payload가 실행 중이면 HTTP 409 `REQUEST_IN_PROGRESS`와 `Retry-After: 5`를 반환한다.

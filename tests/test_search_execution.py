@@ -177,7 +177,6 @@ def _analysis_request(request_id: str) -> AnalysisSearchRequest:
             },
             "search_options": {
                 "search_profile": "fixed_window",
-                "window_size": 48,
                 "top_k": 10,
             },
         }

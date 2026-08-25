@@ -14,7 +14,6 @@ def test_heuristic_resolver_extracts_explicit_prompt_slots() -> None:
             "prompt_text": "BTC 1시간봉에서 선물만 보고 ETH는 제외, 거래량 모양도 비슷한 구간",
             "search_options": {
                 "search_profile": "fixed_window",
-                "window_size": 48,
             },
         }
     )
@@ -50,7 +49,6 @@ def test_heuristic_resolver_maps_qualitative_volume_spike_intent() -> None:
             "prompt_text": "BTCUSDT 1h에서 마지막에 거래량이 터지면서 비슷하게 오른 구간",
             "search_options": {
                 "search_profile": "fixed_window",
-                "window_size": 48,
             },
         }
     )
@@ -71,7 +69,6 @@ def test_intent_payload_merges_supported_filters_and_weights() -> None:
             "request_id": "req-payload",
             "search_options": {
                 "search_profile": "fixed_window",
-                "window_size": 48,
             },
         }
     )
@@ -88,7 +85,6 @@ def test_intent_payload_merges_supported_filters_and_weights() -> None:
             },
             "search_options": {
                 "search_profile": "fixed_window",
-                "window_size": 24,
                 "top_k": 20,
             },
             "filters": {
@@ -152,7 +148,6 @@ def test_intent_payload_low_confidence_does_not_change_request() -> None:
             "request_id": "req-low-intent",
             "search_options": {
                 "search_profile": "fixed_window",
-                "window_size": 48,
             },
         }
     )
@@ -169,7 +164,6 @@ def test_intent_payload_low_confidence_does_not_change_request() -> None:
             },
             "search_options": {
                 "search_profile": "fixed_window",
-                "window_size": 24,
                 "top_k": 20,
             },
             "filters": {
@@ -195,7 +189,7 @@ def test_intent_payload_low_confidence_does_not_change_request() -> None:
     )
 
     assert resolved.metadata.symbol is None
-    assert resolved.request.search_options.window_size == 48
+    assert "window_size" not in resolved.request.search_options.model_dump()
     assert resolved.request.search_options.filters.min_avg_quote_volume is None
     assert resolved.warnings[0].code == "low_search_intent_confidence"
 

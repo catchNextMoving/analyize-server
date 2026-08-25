@@ -121,16 +121,19 @@ class RerankWeights(ContractModel):
 
 class SearchOptionRequest(ContractModel):
     search_profile: SearchProfile | None = None
-    window_size: int | None = Field(default=None)
     distance_metric: DistanceMetric = DistanceMetric.L2
     top_k: ResultLimit = DEFAULT_RESULT_LIMIT
     filters: SearchFilters = Field(default_factory=SearchFilters)
     rerank_weights: RerankWeights = Field(default_factory=RerankWeights)
 
+
+class EffectiveSearchOptionRequest(SearchOptionRequest):
+    window_size: int
+
     @field_validator("window_size")
     @classmethod
-    def validate_window_size(cls, value: int | None) -> int | None:
-        if value is not None and value not in SUPPORTED_WINDOW_SIZES:
+    def validate_window_size(cls, value: int) -> int:
+        if value not in SUPPORTED_WINDOW_SIZES:
             raise ValueError(f"window_size must be one of {SUPPORTED_WINDOW_SIZES}")
         return value
 
@@ -457,7 +460,7 @@ class InputPatternResponse(ContractModel):
     request_id: RequestId
     input_pattern: InputPattern | None = None
     search_context: SearchContext | None = None
-    effective_search_options: SearchOptionRequest | None = None
+    effective_search_options: EffectiveSearchOptionRequest | None = None
     effective_search_options_hash: str | None = None
     warnings: list[WarningMessage] = Field(default_factory=list)
     missing_fields: list[str] = Field(default_factory=list)
@@ -467,7 +470,7 @@ class SearchResultsRequest(ContractModel):
     request_id: RequestId
     input_pattern: InputPattern
     search_context: SearchContext
-    search_options: SearchOptionRequest = Field(default_factory=SearchOptionRequest)
+    search_options: EffectiveSearchOptionRequest
 
 
 class SearchResultsResponse(ContractModel):
@@ -484,7 +487,7 @@ class AnalysisSearchResponse(ContractModel):
     search_profile: SearchProfile | None = None
     query_source: QuerySourceType | None = None
     query: QuerySummary | None = None
-    search_options: SearchOptionRequest | None = None
+    search_options: EffectiveSearchOptionRequest | SearchOptionRequest | None = None
     warnings: list[WarningMessage] = Field(default_factory=list)
     missing_fields: list[str] = Field(default_factory=list)
     results: list[SearchResult] = Field(default_factory=list)

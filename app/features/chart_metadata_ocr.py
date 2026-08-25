@@ -137,8 +137,7 @@ class LocalChartMetadataExtractor(ChartMetadataExtractor):
             default_timezone=self.default_timezone,
         )
         warnings = [*fallback.warnings, *local.warnings]
-        local_is_usable = local.confidence >= self.min_confidence
-        if not local_is_usable:
+        if local.confidence < self.min_confidence:
             warnings.append(
                 WarningMessage(
                     code=WarningCode.LOW_METADATA_CONFIDENCE,
@@ -146,9 +145,18 @@ class LocalChartMetadataExtractor(ChartMetadataExtractor):
                 )
             )
 
-        symbol = fallback.symbol or (local.symbol if local_is_usable else None)
-        interval = fallback.interval or (local.interval if local_is_usable else None)
-        date_range = fallback.date_range or (local.date_range if local_is_usable else None)
+        symbol_is_usable = _local_symbol_confidence(local) >= self.min_confidence
+        interval_is_usable = _local_interval_confidence(local) >= self.min_confidence
+        date_range_is_usable = _local_date_range_confidence(local) >= self.min_confidence
+        local_metadata_is_usable = any(
+            (symbol_is_usable, interval_is_usable, date_range_is_usable)
+        )
+
+        symbol = fallback.symbol or (local.symbol if symbol_is_usable else None)
+        interval = fallback.interval or (local.interval if interval_is_usable else None)
+        date_range = fallback.date_range or (
+            local.date_range if date_range_is_usable else None
+        )
         uncertain_fields = tuple(
             field
             for field, value in (
@@ -164,34 +172,71 @@ class LocalChartMetadataExtractor(ChartMetadataExtractor):
             date_range=date_range,
             warnings=warnings,
             instrument_name=fallback.instrument_name,
-            asset_class=fallback.asset_class or (local.asset_class if local_is_usable else None),
+            asset_class=fallback.asset_class or (
+                local.asset_class if symbol_is_usable else None
+            ),
             instrument_type=fallback.instrument_type or (
-                local.instrument_type if local_is_usable else None
+                local.instrument_type if symbol_is_usable else None
             ),
             product_form=fallback.product_form or (
-                local.product_form if local_is_usable else None
+                local.product_form if symbol_is_usable else None
             ),
             exchange=fallback.exchange,
             chart_type=fallback.chart_type,
             confidence=local.confidence,
             uncertain_fields=uncertain_fields,
             visible_time_ticks=tuple(tick.raw_text for tick in local.visible_time_ticks),
-            candle_count_hint=local.candle_count_hint if local_is_usable else None,
+            candle_count_hint=(
+                local.candle_count_hint if local_metadata_is_usable else None
+            ),
             date_range_is_inferred=(
-                local_is_usable
+                date_range_is_usable
                 and local.date_range is not None
                 and fallback.date_range is None
             ),
             date_range_inference_reason=(
                 "local OCR x-axis tick interpolation"
                 if (
-                    local_is_usable
+                    date_range_is_usable
                     and local.date_range is not None
                     and fallback.date_range is None
                 )
                 else fallback.date_range_inference_reason
             ),
         )
+
+
+def _local_symbol_confidence(local: LocalMetadataExtraction) -> float:
+    if local.symbol is None:
+        return 0.0
+    normalized_symbol = local.symbol.upper().replace(" ", "")
+    return max(
+        (
+            candidate.confidence
+            for candidate in local.symbol_candidates
+            if candidate.text.upper().replace(" ", "") == normalized_symbol
+        ),
+        default=0.0,
+    )
+
+
+def _local_interval_confidence(local: LocalMetadataExtraction) -> float:
+    if local.interval is None:
+        return 0.0
+    return max(
+        (
+            candidate.confidence
+            for candidate in local.interval_candidates
+            if _parse_interval(candidate.text) == local.interval
+        ),
+        default=0.0,
+    )
+
+
+def _local_date_range_confidence(local: LocalMetadataExtraction) -> float:
+    if local.date_range is None or len(local.visible_time_ticks) < 2:
+        return 0.0
+    return mean(tick.confidence for tick in local.visible_time_ticks)
 
 
 def extract_local_chart_metadata(
@@ -373,6 +418,14 @@ def _candle_count_badge_hint(
         if not _CANDLE_COUNT_BADGE_MIN_VALUE <= value <= _CANDLE_COUNT_BADGE_MAX_VALUE:
             continue
         if candidate.confidence < _CANDLE_COUNT_BADGE_MIN_CONFIDENCE:
+            continue
+        box_width = max(point[0] for point in candidate.box) - min(
+            point[0] for point in candidate.box
+        )
+        box_height = max(point[1] for point in candidate.box) - min(
+            point[1] for point in candidate.box
+        )
+        if box_width < box_height * 1.3:
             continue
         if candidate.center_x < width * _CANDLE_COUNT_BADGE_MIN_X_RATIO:
             continue

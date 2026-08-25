@@ -233,20 +233,20 @@ ImageExtractionQuality
 
 shape point를 만들지 못하면 전체 image fallback은 후보 검색 전에 중단하고 `needs_clarification`, `missing_fields=["image"]`, `image_candle_extraction_failed`, `이미지로부터 차트 특징을 추출하지 못했습니다. 이미지를 다시 첨부해 주세요.`를 반환한다. 보간 후 target point 수가 모두 채워졌더라도 직접 검출 coverage가 낮으면 낮은 품질로 판정한다. shape `quality_score`가 `0.35` 미만이면 전체 검색과 최근 tail patch에 사용하지 않는다. 이 저품질 경로는 같은 clarification 상태와 `low_image_quality`, `이미지 품질이 저조합니다. 다른 이미지를 선택해 주세요.`를 반환한다. 저품질 tail patch는 건너뛰고 사용 가능한 DB 원본은 그대로 유지한다.
 
-`ChartRegionDetector`는 candle 추출 전에 가격 panel 경계를 결정한다. 세로형 모바일 화면에서는 반복되는 긴 세로 grid line을 먼저 사용하고 colored foreground를 두 번째 실제 탐지 방식으로 사용한다. 둘 다 실패할 때만 `layout_fallback`을 적용한다. `chart_region_detected`는 실제 detector가 성공했을 때만 true이며, `chart_region_fallback_used`가 layout 추정을 별도로 기록한다. fallback도 직접 candle 근거가 동일한 품질 임계값을 통과하면 사용할 수 있다. 이 단계에서 거래량 panel을 가격 chart에서 분리하므로 저점 candle이 crop 하단에서 잘리는 것을 방지한다.
+`ChartRegionDetector`는 candle 추출 전에 가격 panel 경계를 결정한다. 세로형 모바일 화면에서는 반복되는 긴 세로 grid line을 먼저 사용하고 colored foreground를 두 번째 초기 탐지 방식으로 사용하며, 둘 다 실패할 때만 `layout_fallback`으로 초기 후보를 만든다. 그 후보 안에서 정리된 candle 색상 mask의 행별 활성도를 검사해 위쪽 가격 근거와 아래쪽 거래량 근거 사이에 충분히 긴 비활성 간격이 있는지 찾는다. 간격을 찾으면 그 위치에서 경계를 자르고 `price_volume_split`으로 기록하며, 없으면 초기 경계를 유지한다. `chart_region_detected`는 근거 기반 탐지가 성공했을 때만 true이고, `chart_region_fallback_used`는 정제되지 않은 layout 추정을 별도로 기록한다. fallback도 직접 candle 근거가 동일한 품질 임계값을 통과하면 사용할 수 있다. 이 단계에서 거래량 panel을 분리해 거래량 막대가 가짜 저점 candle로 해석되는 것을 방지한다.
 
 `ImageShapeExtractor`는 검출된 가격 panel 안에서 candle 색상 mask를 target window bin으로 나눠 normalized 구조 point를 만든다. chart 상단 지표 범례 band, 가로 overlay, 우측 가격축을 제거하고, monochrome fallback에서는 같은 x 위치에 세로로 반복되는 고밀도 사각형 UI를 floating control로 판단해 제외한다. 빈 bin은 주변 feature point로 보간하되, 품질 점수는 최종 point 수가 아니라 직접 검출된 bin 비율, wick 증거 비율, chart region confidence, 출력 coverage를 함께 사용한다. contour 기반 candle 분리는 보조 fallback으로 유지한다.
 
-요청이 `search_options.window_size`를 명시하면 image fallback도 해당 window size를 그대로 사용한다. 요청이 window size를 생략하면 candle 수는 다음 증거를 결합해 결정한다.
+최초 요청은 `search_options.window_size`를 받지 않는다. image fallback은 항상 다음 차트 근거에서 candle 수를 먼저 결정한 뒤 내부 fixed-window 크기를 선택한다.
 
-1. 차트 우측 상단의 독립된 candle-count 숫자 badge OCR
+1. 차트 우측 상단의 독립된 candle-count 숫자 badge OCR. 작고 정사각형에 가까운 가격축 또는 현재 candle 표시는 제외한다
 2. 가격 panel의 세로 경계 에너지에서 얻은 x축 반복 주기
 3. interval과 date range에서 계산한 calendar 또는 평일 candle 수
 4. 색상·monochrome 연결요소 기반 pixel 후보 수
 
-badge 값은 날짜 범위와 모순되지 않을 때 최우선으로 사용한다. badge가 없으면 x축 주기와 시간 범위 추정치를 결합하고, 작은 candle이 서로 붙어 연결요소 수가 현저히 작아진 경우에는 연결요소 추정치를 폐기한다. 최종 candle 수는 지원 fixed-window 크기인 `12, 24, 48, 72, 96, 120, 144` 중 가장 가까운 값으로 매핑한다. 단순 이미지 확대는 정보량을 늘리지 않으므로 기본 경로에서 사용하지 않는다.
+badge 값은 날짜 범위와 모순되지 않을 때 최우선으로 사용한다. badge가 없으면 x축 주기와 시간 범위 추정치를 결합한다. 시간 근거가 없는 가격/거래량 분리형 모바일 차트에서는 연결요소 수를 하한으로 보고 그 1.5배에서 3배 범위 안의 가장 강한 반복 주기를 사용해 이동평균선이나 overlay 때문에 합쳐진 candle을 복원한다. 작은 candle이 서로 붙어 연결요소 수가 현저히 작아진 경우에는 연결요소 추정치를 폐기한다. 최종 candle 수는 지원 fixed-window 크기인 `12, 24, 48, 72, 96, 120, 144` 중 가장 가까운 값으로 매핑한다. 단순 이미지 확대는 정보량을 늘리지 않으므로 기본 경로에서 사용하지 않는다.
 
-모든 candle 수 근거가 없거나 신뢰할 수 없으면 extractor는 48개 window를 probe하거나 기본값으로 사용하지 않는다. shape 전략과 후보 검색 전에 중단하고 위의 이미지 특징 추출 실패 계약을 반환한다. Spring이 window를 명시했다면 이미지 candle 수 추정에 실패해도 해당 window를 사용할 수 있다.
+모든 candle 수 근거가 없거나 신뢰할 수 없으면 extractor는 48개 window를 probe하거나 기본값으로 사용하지 않는다. shape 전략과 후보 검색 전에 중단하고 위의 이미지 특징 추출 실패 계약을 반환한다.
 
 추가 운영 보강 항목은 증권사별 panel layout 및 candle 색상 threshold 회귀 fixture 확장이다.
 
@@ -287,7 +287,7 @@ endpoint smoke:
 
 이 smoke는 OpenAI 호출 없이 `query.symbol=GUAUSDT`, `query.interval=1d`, `query.range_start=2026-04-12T09:00:00+09:00`, `query.range_end=2026-06-21T09:00:00+09:00`로 파이프라인에 진입하는지 확인한다.
 
-OCR confidence가 낮거나 symbol, interval, date_range 중 하나라도 누락되면 OpenAI backend 또는 사용자 보완 요청으로 fallback하는 정책을 유지한다.
+로컬 OCR의 종합 confidence는 symbol, interval, 시간 tick, date range를 합친 진단용 요약값으로 유지한다. 필드 채택은 독립적으로 판단한다. symbol과 interval은 선택된 값과 일치하는 OCR 후보의 confidence를 사용하고, 추정 date range는 충분히 신뢰할 수 있는 시간 tick이 최소 두 개 있어야 한다. 종합 점수가 낮으면 `low_metadata_confidence` warning을 추가하지만 자체 근거가 임계값을 넘은 다른 필드까지 폐기하지 않는다. hybrid mode는 여전히 누락된 필드만 OpenAI backend로 보낸다.
 
 ## 7. OpenAI Metadata Smoke Test
 

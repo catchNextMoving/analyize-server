@@ -85,7 +85,7 @@ window_size 120 -> stride 12
 window_size 144 -> stride 12
 ```
 
-`FIXED_WINDOW` 리샘플링 규칙 : 사용자 이미지에서 인식된, 또는 찾고자 하는 캔들 수를 기준으로 가장 가까운 `window_size`를 선택한다.
+`FIXED_WINDOW` 리샘플링 규칙: 첨부 차트에서 인식하거나 해석된 DB 범위에서 조회한 candle 수를 기준으로 가장 가까운 `window_size`를 선택한다.
 
 `MULTI_SCALE` profile은 이 `window_size`를 그대로 쓰지 않는다. 원본 구간 길이인 `raw_window_size`와 embedding 길이인 `embedding_resolution`을 분리해서 사용한다.
 

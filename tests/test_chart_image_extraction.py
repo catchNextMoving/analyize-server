@@ -10,7 +10,7 @@ from app.features import (
     image_candle_count,
     shape_sampling,
 )
-from app.features.chart_region import detect_chart_region
+from app.features.chart_region import _price_volume_split_row, detect_chart_region
 from app.schemas.analysis import DateRange
 
 
@@ -198,6 +198,17 @@ def test_candle_count_preprocessing_reuses_probe_region(monkeypatch) -> None:
     assert region_calls == 1
 
 
+def test_price_volume_split_uses_inactive_panel_gap() -> None:
+    candle_mask = np.zeros((240, 200), dtype=np.uint8)
+    candle_mask[20:130, 20:180:15] = 255
+    candle_mask[170:220, 20:180:15] = 255
+
+    split_row = _price_volume_split_row(np, candle_mask)
+
+    assert split_row is not None
+    assert 130 <= split_row < 145
+
+
 def test_periodic_edge_profile_estimates_dense_candle_count() -> None:
     x_values = np.arange(561, dtype=float)
     profile = 100.0 + 60.0 * np.cos((2.0 * np.pi * x_values) / 2.25)
@@ -211,6 +222,21 @@ def test_periodic_edge_profile_estimates_dense_candle_count() -> None:
 
     assert count is not None
     assert 235 <= count <= 245
+
+
+def test_bounded_periodic_count_uses_component_count_as_lower_bound() -> None:
+    x_values = np.arange(972, dtype=float)
+    profile = 100.0 + 60.0 * np.cos((2.0 * np.pi * x_values) / 20.0)
+
+    count = image_candle_count.bounded_periodic_count_from_edge_profile(
+        np,
+        profile,
+        visible_width=875.0,
+        minimum_count=30,
+        maximum_count=60,
+    )
+
+    assert 43 <= count <= 46
 
 
 def test_candle_count_merge_preserves_dense_mobile_candles() -> None:
@@ -317,6 +343,58 @@ def test_mobile_stock_chart_keeps_low_left_edge_and_excludes_floating_controls()
         [point.price_level for point in result.points[24:52]]
     )
     assert result.quality.body_detection_ratio >= 0.7
+
+
+@pytest.mark.parametrize("image_name", ["test4.jpg", "test6.jpg"])
+def test_binance_price_region_excludes_volume_panel(image_name) -> None:
+    image_path = Path("testImg") / image_name
+    if not image_path.exists():
+        pytest.skip(f"local chart regression image is not available: {image_path}")
+    image = cv2.imread(str(image_path))
+
+    region = detect_chart_region(cv2, np, image, target_window_size=48)
+
+    assert region.method == "price_volume_split"
+    assert region.region.y_end <= image.shape[0] * 0.65
+
+
+def test_test4_shape_preserves_breakout_after_volume_panel_split() -> None:
+    image_path = Path("testImg/test4.jpg")
+    if not image_path.exists():
+        pytest.skip(f"local chart regression image is not available: {image_path}")
+
+    result = ImageShapeExtractor().extract_shape_points(
+        metadata=_metadata(),
+        image_bytes=image_path.read_bytes(),
+        target_window_size=None,
+    )
+    prices = np.array([point.price_level for point in result.points])
+
+    assert result.quality.candle_count_estimate is not None
+    assert result.quality.candle_count_estimate > 40
+    assert len(prices) == 48
+    assert np.mean(prices[24:28]) > np.mean(prices[8:22]) + 0.3
+    assert np.mean(prices[-12:]) > np.mean(prices[:20]) + 0.35
+
+
+def test_test6_shape_preserves_rising_structure_without_volume_artifacts() -> None:
+    image_path = Path("testImg/test6.jpg")
+    if not image_path.exists():
+        pytest.skip(f"local chart regression image is not available: {image_path}")
+
+    result = ImageShapeExtractor().extract_shape_points(
+        metadata=_metadata(),
+        image_bytes=image_path.read_bytes(),
+        target_window_size=None,
+    )
+    prices = np.array([point.price_level for point in result.points])
+
+    assert result.quality.candle_count_estimate is not None
+    assert result.quality.candle_count_estimate >= 40
+    assert len(prices) == 48
+    assert np.corrcoef(np.arange(len(prices)), prices)[0, 1] > 0.85
+    assert np.max(np.abs(np.diff(prices))) < 0.2
+    assert np.mean(prices[-12:]) > np.mean(prices[:20]) + 0.55
 
 
 @pytest.mark.skipif(

@@ -112,6 +112,15 @@ def _store(client: FakeRedisClient | None = None) -> RedisIdempotencyStore:
     )
 
 
+def test_redis_key_includes_image_analysis_execution_version() -> None:
+    redis_key = _store().redis_key(
+        "chart-search:req-versioned:input-pattern",
+        "input-pattern",
+    )
+
+    assert ":image-analysis-v2:" in redis_key
+
+
 def test_two_coordinators_share_completed_response_and_execute_once() -> None:
     client = FakeRedisClient()
     first = IdempotencyCoordinator(_store(client))
@@ -233,7 +242,7 @@ def _input_pattern_call(client: TestClient, request_id: str = "req-idempotent", 
     request = {
         "request_id": request_id,
         "prompt_text": prompt,
-        "search_options": {"search_profile": "fixed_window", "window_size": 48, "top_k": 10},
+        "search_options": {"search_profile": "fixed_window", "top_k": 10},
     }
     return client.post(
         "/api/v1/searches/input-pattern",
@@ -375,7 +384,7 @@ def test_required_and_invalid_idempotency_key_contract(monkeypatch) -> None:
     client = _idempotent_client(monkeypatch, service)
     request = {
         "request_id": "req-key-contract",
-        "search_options": {"search_profile": "fixed_window", "window_size": 48, "top_k": 10},
+        "search_options": {"search_profile": "fixed_window", "top_k": 10},
     }
     missing = client.post(
         "/api/v1/searches/input-pattern",
@@ -408,7 +417,7 @@ def test_legacy_response_flag_hides_additive_fields_from_strict_spring_dto(monke
             "request": json.dumps(
                 {
                     "request_id": "req-legacy-response",
-                    "search_options": {"search_profile": "fixed_window", "window_size": 48, "top_k": 10},
+                    "search_options": {"search_profile": "fixed_window", "top_k": 10},
                 }
             )
         },
@@ -439,7 +448,7 @@ def test_v2_input_returns_effective_options_hash_and_results_reject_changes(monk
                         "start_time": "2024-01-01T00:00:00+00:00",
                         "end_time": "2024-01-03T00:00:00+00:00",
                     },
-                    "search_options": {"search_profile": "fixed_window", "window_size": 48, "top_k": 10},
+                    "search_options": {"search_profile": "fixed_window", "top_k": 10},
                 }
             )
         },
@@ -447,6 +456,10 @@ def test_v2_input_returns_effective_options_hash_and_results_reject_changes(monk
     )
     assert prepared.status_code == 200
     body = prepared.json()
+    assert (
+        body["effective_search_options"]["window_size"]
+        == body["search_context"]["windowSize"]
+    )
     assert body["effective_search_options"]["filters"]["market_types"] == ["USD_M_FUTURES"]
     assert body["search_context"]["contextSchemaVersion"] == CONTEXT_SCHEMA_VERSION
     assert body["search_context"]["featureVersion"] == FEATURE_VERSION
@@ -564,7 +577,6 @@ def test_v2_results_never_exceed_effective_result_limit(monkeypatch) -> None:
                         "request_id": request_id,
                         "search_options": {
                             "search_profile": "fixed_window",
-                            "window_size": 48,
                             "top_k": result_limit,
                         },
                     }

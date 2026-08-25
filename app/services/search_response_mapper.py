@@ -16,6 +16,7 @@ from app.schemas.analysis import (
     AnalysisSearchRequest,
     AnalysisSearchResponse,
     ChartTarget,
+    EffectiveSearchOptionRequest,
     InputPattern,
     InputPatternResponse,
     PatternPoint,
@@ -39,6 +40,18 @@ from app.services.search_options import (
 from app.services.search_request_resolver import query_market_type_hint
 
 
+def _effective_search_options(
+    request: AnalysisSearchRequest,
+    window_size: int,
+) -> EffectiveSearchOptionRequest:
+    return EffectiveSearchOptionRequest.model_validate(
+        {
+            **request.search_options.model_dump(mode="python"),
+            "window_size": window_size,
+        }
+    )
+
+
 class SearchResponseMapper:
     """Maps internal request/query/search outcomes to external response schemas."""
 
@@ -58,7 +71,7 @@ class SearchResponseMapper:
             search_profile=request.search_options.search_profile,
             query_source=prepared.source,
             query=prepared.summary,
-            search_options=request.search_options,
+            search_options=_effective_search_options(request, prepared.feature.window_size),
             results=execution.results,
             input_pattern=input_pattern,
             search_context=search_context,
@@ -101,7 +114,7 @@ class SearchResponseMapper:
             metadata=metadata,
             market_symbol=market_symbol,
         )
-        effective_options = request.search_options
+        effective_options = _effective_search_options(request, prepared.feature.window_size)
         effective_options_hash = canonical_json_hash(
             effective_options.model_dump(mode="json", by_alias=True)
         )

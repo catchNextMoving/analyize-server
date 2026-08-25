@@ -182,10 +182,6 @@ def _merge_search_options_payload(
         profile = _parse_search_profile(option_payload.get("search_profile"))
         if profile is not None:
             update["search_profile"] = profile
-    if "window_size" not in options.model_fields_set:
-        window_size = _optional_int(option_payload.get("window_size"))
-        if window_size is not None:
-            update["window_size"] = window_size
     if "top_k" not in options.model_fields_set:
         top_k = _optional_int(option_payload.get("top_k"))
         if top_k is not None:

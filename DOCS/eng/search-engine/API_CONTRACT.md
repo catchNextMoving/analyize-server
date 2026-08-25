@@ -71,7 +71,6 @@ Minimum image request:
   "prompt_text": "Find historically similar chart windows.",
   "search_options": {
     "search_profile": "fixed_window",
-    "window_size": 48,
     "distance_metric": "l2",
     "top_k": 20,
     "filters": {
@@ -113,7 +112,6 @@ Structured metadata may be provided by Spring when already known:
   },
   "search_options": {
     "search_profile": "fixed_window",
-    "window_size": 48,
     "distance_metric": "l2",
     "top_k": 10
   }
@@ -126,7 +124,7 @@ Request field rules:
 request_id       required, trimmed non-empty string
 search_profile   required for search; MVP supports fixed_window only
 distance_metric  MVP supports l2 only; cosine returns invalid_request
-window_size      optional; supported values are 12, 24, 48, 72, 96, 120, 144
+window_size      rejected in initial AnalysisSearchRequest payloads (/analysis/search, /searches, /input-pattern); derived from the chart and returned in query, search_context, and effective_search_options
 top_k            final result count, one of 10, 20, or 30; the valid stage-1 candidate target is top_k * 10 (100, 200, or 300)
 symbol           optional if metadata extraction can find it from image
 interval         optional if metadata extraction can find it from image; supported values are 5m, 15m, 30m, 1h, 4h, 1d, 3d, 1w
@@ -213,7 +211,12 @@ Common response:
     "distance_metric": "l2",
     "feature_version": "chart-window-v1"
   },
-  "search_options": {},
+  "search_options": {
+    "search_profile": "fixed_window",
+    "window_size": 48,
+    "distance_metric": "l2",
+    "top_k": 10
+  },
   "warnings": [],
   "missing_fields": [],
   "results": [],

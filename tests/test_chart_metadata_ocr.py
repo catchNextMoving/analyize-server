@@ -64,6 +64,7 @@ def test_candle_count_badge_hint_reads_chart_top_right_counter() -> None:
     image = np.zeros((1404, 648, 3), dtype=np.uint8)
     candidates = [
         _candidate("243", 0.64, 594, 448, 634, 471),
+        _candidate("88", 0.95, 590, 360, 632, 402),
         _candidate("28000", 0.95, 558, 497, 622, 518),
         _candidate("2026", 0.90, 550, 1170, 610, 1190),
     ]
@@ -71,6 +72,16 @@ def test_candle_count_badge_hint_reads_chart_top_right_counter() -> None:
     count = _candle_count_badge_hint(candidates, image)
 
     assert count == 243
+
+
+def test_binance_square_price_axis_badge_is_not_a_candle_count() -> None:
+    np = pytest.importorskip("numpy")
+    image = np.zeros((2340, 1080, 3), dtype=np.uint8)
+    candidates = [
+        _candidate("88", 0.58, 996, 633, 1042, 675),
+    ]
+
+    assert _candle_count_badge_hint(candidates, image) is None
 
 
 @pytest.mark.parametrize(
@@ -417,6 +428,65 @@ def test_low_confidence_local_ocr_does_not_confirm_required_metadata(monkeypatch
     assert metadata.candle_count_hint is None
     assert metadata.warnings[-1].code == "low_metadata_confidence"
 
+
+
+def test_confident_fields_survive_low_aggregate_metadata_confidence(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(
+        chart_metadata_ocr,
+        "extract_local_chart_metadata",
+        lambda **_kwargs: LocalMetadataExtraction(
+            symbol="SYNUSDT",
+            interval=CandleInterval.FOUR_HOURS,
+            date_range=None,
+            confidence=0.4446,
+            symbol_candidates=(
+                _candidate("SYNUSDT", 0.7963, 40, 40, 140, 65),
+            ),
+            interval_candidates=(
+                _candidate("4h", 0.6636, 180, 180, 220, 205),
+            ),
+            visible_time_ticks=(),
+            candle_count_hint=48,
+        ),
+    )
+
+    metadata = LocalChartMetadataExtractor(min_confidence=0.55).extract(
+        AnalysisSearchRequest.model_validate({"request_id": "req-partial-local-ocr"}),
+        image_bytes=b"image",
+    )
+
+    assert metadata.symbol == "SYNUSDT"
+    assert metadata.interval == CandleInterval.FOUR_HOURS
+    assert metadata.date_range is None
+    assert metadata.missing_fields == ["date_range"]
+    assert metadata.candle_count_hint == 48
+    assert metadata.confidence == pytest.approx(0.4446)
+    assert metadata.warnings[-1].code == "low_metadata_confidence"
+
+
+def test_test6_adapter_keeps_confident_symbol_and_interval(
+    monkeypatch,
+    local_chart_regression_results,
+) -> None:
+    local = local_chart_regression_results["test6.jpg"]
+    monkeypatch.setattr(
+        chart_metadata_ocr,
+        "extract_local_chart_metadata",
+        lambda **_kwargs: local,
+    )
+
+    metadata = LocalChartMetadataExtractor(min_confidence=0.55).extract(
+        AnalysisSearchRequest.model_validate({"request_id": "req-test6-local-ocr"}),
+        image_bytes=b"image",
+    )
+
+    assert local.confidence < 0.55
+    assert metadata.symbol == "SYNUSDT"
+    assert metadata.interval == CandleInterval.FOUR_HOURS
+    assert metadata.date_range is None
+    assert metadata.missing_fields == ["date_range"]
 
 
 def test_local_ocr_structures_postprocessing_runtime_failure(

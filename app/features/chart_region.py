@@ -2,6 +2,19 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from app.features.candle_masks import (
+    clean_candle_component_mask,
+    combine_masks,
+    detect_candle_color_masks,
+    remove_horizontal_overlay_lines,
+)
+
+
+_MIN_PANEL_GAP_HEIGHT_RATIO = 0.03
+_PANEL_GAP_SEARCH_START_RATIO = 0.45
+_PANEL_GAP_SEARCH_END_RATIO = 0.90
+_PANEL_EVIDENCE_HEIGHT_RATIO = 0.03
+
 
 @dataclass(frozen=True)
 class ChartRegion:
@@ -37,17 +50,133 @@ def detect_chart_region(cv2, np, image, target_window_size: int) -> ChartRegionD
     height, width = image.shape[:2]
     grid_region = _detect_grid_price_panel(cv2, np, image)
     if grid_region is not None:
-        return grid_region
+        return _refine_price_volume_split(
+            cv2,
+            np,
+            image,
+            grid_region,
+            target_window_size,
+        )
 
     color_region = _detect_colored_content_region(cv2, np, image, target_window_size)
     if color_region is not None:
-        return color_region
+        return _refine_price_volume_split(
+            cv2,
+            np,
+            image,
+            color_region,
+            target_window_size,
+        )
 
-    return ChartRegionDetection(
+    fallback_region = ChartRegionDetection(
         region=_fallback_chart_region(height, width),
         confidence=0.55,
         method="layout_fallback",
     )
+    return _refine_price_volume_split(
+        cv2,
+        np,
+        image,
+        fallback_region,
+        target_window_size,
+    )
+
+
+def _refine_price_volume_split(
+    cv2,
+    np,
+    image,
+    detection: ChartRegionDetection,
+    target_window_size: int,
+) -> ChartRegionDetection:
+    y_start, y_end, x_start, x_end = detection.region.as_tuple()
+    crop = image[y_start:y_end, x_start:x_end]
+    if crop.size == 0:
+        return detection
+
+    crop_height, crop_width = crop.shape[:2]
+    hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
+    selection = detect_candle_color_masks(cv2, np, hsv, target_window_size)
+    masks = [
+        clean_candle_component_mask(
+            cv2,
+            np,
+            remove_horizontal_overlay_lines(cv2, np, mask),
+            target_window_size,
+        )
+        for mask in selection.masks
+    ]
+    combined = combine_masks(cv2, np, masks, crop_height, crop_width)
+    split_row = _price_volume_split_row(np, combined)
+    if split_row is None:
+        return detection
+
+    refined_y_end = y_start + split_row
+    if refined_y_end <= y_start or refined_y_end >= y_end:
+        return detection
+    return ChartRegionDetection(
+        region=ChartRegion(
+            y_start=y_start,
+            y_end=refined_y_end,
+            x_start=x_start,
+            x_end=x_end,
+        ),
+        confidence=max(0.78, detection.confidence),
+        method="price_volume_split",
+    )
+
+
+def _price_volume_split_row(np, candle_mask) -> int | None:
+    if candle_mask.size == 0:
+        return None
+    height, width = candle_mask.shape[:2]
+    minimum_gap_height = max(12, int(height * _MIN_PANEL_GAP_HEIGHT_RATIO))
+    minimum_evidence_rows = max(
+        8,
+        int(height * _PANEL_EVIDENCE_HEIGHT_RATIO),
+    )
+    active_threshold = max(2, int(width * 0.002))
+    active_rows = np.sum(candle_mask > 0, axis=1) >= active_threshold
+    search_start = int(height * _PANEL_GAP_SEARCH_START_RATIO)
+    search_end = int(height * _PANEL_GAP_SEARCH_END_RATIO)
+
+    gaps: list[tuple[int, int]] = []
+    gap_start: int | None = None
+    for row in range(search_start, min(height, search_end + 1)):
+        if not active_rows[row] and gap_start is None:
+            gap_start = row
+            continue
+        if active_rows[row] and gap_start is not None:
+            gaps.append((gap_start, row))
+            gap_start = None
+    if gap_start is not None:
+        gaps.append((gap_start, min(height, search_end + 1)))
+
+    candidates: list[tuple[int, int]] = []
+    evidence_window = max(1, int(height * 0.30))
+    for start, end in gaps:
+        gap_height = end - start
+        if gap_height < minimum_gap_height:
+            continue
+        upper_start = max(0, start - evidence_window)
+        lower_end = min(height, end + evidence_window)
+        upper_evidence = int(np.count_nonzero(active_rows[upper_start:start]))
+        lower_evidence = int(np.count_nonzero(active_rows[end:lower_end]))
+        if (
+            upper_evidence < minimum_evidence_rows
+            or lower_evidence < minimum_evidence_rows
+        ):
+            continue
+        candidates.append((start, end))
+
+    if not candidates:
+        return None
+    start, end = max(candidates, key=lambda gap: gap[1] - gap[0])
+    margin = min(
+        max(4, int(height * 0.015)),
+        max(4, (end - start) // 4),
+    )
+    return min(height, start + margin)
 
 
 def _detect_grid_price_panel(cv2, np, image) -> ChartRegionDetection | None:

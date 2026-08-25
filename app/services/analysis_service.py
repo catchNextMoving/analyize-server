@@ -345,10 +345,7 @@ def _validate_progressive_search_request(
             ],
         )
 
-    if (
-        request.search_options.window_size is not None
-        and request.search_options.window_size != request.search_context.window_size
-    ):
+    if request.search_options.window_size != request.search_context.window_size:
         return SearchResultsResponse(
             status=SearchStatus.INVALID_REQUEST,
             request_id=request.request_id,
