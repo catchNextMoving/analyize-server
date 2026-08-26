@@ -6,9 +6,8 @@
 - `main`은 운영 릴리스가 승인된 코드만 보관한다.
 - 운영 릴리스 PR은 반드시 이 저장소의 `develop`에서 `main`으로 보내야 하며 feature branch와 fork는 릴리스를 시작할 수 없다.
 - 사용자가 올바른 제목의 `develop -> main` 릴리스 PR을 수동으로 머지하는 것을 최종 운영 배포 승인으로 간주한다.
-- 잘못된 merge 방식으로 `main`이 먼저 변경되는 것을 막고 릴리스 ancestry를 감사할 수 있도록 저장소는 **Create a merge commit**만 PR merge 방식으로 허용해야 한다.
-- 릴리스 ancestry를 감사할 수 있도록 반드시 **Create a merge commit** 방식으로 머지한다.
-- Workflow는 merge commit에 annotated version tag를 만들고 이미지 게시와 배포를 시작한다.
+- merge commit, squash merge, rebase merge를 모두 지원한다.
+- Workflow는 GitHub가 `main`에 반영한 commit에 annotated version tag를 만들고 이미지 게시와 배포를 시작한다.
 - `main`과 릴리스 tag에 직접 commit하거나 force push하지 않고, 게시한 tag를 이동하지 않는다.
 
 ```text
@@ -55,9 +54,9 @@ release: vMAJOR.MINOR.PATCH-beta.N
 
 1. main PR 자동 테스트와 릴리스 메타데이터 검증이 모두 성공했는지 확인한다.
 2. PR이 같은 저장소의 `develop`에서 시작됐는지 검증한다.
-3. 정확한 PR 제목, 애플리케이션 버전, merge commit과 `main` ancestry를 검증한다.
+3. 정확한 PR 제목, 애플리케이션 버전, 릴리스 commit과 `main` ancestry를 검증한다.
 4. 중앙 배포 GitHub App 설정이 없으면 tag 생성 전에 실패한다.
-5. merge commit에 annotated tag를 생성하거나 같은 commit의 올바른 기존 tag를 안전하게 재사용한다.
+5. 릴리스 commit에 annotated tag를 생성하거나 같은 commit의 올바른 기존 tag를 안전하게 재사용한다.
 6. 릴리스 버전과 source SHA image tag가 이미 같은 image를 가리키면 기존 digest를 재사용하고, 둘 다 없을 때만 `linux/amd64` image를 빌드·게시한다.
 7. 정확한 불변 digest를 중앙 배포 Workflow에 전달한다.
 

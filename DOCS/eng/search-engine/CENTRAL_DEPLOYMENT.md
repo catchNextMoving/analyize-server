@@ -11,7 +11,7 @@ After an approved main release pull request is merged, the source workflow dispa
 | `service` | `analyize-server` |
 | `image` | `ghcr.io/catchnextmoving/analyize-server@sha256:<digest>` |
 | `source_repository` | GitHub `owner/name` for this repository |
-| `source_sha` | Full 40-character main merge commit SHA |
+| `source_sha` | Full 40-character SHA applied to `main` by the release PR merge |
 
 The dispatch is enabled only when both repository settings exist:
 

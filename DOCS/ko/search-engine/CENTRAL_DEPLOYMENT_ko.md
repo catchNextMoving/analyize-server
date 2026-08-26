@@ -11,7 +11,7 @@
 | `service` | `analyize-server` |
 | `image` | `ghcr.io/catchnextmoving/analyize-server@sha256:<digest>` |
 | `source_repository` | 이 저장소의 GitHub `owner/name` |
-| `source_sha` | main merge commit의 전체 40자 SHA |
+| `source_sha` | 릴리스 PR 머지로 `main`에 반영된 전체 40자 SHA |
 
 다음 repository 설정이 모두 있을 때만 중앙 호출을 활성화한다.
 
