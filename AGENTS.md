@@ -43,6 +43,7 @@ Service identity: `Historical Crypto Chart Similarity Search`
   - PostgreSQL-backed search reads with in-memory test support.
   - Redis-backed progressive-request idempotency, effective search options/hash, and context/feature version contracts.
   - Compatibility flags for staged Spring rollout.
+  - Pull-request CI and main-release approval flow with versioned GHCR publication and central digest deployment.
 - In progress:
   - Production rollout and observation of the Spring-Python progressive V2 and required-idempotency-header modes.
   - Search-quality hardening, feature-table generation, and live-data verification.
@@ -100,6 +101,8 @@ Service identity: `Historical Crypto Chart Similarity Search`
 ## 7) Testing and Verification
 
 - Run the full suite with `\.venv\Scripts\python.exe -m pytest -q` on Windows.
+- Tests marked `local_regression` require ignored `testImg` assets, stay excluded from automated pull-request checks, and run locally with `\.venv\Scripts\python.exe -m pytest -q -m local_regression` when search or OCR regression verification is needed.
+- Tests marked `integration` require live Redis 8.2 or PostgreSQL 18 services, stay excluded from automated pull-request checks, and run locally with `\.venv\Scripts\python.exe scripts\run_integration_tests.py`, which creates and removes isolated Docker containers and supplies the required environment variables.
 - Use FastAPI `TestClient` for HTTP contract tests and mocks/fakes for external providers.
 - Add success and representative failure tests for new endpoints or contract branches.
 - Add regression tests for feature extraction, similarity scoring, ranking, result limits, and version compatibility when those behaviors change.
@@ -118,6 +121,9 @@ Service identity: `Historical Crypto Chart Similarity Search`
 
 ## 9) Branch and Pull Request Workflow
 
+- Before handling a production release PR from `develop` to `main` or a GitHub Release, read `DOCS/eng/search-engine/RELEASE_PROCESS.md` completely and follow it. The user merging a correctly versioned main release PR is the final deployment approval and automatically creates the annotated version tag and starts production deployment. Creating the main release PR and publishing the GitHub Release remain separate external actions, and each requires an explicit user request in the current conversation.
+- A production release PR must come from this repository's `develop` branch and target `main`. Merge commit, squash merge, and rebase merge are all supported. Do not release from a feature branch or fork.
+- A production release PR targeting `main` must use exactly `release: vMAJOR.MINOR.PATCH` or `release: vMAJOR.MINOR.PATCH-beta.N` as its title, and that version must match `app.__version__`.
 - Never work directly on the base branch. Check the current branch and worktree first, preserve unrelated user changes, and create or switch to a dedicated task branch.
 - The intended base branch for normal work is `develop` unless the user specifies another base.
 - Use an English conventional branch prefix such as `feat/`, `fix/`, `refactor/`, `docs/`, `test/`, `chore/`, `build/`, or `hotfix/`.

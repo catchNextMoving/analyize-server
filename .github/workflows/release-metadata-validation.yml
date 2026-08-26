@@ -1,0 +1,54 @@
+name: PR 릴리즈 검증
+
+on:
+  pull_request:
+    branches:
+      - main
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - edited
+
+permissions:
+  contents: read
+
+jobs:
+  validate-release:
+    name: 배포용 릴리즈 정보 검증
+    runs-on: ubuntu-latest
+    steps:
+      - name: 소스와 태그 체크아웃
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Python 설정
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - name: 릴리즈 정보 검증
+        shell: bash
+        env:
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          PR_HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          if [[ "$PR_HEAD_REF" != "develop" || "$PR_HEAD_REPOSITORY" != "$GITHUB_REPOSITORY" ]]; then
+            echo "Production release PRs must come from this repository's develop branch." >&2
+            exit 1
+          fi
+
+          tag="$(bash .github/scripts/resolve-release-tag.sh "$PR_TITLE")"
+          application_version="$(python -c 'from app import __version__; print(__version__)')"
+          if [[ "$tag" != "v${application_version}" ]]; then
+            echo "Release tag $tag does not match app.__version__ v${application_version}." >&2
+            exit 1
+          fi
+          if git show-ref --verify --quiet "refs/tags/$tag"; then
+            echo "Release tag already exists: $tag" >&2
+            exit 1
+          fi
+          bash .github/scripts/validate-release-tag-order.sh "$tag"
+          echo "Release metadata is valid: $tag"

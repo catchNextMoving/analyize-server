@@ -218,7 +218,7 @@ If process inspection or shutdown is denied, open PowerShell as Administrator, r
 
 ## 10. Search Idempotency Redis Configuration
 
-Progressive `/input-pattern` and `/results` idempotency uses a dedicated Redis process, separate from Spring Session/SSE Redis. Local Docker Compose publishes it at `127.0.0.1:6380` with 4 GB, `noeviction`, and AOF enabled.
+Progressive `/input-pattern` and `/results` idempotency uses a dedicated Redis process, separate from Spring Session/SSE Redis. Local development uses `127.0.0.1:6380` when a developer starts a dedicated Redis. Central production deployment uses `redis:8.2-alpine` at the internal address `search-redis:6379`, requires a password, and enables AOF; see `CENTRAL_DEPLOYMENT.md`.
 Each Python process creates one Redis client and connection pool during the FastAPI lifespan, reuses that pool for all idempotency Lua operations, and closes it during application shutdown. Do not create and close a new Redis client for each claim, completion, or release command.
 
 
@@ -238,7 +238,7 @@ SEARCH_IDEMPOTENCY_REQUIRED=false
 PROGRESSIVE_RESPONSE_V2_ENABLED=false
 ```
 
-Requests carrying an Idempotency-Key fail closed with HTTP 503 when Redis is unconfigured or a connection/write/`noeviction` error occurs. Keep both rollout flags `false` until the Spring DTO and header integration is ready. Enable the V2 response first and required-header mode last.
+Requests carrying an Idempotency-Key fail closed with HTTP 503 when Redis is unconfigured or a connection/write error occurs. Keep both rollout flags `false` until the Spring DTO and header integration is ready. Enable the V2 response first and required-header mode last.
 
 ## 11. Startup validation and the search time budget
 

@@ -226,7 +226,7 @@ http://127.0.0.1:8000/api/v1/health
 
 ## 10. 검색 멱등성 Redis 설정
 
-Progressive `/input-pattern`, `/results`의 멱등성은 Spring Session/SSE Redis와 분리된 검색 전용 Redis를 사용한다. 로컬 Docker Compose는 `127.0.0.1:6380`으로 게시하며 4GB `noeviction`, AOF 설정을 사용한다.
+Progressive `/input-pattern`, `/results`의 멱등성은 Spring Session/SSE Redis와 분리된 검색 전용 Redis를 사용한다. 로컬 개발은 개발자가 전용 Redis를 기동했을 때 `127.0.0.1:6380`을 사용한다. 중앙 운영 배포는 내부 주소 `search-redis:6379`의 `redis:8.2-alpine`을 사용하고 password와 AOF를 활성화한다. 자세한 계약은 `CENTRAL_DEPLOYMENT_ko.md`를 따른다.
 각 Python 프로세스는 FastAPI lifespan 동안 하나의 Redis client와 connection pool을 생성하고 모든 멱등성 Lua 연산에서 재사용하며, 애플리케이션 종료 시 닫는다. claim, complete, release 명령마다 새 Redis client를 생성하고 닫지 않는다.
 
 
@@ -246,7 +246,7 @@ SEARCH_IDEMPOTENCY_REQUIRED=false
 PROGRESSIVE_RESPONSE_V2_ENABLED=false
 ```
 
-Redis가 설정되지 않았거나 연결·쓰기·`noeviction` 오류가 발생하면 Idempotency-Key가 있는 요청은 HTTP 503으로 fail-closed된다. Spring DTO와 header 연동이 완료되기 전에는 두 rollout flag를 `false`로 유지하고, V2 응답을 먼저 활성화한 뒤 header 필수 모드를 활성화한다.
+Redis가 설정되지 않았거나 연결·쓰기 오류가 발생하면 Idempotency-Key가 있는 요청은 HTTP 503으로 fail-closed된다. Spring DTO와 header 연동이 완료되기 전에는 두 rollout flag를 `false`로 유지하고, V2 응답을 먼저 활성화한 뒤 header 필수 모드를 활성화한다.
 
 ## 11. 시작 시점 설정 검증과 검색 시간 예산
 

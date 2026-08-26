@@ -677,6 +677,7 @@ def _real_redis_claim_worker(
         redis_client.close()
 
 
+@pytest.mark.integration
 def test_real_redis_atomic_claim_is_safe_across_processes() -> None:
     host = os.getenv("SEARCH_IDEMPOTENCY_REDIS_TEST_HOST")
     if not host:
@@ -734,6 +735,7 @@ def test_real_redis_atomic_claim_is_safe_across_processes() -> None:
     try:
         redis_key = store.redis_key(idempotency_key, "input-pattern")
         client = redis_client.raw_client
+        assert client.info("server")["redis_version"].startswith("8.2.")
         in_progress_ttl = client.ttl(redis_key)
         record = json.loads(client.get(redis_key))
         assert 0 < in_progress_ttl <= 60

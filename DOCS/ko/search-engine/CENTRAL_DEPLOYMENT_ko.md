@@ -1,28 +1,43 @@
-# 중앙 자동배포
+# 중앙 자동배포 연동
 
-## 실행 조건과 순서
+소스 저장소는 테스트, 애플리케이션 이미지, GHCR 게시와 중앙 Workflow 요청을 담당한다. `catchNextMoving/deployment` 저장소는 운영 Compose 자산, secret, Nginx 전환, Blue/Green orchestration, readiness, smoke check와 rollback을 담당한다.
 
-`main`에 push되면 `.github/workflows/deploy.yml`이 실행된다. Workflow는 다음 작업을 순서대로 수행한다.
+## 소스와 중앙 저장소 계약
 
-1. 개발, vision 및 OCR 의존성을 설치하고 전체 pytest suite를 실행한다.
-2. `linux/amd64` 운영 Docker 이미지를 빌드한다.
-3. `ghcr.io/catchnextmoving/analyize-server:<commit-sha>`를 GHCR에 게시한다.
-4. 이미지 push 결과가 반환한 변경 불가능한 digest를 읽고 검증한다.
-5. digest 고정 이미지 주소로 중앙 배포 Workflow를 호출한다.
+승인된 main 릴리스 PR이 머지되면 소스 Workflow가 `catchNextMoving/deployment/.github/workflows/deploy-service.yml`을 다음 입력으로 호출한다.
 
-의존성 설치, 테스트, 이미지 빌드, 이미지 게시, digest 검증 또는 GitHub App token 생성 중 하나라도 실패하면 중앙 배포 호출 단계에 도달하지 않는다.
+| 입력 | 계약 |
+|---|---|
+| `service` | `analyize-server` |
+| `image` | `ghcr.io/catchnextmoving/analyize-server@sha256:<digest>` |
+| `source_repository` | 이 저장소의 GitHub `owner/name` |
+| `source_sha` | 릴리스 PR 머지로 `main`에 반영된 전체 40자 SHA |
 
-## 중앙 호출 계약
+다음 repository 설정이 모두 있을 때만 중앙 호출을 활성화한다.
 
-Workflow는 GitHub Actions `workflow_dispatch` API로 `catchNextMoving/deployment` 저장소 `main` ref의 `deploy-service.yml`을 호출한다. 다음 값을 전달한다.
+- Actions variable `CNT_DEPLOY_APP_ID`
+- Actions secret `CNT_DEPLOY_APP_PRIVATE_KEY`
 
-- `service`: `analyize-server`
-- `image`: `ghcr.io/catchnextmoving/analyize-server@sha256:<digest>`
-- `source_repository`: `catchNextMoving/analyize-server`
-- `source_sha`: 실행을 발생시킨 `github.sha`
+두 설정은 모두 필수다. 하나라도 없으면 release tag를 만들거나 image를 게시하기 전에 운영 릴리스가 실패한다. GitHub App은 deployment 저장소에만 설치하고 Actions write 권한을 부여한다.
 
-저장소 간 요청에는 `actions/create-github-app-token@v2`가 발급한 단기 installation token을 사용한다. `CNT_DEPLOY_APP_ID`는 repository variable이고 `CNT_DEPLOY_APP_PRIVATE_KEY`는 repository secret이다. token의 범위는 owner `catchNextMoving`과 repository `deployment`로 제한한다. Workflow의 `GITHUB_TOKEN`에는 `contents: read`와 `packages: write` 권한만 부여하고 중앙 Workflow 호출에는 사용하지 않는다.
+## 운영 dependency 계약
 
-## 책임 경계
+중앙 배포는 PostgreSQL 18 + pgvector 공용 서비스와 Spring session/event Redis에서 분리한 검색 멱등성 전용 Redis를 제공한다.
 
-이 저장소는 변경 불가능한 서비스 이미지를 빌드·게시하고 배포를 요청한다. 운영 서버 SSH, self-hosted runner, Docker Compose, PostgreSQL 운영, 외부 Nginx, Blue/Green 전환과 롤백은 담당하지 않는다. 이 책임은 중앙 deployment 저장소가 가진다.
+검색 Redis 계약은 다음과 같다.
+
+```dotenv
+SEARCH_IDEMPOTENCY_REDIS_HOST=search-redis
+SEARCH_IDEMPOTENCY_REDIS_PORT=6379
+SEARCH_IDEMPOTENCY_REDIS_PASSWORD=<central secret>
+SEARCH_IDEMPOTENCY_REDIS_DATABASE=0
+SEARCH_IDEMPOTENCY_REDIS_SSL_ENABLED=false
+```
+
+중앙 Compose는 `redis:8.2-alpine`을 사용하고 password와 AOF를 활성화하며 `/data`를 영속화하고 내부 Docker network에서만 Redis를 노출한다. 애플리케이션 저장소는 로컬 개발 기본값 `127.0.0.1:6380`을 유지하고 운영 환경에서 위 중앙 값으로 덮어쓴다.
+
+개발자 실행 integration 테스트는 운영과 같은 `redis:8.2-alpine`, `pgvector/pgvector:pg18` 서버 버전을 사용한다. 운영 secret이나 persistence까지 재현하지는 않지만 실제 배포 major/minor 버전에 대한 protocol과 repository 동작을 검증한다. PR 자동화에서는 이 서비스들을 기동하지 않는다.
+
+## 배포 동작
+
+중앙 배포는 불변 digest로 비활성 검색 서버 color를 기동하고 readiness 성공 후에만 내부 Nginx upstream을 전환한다. readiness 또는 smoke check가 실패하면 기존 활성 color를 유지한다. 직전 정상 color는 다음 배포 전까지 즉시 rollback할 대상으로 남긴다.

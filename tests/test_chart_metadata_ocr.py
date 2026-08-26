@@ -101,6 +101,7 @@ def test_local_ocr_parser_supports_short_intervals(text, expected) -> None:
     assert parse_ocr_interval(text) == expected
 
 
+@pytest.mark.local_regression
 @pytest.mark.skipif(
     not Path("testImg/stock_test1.jpg").exists(),
     reason="local stock chart regression image is not available",
@@ -113,6 +114,7 @@ def test_local_stock_chart_ocr_reads_243_candle_badge() -> None:
     assert result.candle_count_hint == 243
 
 
+@pytest.mark.local_regression
 @pytest.mark.parametrize(
     ("image_name", "expected_symbol", "expected_interval"),
     [
@@ -132,6 +134,7 @@ def test_local_chart_metadata_regressions(
     assert result.interval == expected_interval
 
 
+@pytest.mark.local_regression
 def test_binance_volume_axis_labels_are_excluded_from_time_ticks(
     local_chart_regression_results,
 ) -> None:
@@ -145,6 +148,7 @@ def test_binance_volume_axis_labels_are_excluded_from_time_ticks(
         )
 
 
+@pytest.mark.local_regression
 def test_lab_daily_date_range_ignores_volume_axis_value(
     local_chart_regression_results,
 ) -> None:
@@ -577,6 +581,7 @@ def test_confident_fields_survive_low_aggregate_metadata_confidence(
     assert metadata.warnings[-1].code == "low_metadata_confidence"
 
 
+@pytest.mark.local_regression
 def test_test6_adapter_keeps_confident_metadata_and_date_range(
     monkeypatch,
     local_chart_regression_results,
@@ -611,6 +616,7 @@ def test_test6_adapter_keeps_confident_metadata_and_date_range(
     assert metadata.missing_fields == []
 
 
+@pytest.mark.local_regression
 def test_local_ocr_structures_postprocessing_runtime_failure(
     monkeypatch,
     caplog,
