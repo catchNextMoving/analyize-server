@@ -85,7 +85,7 @@ window_size 120 -> stride 12
 window_size 144 -> stride 12
 ```
 
-`FIXED_WINDOW` resampling rule: choose the closest `window_size` based on the number of candles detected in the user image or the candle count the user wants to search for.
+`FIXED_WINDOW` resampling rule: choose the closest `window_size` from the candle count detected in the attached chart or loaded from its resolved DB range.
 
 The `MULTI_SCALE` profile does not use this `window_size` directly. It separates the original segment length, `raw_window_size`, from the embedding length, `embedding_resolution`.
 
@@ -666,7 +666,7 @@ query_source:
   image_extracted
 ```
 
-The progressive response exposes frontend-facing provenance as `input_pattern.extractionMethod`. It maps the `query_source` values above to `database`, `database_with_image_tail`, and `image_fallback` respectively.
+The progressive response exposes frontend-facing provenance as `input_pattern.extractionMethod`. It maps the `query_source` values above to `database`, `database_with_image_tail`, and `image_fallback` respectively. `input_pattern.extractionConfidence` describes the prepared pattern: pure DB is `1.0`, hybrid confidence is weighted by DB candle count and image-tail quality, and image fallback uses image-shape quality. Source OCR confidence remains separate in `input_pattern.sourceChart.confidence`. Display projection is also source-aware: absolute OHLC wick extensions govern DB-covered points, with the full OHLC range used when the body-price span is flat, while ratio-based wick promotion is restricted to image-derived points.
 
 `missing_fields` is used only when `status` is `needs_clarification`.
 

@@ -74,14 +74,10 @@ def extract_colored_candle_points(
         if y < height * 0.03 or y + body_height > height * 0.97:
             continue
         green_area = int(
-            cv2.countNonZero(
-                green_mask[y : y + body_height, x : x + body_width]
-            )
+            cv2.countNonZero(green_mask[y : y + body_height, x : x + body_width])
         )
         red_area = int(
-            cv2.countNonZero(
-                red_mask[y : y + body_height, x : x + body_width]
-            )
+            cv2.countNonZero(red_mask[y : y + body_height, x : x + body_width])
         )
         if green_area + red_area < max(3, body_width * body_height * 0.2):
             continue
@@ -121,8 +117,7 @@ def extract_colored_candle_points(
         wick_detection_count=sum(
             1
             for point in points
-            if point.upper_wick_ratio > 0.02
-            or point.lower_wick_ratio > 0.02
+            if point.upper_wick_ratio > 0.02 or point.lower_wick_ratio > 0.02
         ),
         region_confidence=region_detection.confidence,
         region_method=region_detection.method,
@@ -142,11 +137,7 @@ def _colored_feature_point(
     x_end = min(width, x + body_width + max(1, body_width // 2))
     ys = np.where(candle_mask[:, x_start:x_end] > 0)[0]
     wick_top = y if len(ys) == 0 else int(max(0, ys.min()))
-    wick_bottom = (
-        y + body_height
-        if len(ys) == 0
-        else int(min(height - 1, ys.max()))
-    )
+    wick_bottom = y + body_height if len(ys) == 0 else int(min(height - 1, ys.max()))
     body_top = y
     body_bottom = y + body_height
     total_range = max(1, wick_bottom - wick_top)
@@ -237,10 +228,7 @@ def extract_monochrome_candle_points(
             1
             for point in raw_points
             if point is not None
-            and (
-                point.upper_wick_ratio > 0.02
-                or point.lower_wick_ratio > 0.02
-            )
+            and (point.upper_wick_ratio > 0.02 or point.lower_wick_ratio > 0.02)
         ),
         region_confidence=region_detection.confidence,
         region_method=region_detection.method,

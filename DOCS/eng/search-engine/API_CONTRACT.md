@@ -71,7 +71,6 @@ Minimum image request:
   "prompt_text": "Find historically similar chart windows.",
   "search_options": {
     "search_profile": "fixed_window",
-    "window_size": 48,
     "distance_metric": "l2",
     "top_k": 20,
     "filters": {
@@ -113,7 +112,6 @@ Structured metadata may be provided by Spring when already known:
   },
   "search_options": {
     "search_profile": "fixed_window",
-    "window_size": 48,
     "distance_metric": "l2",
     "top_k": 10
   }
@@ -126,7 +124,7 @@ Request field rules:
 request_id       required, trimmed non-empty string
 search_profile   required for search; MVP supports fixed_window only
 distance_metric  MVP supports l2 only; cosine returns invalid_request
-window_size      optional; supported values are 12, 24, 48, 72, 96, 120, 144
+window_size      rejected in initial AnalysisSearchRequest payloads (/analysis/search, /searches, /input-pattern); derived from the chart and returned in query, search_context, and effective_search_options
 top_k            final result count, one of 10, 20, or 30; the valid stage-1 candidate target is top_k * 10 (100, 200, or 300)
 symbol           optional if metadata extraction can find it from image
 interval         optional if metadata extraction can find it from image; supported values are 5m, 15m, 30m, 1h, 4h, 1d, 3d, 1w
@@ -213,7 +211,12 @@ Common response:
     "distance_metric": "l2",
     "feature_version": "chart-window-v1"
   },
-  "search_options": {},
+  "search_options": {
+    "search_profile": "fixed_window",
+    "window_size": 48,
+    "distance_metric": "l2",
+    "top_k": 10
+  },
   "warnings": [],
   "missing_fields": [],
   "results": [],
@@ -300,9 +303,9 @@ Input pattern response:
 
 The `featureVector` array is abbreviated in this example. Its actual length is exactly `windowSize * 4` (192 values for window size 48), and response/request validation enforces that dimension.
 
-`input_pattern.points` are frontend display data. `search_context` is required for `/searches/results`; the server uses `search_context.featureVector`. Spring passes the `/input-pattern` `effective_search_options` back as `search_options` unchanged. V2 returns HTTP 409 `SEARCH_OPTIONS_MISMATCH` for canonical options-hash mismatch and `FEATURE_VERSION_MISMATCH` or `CONTEXT_SCHEMA_VERSION_MISMATCH` for unsupported versions.
+`input_pattern.points` are frontend display data derived from the same query source used by search. A pure database source resamples log-close levels from authoritative OHLCV and includes a wick only when its absolute log-price extension is material relative to the visible body range. If that body range is zero, the full OHLC high/low range becomes the normalization span so real wicks remain visible instead of collapsing every point to `0.5`. When multiple source candles map to one display bin, the largest normalized absolute extension wins; loop order does not choose the displayed direction. A hybrid source applies this authoritative policy to its DB-covered prefix and permits ratio-based wick promotion only in the image-derived tail. An image-fallback source projects the four-channel candle feature. For ratio-based image points, a dominant upper or lower wick reserves headroom or footroom and is included at `1.0` or `0.0`; weaker ratio-only candidates are not promoted, and adjacent bins from the same physical wick collapse to the strongest bin. `search_context` is required for `/searches/results`; the server uses its complete `featureVector`, including body and wick channels. Spring passes the `/input-pattern` `effective_search_options` back as `search_options` unchanged. A single typed progressive-contract validator evaluates request/context invariants; HTTP and domain layers only map its result to their respective response formats. V2 returns HTTP 409 `SEARCH_OPTIONS_MISMATCH` for canonical options-hash mismatch and `FEATURE_VERSION_MISMATCH` or `CONTEXT_SCHEMA_VERSION_MISMATCH` for unsupported versions.
 
-`input_pattern.extractionMethod` is the frontend-facing data provenance field. New clients should use it to show whether the pattern came from stored DB candles or image fallback. The existing internal search contract, `search_context.querySource`, remains unchanged.
+`input_pattern.extractionMethod` is the frontend-facing data provenance field. New clients should use it to show whether the pattern came from stored DB candles, DB candles with an image tail, or image fallback. `input_pattern.extractionConfidence` measures confidence in the resulting pattern: it is `1.0` for a pure authoritative DB pattern, the DB/image-quality weighted value for a hybrid pattern, and the image shape quality score for normal image fallback. Metadata OCR confidence remains separately available as `input_pattern.sourceChart.confidence`; it does not lower a successfully reconstructed DB pattern. The existing internal search contract, `search_context.querySource`, remains unchanged.
 
 `assetClass`, `market`, `exchange`, `instrumentType`, and `listingId` are resolved from the `market_symbol` catalog when possible. For example, even when the image source is TradingView, `BTCUSDT` resolves to the Binance crypto catalog market and returns `assetClass=crypto`, `exchange=BINANCE`. Base-only symbols such as `BTC` are normalized from catalog candidates. Without an explicit hint, quote priority is `USDT > USDC > USD > FDUSD > BUSD > BTC > ETH`. Catalog `exchange` and `market_type` values are nullable for external instruments. The resolver preserves unresolved values instead of inventing a Binance identity; the Binance fallback is applied only when the symbol itself provides a recognized cryptocurrency market identity.
 
@@ -502,8 +505,7 @@ Next work should tune these formulas against real candidate quality and reduce o
 OpenCV image extraction:
 
 ```text
-Current extraction is a first implementation verified against testImg1.
-Production work remains for chart-region auto detection, indicator/overlay removal, exchange UI variants, light theme, monochrome candles, and the decision on whether/how to extract volume areas.
+Current extraction uses the OpenCV local fallback to detect the chart region, candle-color evidence, overlays, and fixed-window feature points. It is covered by multiple real-image and synthetic regressions rather than a single fixture. If no usable shape points are produced, the server returns `needs_clarification`, `missing_fields=["image"]`, and `image_candle_extraction_failed`. Low-quality points return the same clarification state with `low_image_quality`; they are not passed to candidate search. The server does not fabricate absolute OHLC candles from normalized pixels. Production hardening remains for additional exchange UI variants, user-specific color reversal, light/monochrome themes, and volume-area policy.
 ```
 
 Real DB quality tests:

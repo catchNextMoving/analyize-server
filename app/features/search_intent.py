@@ -23,7 +23,9 @@ def _validated_update(model: ModelT, update: dict[str, Any]) -> ModelT:
     payload = model.model_dump(mode="python")
     payload.update(update)
     validated = type(model).model_validate(payload)
-    object.__setattr__(validated, "__pydantic_fields_set__", model.model_fields_set | update.keys())
+    object.__setattr__(
+        validated, "__pydantic_fields_set__", model.model_fields_set | update.keys()
+    )
     return validated
 
 
@@ -58,7 +60,9 @@ class HeuristicSearchIntentResolver(SearchIntentResolver):
     ) -> SearchIntentResolution:
         prompt = request.prompt_text or ""
         if not prompt.strip():
-            return SearchIntentResolution(request=request, metadata=metadata, warnings=[])
+            return SearchIntentResolution(
+                request=request, metadata=metadata, warnings=[]
+            )
 
         resolved_metadata = _metadata_with_prompt_hints(metadata, prompt)
         resolved_options = _options_with_prompt_hints(request.search_options, prompt)
@@ -84,18 +88,23 @@ def resolution_from_payload(
                 message=f"search intent confidence is low: {confidence:.2f}",
             )
         )
-        return SearchIntentResolution(request=request, metadata=metadata, warnings=warnings)
+        return SearchIntentResolution(
+            request=request, metadata=metadata, warnings=warnings
+        )
 
     unsupported = payload.get("unsupported_conditions") or []
     if isinstance(unsupported, list) and unsupported:
         warnings.append(
             WarningMessage(
                 code=WarningCode.UNSUPPORTED_SEARCH_INTENT,
-                message="unsupported search intent conditions: " + ", ".join(str(item) for item in unsupported),
+                message="unsupported search intent conditions: "
+                + ", ".join(str(item) for item in unsupported),
             )
         )
 
-    resolved_metadata = _merge_metadata_payload(metadata, payload.get("metadata_overrides") or {})
+    resolved_metadata = _merge_metadata_payload(
+        metadata, payload.get("metadata_overrides") or {}
+    )
     resolved_options = _merge_search_options_payload(request.search_options, payload)
     return SearchIntentResolution(
         request=_validated_update(request, {"search_options": resolved_options}),
@@ -122,7 +131,9 @@ def _options_with_prompt_hints(
     if not market_types:
         market_types = _extract_market_types(prompt)
 
-    exclude_symbols = sorted({*filters.exclude_symbols, *_extract_excluded_symbols(prompt)})
+    exclude_symbols = sorted(
+        {*filters.exclude_symbols, *_extract_excluded_symbols(prompt)}
+    )
     min_volume_spike_ratio = (
         filters.min_volume_spike_ratio
         if filters.min_volume_spike_ratio is not None
@@ -134,7 +145,7 @@ def _options_with_prompt_hints(
             "market_types": market_types,
             "exclude_symbols": exclude_symbols,
             "min_volume_spike_ratio": min_volume_spike_ratio,
-        }
+        },
     )
 
     rerank_weights = options.rerank_weights
@@ -146,7 +157,7 @@ def _options_with_prompt_hints(
         update={
             "filters": updated_filters,
             "rerank_weights": rerank_weights,
-        }
+        },
     )
 
 
@@ -182,10 +193,6 @@ def _merge_search_options_payload(
         profile = _parse_search_profile(option_payload.get("search_profile"))
         if profile is not None:
             update["search_profile"] = profile
-    if "window_size" not in options.model_fields_set:
-        window_size = _optional_int(option_payload.get("window_size"))
-        if window_size is not None:
-            update["window_size"] = window_size
     if "top_k" not in options.model_fields_set:
         top_k = _optional_int(option_payload.get("top_k"))
         if top_k is not None:
@@ -193,12 +200,16 @@ def _merge_search_options_payload(
     return _validated_update(options, update=update)
 
 
-def _merge_filters_payload(filters: SearchFilters, payload: dict[str, Any]) -> SearchFilters:
+def _merge_filters_payload(
+    filters: SearchFilters, payload: dict[str, Any]
+) -> SearchFilters:
     if not isinstance(payload, dict):
         return filters
 
     market_types = filters.market_types or _string_list(payload.get("market_types"))
-    exclude_symbols = sorted({*filters.exclude_symbols, *_normalize_symbols(payload.get("exclude_symbols"))})
+    exclude_symbols = sorted(
+        {*filters.exclude_symbols, *_normalize_symbols(payload.get("exclude_symbols"))}
+    )
     update: dict[str, Any] = {
         "market_types": market_types,
         "exclude_symbols": exclude_symbols,
@@ -221,11 +232,19 @@ def _merge_filters_payload(filters: SearchFilters, payload: dict[str, Any]) -> S
     return _validated_update(filters, update)
 
 
-def _merge_weights_payload(weights: RerankWeights, payload: dict[str, Any]) -> RerankWeights:
+def _merge_weights_payload(
+    weights: RerankWeights, payload: dict[str, Any]
+) -> RerankWeights:
     if not isinstance(payload, dict):
         return weights
     update = {}
-    for field in ("price_shape", "candle_shape", "wick", "volume_pattern", "volatility"):
+    for field in (
+        "price_shape",
+        "candle_shape",
+        "wick",
+        "volume_pattern",
+        "volatility",
+    ):
         value = _optional_float(payload.get(field))
         if value is not None:
             update[field] = max(0.0, value)
@@ -281,7 +300,9 @@ def _extract_market_types(prompt: str) -> list[str]:
 def _extract_excluded_symbols(prompt: str) -> list[str]:
     symbols = []
     upper = prompt.upper()
-    for match in re.finditer(r"([A-Z]{2,12})(USDT)?(?:는|은|를|을)?\s*(?:제외|빼고)", upper):
+    for match in re.finditer(
+        r"([A-Z]{2,12})(USDT)?(?:는|은|를|을)?\s*(?:제외|빼고)", upper
+    ):
         base = match.group(1)
         suffix = match.group(2) or ""
         symbols.append(base + suffix if suffix else base + "USDT")
@@ -296,13 +317,23 @@ def _extract_excluded_symbols(prompt: str) -> list[str]:
 def _boost_weights_from_prompt(weights: RerankWeights, prompt: str) -> RerankWeights:
     update = {}
     lower = prompt.lower()
-    if "거래량 모양" in prompt or "volume shape" in lower or "거래량도" in prompt or _volume_spike_floor_from_prompt(prompt):
+    if (
+        "거래량 모양" in prompt
+        or "volume shape" in lower
+        or "거래량도" in prompt
+        or _volume_spike_floor_from_prompt(prompt)
+    ):
         update["volume_pattern"] = max(weights.volume_pattern, 0.3)
     if "꼬리" in prompt or "wick" in lower:
         update["wick"] = max(weights.wick, 0.3)
     if "변동성" in prompt or "volatility" in lower:
         update["volatility"] = max(weights.volatility, 0.15)
-    if "가격" in prompt or "흐름" in prompt or "price shape" in lower or "비슷하게 오른" in prompt:
+    if (
+        "가격" in prompt
+        or "흐름" in prompt
+        or "price shape" in lower
+        or "비슷하게 오른" in prompt
+    ):
         update["price_shape"] = max(weights.price_shape, 0.4)
     return _validated_update(weights, update) if update else weights
 
@@ -361,7 +392,11 @@ def _parse_datetime(value: Any) -> datetime | None:
 
 
 def _normalize_symbols(value: Any) -> list[str]:
-    return [symbol for symbol in (_normalize_symbol(item) for item in _string_list(value)) if symbol]
+    return [
+        symbol
+        for symbol in (_normalize_symbol(item) for item in _string_list(value))
+        if symbol
+    ]
 
 
 def _string_list(value: Any) -> list[str]:

@@ -9,7 +9,9 @@ from app.external_io import RepositoryUnavailable
 class RedisClient:
     def __init__(self, settings: Settings) -> None:
         if not settings.search_idempotency_redis_host:
-            raise ValueError("search_idempotency_redis_host is required for Redis connections")
+            raise ValueError(
+                "search_idempotency_redis_host is required for Redis connections"
+            )
         self.settings = settings
         self._client: Any | None = None
         self._lock = Lock()
@@ -45,7 +47,9 @@ class RedisClient:
         try:
             from redis import Redis
         except ImportError as exc:
-            raise RepositoryUnavailable("redis package is required for Redis connections") from exc
+            raise RepositoryUnavailable(
+                "redis package is required for Redis connections"
+            ) from exc
 
         return Redis(
             host=self.settings.search_idempotency_redis_host,

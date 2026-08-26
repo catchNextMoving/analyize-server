@@ -1,7 +1,6 @@
 import pytest
 
 import app.core.config as config
-
 from app.core.config import (
     SEARCH_OPERATION_SLA_SECONDS,
     Settings,
@@ -46,7 +45,9 @@ def test_search_database_environment_takes_precedence(monkeypatch) -> None:
     assert settings.database_password == "search_password"
 
 
-def test_settings_uses_dedicated_search_idempotency_redis_environment(monkeypatch) -> None:
+def test_settings_uses_dedicated_search_idempotency_redis_environment(
+    monkeypatch,
+) -> None:
     monkeypatch.setenv("SEARCH_IDEMPOTENCY_REDIS_HOST", "redis.internal")
     monkeypatch.setenv("SEARCH_IDEMPOTENCY_REDIS_PORT", "6380")
     monkeypatch.setenv("SEARCH_IDEMPOTENCY_REDIS_PASSWORD", "redis-password")
@@ -54,7 +55,9 @@ def test_settings_uses_dedicated_search_idempotency_redis_environment(monkeypatc
     monkeypatch.setenv("SEARCH_IDEMPOTENCY_REDIS_CONNECT_TIMEOUT", "500ms")
     monkeypatch.setenv("SEARCH_IDEMPOTENCY_REDIS_COMMAND_TIMEOUT", "3s")
     monkeypatch.setenv("SEARCH_IDEMPOTENCY_REDIS_SSL_ENABLED", "true")
-    monkeypatch.setenv("SEARCH_IDEMPOTENCY_REDIS_KEY_PREFIX", "test:chart-search:idempotency")
+    monkeypatch.setenv(
+        "SEARCH_IDEMPOTENCY_REDIS_KEY_PREFIX", "test:chart-search:idempotency"
+    )
     get_settings.cache_clear()
 
     settings = get_settings()
@@ -66,14 +69,18 @@ def test_settings_uses_dedicated_search_idempotency_redis_environment(monkeypatc
     assert settings.search_idempotency_redis_connect_timeout_seconds == 0.5
     assert settings.search_idempotency_redis_command_timeout_seconds == 3.0
     assert settings.search_idempotency_redis_ssl_enabled is True
-    assert settings.search_idempotency_redis_key_prefix == "test:chart-search:idempotency"
+    assert (
+        settings.search_idempotency_redis_key_prefix == "test:chart-search:idempotency"
+    )
 
 
 def test_settings_rejects_invalid_redis_duration(monkeypatch) -> None:
     monkeypatch.setenv("SEARCH_IDEMPOTENCY_REDIS_CONNECT_TIMEOUT", "eventually")
     get_settings.cache_clear()
 
-    with pytest.raises(ValueError, match="SEARCH_IDEMPOTENCY_REDIS_CONNECT_TIMEOUT must be a duration"):
+    with pytest.raises(
+        ValueError, match="SEARCH_IDEMPOTENCY_REDIS_CONNECT_TIMEOUT must be a duration"
+    ):
         get_settings()
 
 
@@ -96,7 +103,9 @@ def test_search_max_concurrency_rejects_zero(monkeypatch) -> None:
     monkeypatch.setenv("SEARCH_MAX_CONCURRENCY", "0")
     get_settings.cache_clear()
 
-    with pytest.raises(ValueError, match="SEARCH_MAX_CONCURRENCY must be greater than or equal to 1"):
+    with pytest.raises(
+        ValueError, match="SEARCH_MAX_CONCURRENCY must be greater than or equal to 1"
+    ):
         get_settings()
 
 
@@ -104,7 +113,9 @@ def test_settings_rejects_invalid_integer_environment(monkeypatch) -> None:
     monkeypatch.setenv("DATABASE_CONNECT_TIMEOUT_SECONDS", "not-a-number")
     get_settings.cache_clear()
 
-    with pytest.raises(ValueError, match="DATABASE_CONNECT_TIMEOUT_SECONDS must be an integer"):
+    with pytest.raises(
+        ValueError, match="DATABASE_CONNECT_TIMEOUT_SECONDS must be an integer"
+    ):
         get_settings()
 
 
@@ -112,7 +123,9 @@ def test_settings_rejects_out_of_range_coverage_ratio(monkeypatch) -> None:
     monkeypatch.setenv("DB_MIN_COVERAGE_RATIO", "1.5")
     get_settings.cache_clear()
 
-    with pytest.raises(ValueError, match="DB_MIN_COVERAGE_RATIO must be less than or equal to 1.0"):
+    with pytest.raises(
+        ValueError, match="DB_MIN_COVERAGE_RATIO must be less than or equal to 1.0"
+    ):
         get_settings()
 
 
@@ -211,7 +224,9 @@ def test_staging_auto_backend_requires_database_url() -> None:
     "backend_field",
     ["metadata_extractor_backend", "search_intent_resolver_backend"],
 )
-def test_settings_requires_api_key_for_active_openai_backend(backend_field: str) -> None:
+def test_settings_requires_api_key_for_active_openai_backend(
+    backend_field: str,
+) -> None:
     with pytest.raises(ValueError, match="OPENAI_API_KEY"):
         Settings(**{backend_field: "openai"})
 
@@ -243,7 +258,9 @@ def test_settings_rejects_invalid_timezone() -> None:
         Settings(openai_metadata_timezone="Mars/Olympus_Mons")
 
 
-def test_explicit_empty_environment_overrides_lower_priority_database_value(monkeypatch) -> None:
+def test_explicit_empty_environment_overrides_lower_priority_database_value(
+    monkeypatch,
+) -> None:
     monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
     monkeypatch.setenv("METADATA_EXTRACTOR_BACKEND", "local_ocr")
     monkeypatch.setenv("SEARCH_INTENT_RESOLVER_BACKEND", "heuristic")
@@ -256,7 +273,9 @@ def test_explicit_empty_environment_overrides_lower_priority_database_value(monk
 
 
 def test_openai_timeout_must_leave_room_within_search_sla() -> None:
-    with pytest.raises(ValueError, match="OPENAI_REQUEST_TIMEOUT_SECONDS must be between 1 and 59"):
+    with pytest.raises(
+        ValueError, match="OPENAI_REQUEST_TIMEOUT_SECONDS must be between 1 and 59"
+    ):
         Settings(openai_request_timeout_seconds=SEARCH_OPERATION_SLA_SECONDS)
 
 
@@ -265,7 +284,10 @@ def test_idempotency_claim_must_cover_search_sla() -> None:
         ValueError,
         match="SEARCH_IDEMPOTENCY_IN_PROGRESS_TTL_SECONDS must be greater than or equal to 60",
     ):
-        Settings(search_idempotency_in_progress_ttl_seconds=SEARCH_OPERATION_SLA_SECONDS - 1)
+        Settings(
+            search_idempotency_in_progress_ttl_seconds=SEARCH_OPERATION_SLA_SECONDS - 1
+        )
+
 
 def test_legacy_cache_clear_api_refreshes_file_environment(monkeypatch) -> None:
     file_values = {"APP_NAME": "first-name"}
@@ -282,6 +304,7 @@ def test_legacy_cache_clear_api_refreshes_file_environment(monkeypatch) -> None:
     get_settings.cache_clear()
 
     assert get_settings().app_name == "second-name"
+
 
 def test_database_io_limits_use_environment(monkeypatch) -> None:
     monkeypatch.setenv("DATABASE_STATEMENT_TIMEOUT_SECONDS", "15")
@@ -333,6 +356,7 @@ def test_database_io_limits_must_fit_search_contract() -> None:
         Settings(database_connect_timeout_seconds=60)
     with pytest.raises(ValueError, match="SEARCH_IDEMPOTENCY_REDIS_COMMAND_TIMEOUT"):
         Settings(search_idempotency_redis_command_timeout_seconds=60)
+
 
 def test_image_input_limits_match_shared_eight_megabyte_policy() -> None:
     settings = Settings()

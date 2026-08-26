@@ -85,7 +85,7 @@ window_size 120 -> stride 12
 window_size 144 -> stride 12
 ```
 
-`FIXED_WINDOW` 리샘플링 규칙 : 사용자 이미지에서 인식된, 또는 찾고자 하는 캔들 수를 기준으로 가장 가까운 `window_size`를 선택한다.
+`FIXED_WINDOW` 리샘플링 규칙: 첨부 차트에서 인식하거나 해석된 DB 범위에서 조회한 candle 수를 기준으로 가장 가까운 `window_size`를 선택한다.
 
 `MULTI_SCALE` profile은 이 `window_size`를 그대로 쓰지 않는다. 원본 구간 길이인 `raw_window_size`와 embedding 길이인 `embedding_resolution`을 분리해서 사용한다.
 
@@ -667,7 +667,7 @@ query_source:
   image_extracted
 ```
 
-progressive 응답의 `input_pattern.extractionMethod`는 프론트 표시용 출처 필드다. `query_source` 순서에 대응해 `database`, `database_with_image_tail`, `image_fallback`을 반환한다.
+progressive 응답의 `input_pattern.extractionMethod`는 프론트 표시용 출처 필드다. `query_source` 순서에 대응해 `database`, `database_with_image_tail`, `image_fallback`을 반환한다. `input_pattern.extractionConfidence`는 준비된 패턴 자체의 신뢰도다. 순수 DB는 `1.0`, hybrid는 DB candle 수와 image tail 품질의 가중값, image fallback은 image shape 품질을 사용한다. 원본 OCR 신뢰도는 `input_pattern.sourceChart.confidence`에 별도로 남는다. 표시 projection도 source별로 구분하여 DB가 담당하는 point에는 실제 OHLC의 절대 꼬리 확장을 사용하고, 몸통 가격 span이 평평하면 전체 OHLC 범위를 fallback으로 사용하며, 비율 기반 꼬리 승격은 이미지에서 만든 point에만 적용한다.
 
 `missing_fields`는 `needs_clarification`일 때만 사용한다.
 

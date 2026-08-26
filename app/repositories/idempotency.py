@@ -14,6 +14,8 @@ from app.core.idempotency import (
 )
 from app.domain.models import CONTEXT_SCHEMA_VERSION, FEATURE_VERSION
 
+_IDEMPOTENCY_EXECUTION_VERSION = "image-analysis-v2"
+
 
 logger = logging.getLogger(__name__)
 
@@ -110,6 +112,7 @@ class RedisIdempotencyStore:
             "execution_token": execution_token,
             "stage": stage,
             "feature_version": FEATURE_VERSION,
+            "execution_version": _IDEMPOTENCY_EXECUTION_VERSION,
             "context_schema_version": CONTEXT_SCHEMA_VERSION,
             "created_at": _utc_now(),
             "completed_at": None,
@@ -122,16 +125,24 @@ class RedisIdempotencyStore:
             canonical_json(record),
             str(self.in_progress_ttl_seconds),
         )
-        values = [_text(value) for value in result] if isinstance(result, (list, tuple)) else [_text(result)]
+        values = (
+            [_text(value) for value in result]
+            if isinstance(result, (list, tuple))
+            else [_text(result)]
+        )
         decision = values[0]
         if decision == ClaimDecision.ACQUIRED:
-            return IdempotencyClaim(ClaimDecision.ACQUIRED, redis_key, execution_token=execution_token)
+            return IdempotencyClaim(
+                ClaimDecision.ACQUIRED, redis_key, execution_token=execution_token
+            )
         if decision == ClaimDecision.IN_PROGRESS:
             return IdempotencyClaim(ClaimDecision.IN_PROGRESS, redis_key)
         if decision == ClaimDecision.KEY_REUSED:
             return IdempotencyClaim(ClaimDecision.KEY_REUSED, redis_key)
         if decision == ClaimDecision.COMPLETED and len(values) == 2:
-            return IdempotencyClaim(ClaimDecision.COMPLETED, redis_key, response_json=values[1])
+            return IdempotencyClaim(
+                ClaimDecision.COMPLETED, redis_key, response_json=values[1]
+            )
         raise IdempotencyStoreUnavailable(f"unexpected Redis claim result: {values!r}")
 
     def complete(self, claim: IdempotencyClaim, response_json: str) -> None:
@@ -148,7 +159,9 @@ class RedisIdempotencyStore:
             )
         )
         if result != "COMPLETED":
-            raise IdempotencyCompletionLost(f"could not complete idempotency claim: {result}")
+            raise IdempotencyCompletionLost(
+                f"could not complete idempotency claim: {result}"
+            )
 
     def release(self, claim: IdempotencyClaim) -> None:
         if claim.execution_token:
@@ -156,7 +169,16 @@ class RedisIdempotencyStore:
 
     def redis_key(self, idempotency_key: str, stage: str) -> str:
         key_digest = sha256(idempotency_key.encode("utf-8")).hexdigest()
-        return ":".join((self.key_prefix, stage, FEATURE_VERSION, CONTEXT_SCHEMA_VERSION, key_digest))
+        return ":".join(
+            (
+                self.key_prefix,
+                stage,
+                FEATURE_VERSION,
+                CONTEXT_SCHEMA_VERSION,
+                _IDEMPOTENCY_EXECUTION_VERSION,
+                key_digest,
+            )
+        )
 
     def _eval(self, script: str, key: str, *args: str) -> Any:
         try:
@@ -175,6 +197,7 @@ class RedisIdempotencyStore:
             raise IdempotencyStoreUnavailable(
                 "search idempotency Redis operation failed"
             ) from exc
+
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()

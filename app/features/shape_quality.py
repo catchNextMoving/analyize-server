@@ -3,7 +3,6 @@ from dataclasses import dataclass
 from app.domain.models import CandleFeaturePoint
 from app.schemas.analysis import WarningMessage
 
-
 MIN_SHAPE_EXTRACTION_QUALITY = 0.35
 IMAGE_FEATURE_EXTRACTION_FAILED_MESSAGE = (
     "이미지로부터 차트 특징을 추출하지 못했습니다. 이미지를 다시 첨부해 주세요."
@@ -24,10 +23,7 @@ class ImageExtractionQuality:
 
     @property
     def is_usable(self) -> bool:
-        region_available = (
-            self.chart_region_detected
-            or self.chart_region_fallback_used
-        )
+        region_available = self.chart_region_detected or self.chart_region_fallback_used
         return region_available and self.quality_score >= MIN_SHAPE_EXTRACTION_QUALITY
 
 

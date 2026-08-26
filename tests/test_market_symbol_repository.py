@@ -52,7 +52,9 @@ class FakeConnectionFactory:
         yield self.connection
 
 
-def test_postgres_market_symbol_repository_uses_schema_columns_and_normalizes_rows() -> None:
+def test_postgres_market_symbol_repository_uses_schema_columns_and_normalizes_rows() -> (
+    None
+):
     connection = ScriptedConnection()
     repository = PostgresMarketSymbolRepository(FakeConnectionFactory(connection))
 
@@ -68,11 +70,13 @@ def test_postgres_market_symbol_repository_uses_schema_columns_and_normalizes_ro
     assert exact[0].status == "TRADING"
 
     schema_queries = [
-        sql for sql, _params in connection.executions
+        sql
+        for sql, _params in connection.executions
         if "information_schema.columns" in sql
     ]
     data_queries = [
-        (sql, params) for sql, params in connection.executions
+        (sql, params)
+        for sql, params in connection.executions
         if "information_schema.columns" not in sql
     ]
     assert len(schema_queries) == 1

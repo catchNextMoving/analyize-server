@@ -8,7 +8,13 @@ from app.core.deadline import current_request_id
 from app.domain.enums import CandleInterval, SearchProfile
 from app.domain.intervals import interval_duration
 from app.domain.listings import candidate_listing_from_market
-from app.domain.models import CandidateSegment, Candle, FEATURE_VERSION, SearchOptions, WindowFeature
+from app.domain.models import (
+    FEATURE_VERSION,
+    CandidateSegment,
+    Candle,
+    SearchOptions,
+    WindowFeature,
+)
 from app.domain.numeric import linear_slope
 from app.domain.search_policy import (
     SUPPORTED_SHORT_INTERVAL_EXCHANGES,
@@ -19,8 +25,8 @@ from app.domain.search_policy import (
 )
 from app.external_io import RepositoryInvalidResponse
 from app.features.candle_window import build_candle_window_feature
-from app.repositories.postgres import PostgresConnectionFactory
 from app.repositories.market_data import build_fixture_candles
+from app.repositories.postgres import PostgresConnectionFactory
 from app.search.similarity import l2_distance
 
 logger = logging.getLogger(__name__)
@@ -53,14 +59,34 @@ class InMemoryCandidateSearchRepository:
         for candidate_interval in candidate_intervals:
             candidates.extend(
                 [
-                    self._candidate("fixture-btc-2024-01", "BTCUSDT", candidate_interval, query_feature.window_size, 0.95, 0.7),
-                    self._candidate("fixture-eth-2024-03", "ETHUSDT", candidate_interval, query_feature.window_size, 0.75, 1.2),
-                    self._candidate("fixture-btc-2023-11", "BTCUSDT", candidate_interval, query_feature.window_size, -0.15, 1.8),
+                    self._candidate(
+                        "fixture-btc-2024-01",
+                        "BTCUSDT",
+                        candidate_interval,
+                        query_feature.window_size,
+                        0.95,
+                        0.7,
+                    ),
+                    self._candidate(
+                        "fixture-eth-2024-03",
+                        "ETHUSDT",
+                        candidate_interval,
+                        query_feature.window_size,
+                        0.75,
+                        1.2,
+                    ),
+                    self._candidate(
+                        "fixture-btc-2023-11",
+                        "BTCUSDT",
+                        candidate_interval,
+                        query_feature.window_size,
+                        -0.15,
+                        1.8,
+                    ),
                 ]
             )
         scored_candidates = [
-            self._with_distance(candidate, query_feature)
-            for candidate in candidates
+            self._with_distance(candidate, query_feature) for candidate in candidates
         ]
         filtered = [
             candidate
@@ -120,7 +146,9 @@ class InMemoryCandidateSearchRepository:
         candidate: CandidateSegment,
         query_feature: WindowFeature,
     ) -> CandidateSegment:
-        feature = build_candle_window_feature(candidate.candles, window_size=query_feature.window_size)
+        feature = build_candle_window_feature(
+            candidate.candles, window_size=query_feature.window_size
+        )
         return replace(
             candidate,
             vector_distance=l2_distance(query_feature.vector, feature.vector),
@@ -139,13 +167,26 @@ def _passes_filters(candidate: CandidateSegment, options: SearchOptions) -> bool
         return False
     if candidate.symbol in options.exclude_symbols:
         return False
-    if options.market_types and (candidate.market_type or "").upper() not in options.market_types:
+    if (
+        options.market_types
+        and (candidate.market_type or "").upper() not in options.market_types
+    ):
         return False
-    if options.asset_classes and candidate.listing.asset_class.lower() not in options.asset_classes:
+    if (
+        options.asset_classes
+        and candidate.listing.asset_class.lower() not in options.asset_classes
+    ):
         return False
-    if options.instrument_types and (candidate.listing.instrument_type or "").lower() not in options.instrument_types:
+    if (
+        options.instrument_types
+        and (candidate.listing.instrument_type or "").lower()
+        not in options.instrument_types
+    ):
         return False
-    if options.product_forms and candidate.listing.product_form not in options.product_forms:
+    if (
+        options.product_forms
+        and candidate.listing.product_form not in options.product_forms
+    ):
         return False
     if options.start_time_from and candidate.start_time < options.start_time_from:
         return False
@@ -182,9 +223,13 @@ class PostgresCandidateSearchRepository:
         vector_literal = _vector_literal(query_feature.vector)
         candidate_intervals = options.candidate_intervals or (interval,)
         short_interval_placeholders = _placeholders(len(SUPPORTED_SHORT_INTERVALS))
-        short_exchange_placeholders = _placeholders(len(SUPPORTED_SHORT_INTERVAL_EXCHANGES))
+        short_exchange_placeholders = _placeholders(
+            len(SUPPORTED_SHORT_INTERVAL_EXCHANGES)
+        )
         short_symbol_placeholders = _placeholders(len(SUPPORTED_SHORT_INTERVAL_SYMBOLS))
-        short_market_type_placeholders = _placeholders(len(SUPPORTED_SHORT_INTERVAL_MARKET_TYPES))
+        short_market_type_placeholders = _placeholders(
+            len(SUPPORTED_SHORT_INTERVAL_MARKET_TYPES)
+        )
         conditions = [
             "feature_version = %s",
             f"(interval_code not in ({short_interval_placeholders}) or "
@@ -236,7 +281,9 @@ class PostgresCandidateSearchRepository:
                 "when 'COIN_M_FUTURES' then 'derivative' "
                 f"else 'unknown' end)) in ({product_form_placeholders})"
             )
-            filter_params.extend(product_form.value for product_form in options.product_forms)
+            filter_params.extend(
+                product_form.value for product_form in options.product_forms
+            )
         if options.start_time_from is not None:
             conditions.append("window_start_time >= %s")
             filter_params.append(options.start_time_from)
@@ -537,7 +584,9 @@ def _quote_volume_metadata(candles: list[Candle]) -> dict[str, float | None]:
         "max_quote_volume": float(max(quote_volumes)),
         "total_quote_volume": float(sum(quote_volumes)),
         "volume_spike_ratio": (
-            float(max(quote_volumes) / avg_quote_volume) if avg_quote_volume > 0 else 0.0
+            float(max(quote_volumes) / avg_quote_volume)
+            if avg_quote_volume > 0
+            else 0.0
         ),
         "volume_trend_slope": float(linear_slope(quote_volumes)),
     }

@@ -5,7 +5,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 import app.repositories.redis as redis_module
-
 from app.core.config import Settings, get_settings
 from app.core.deadline import SearchDeadlineExceeded
 from app.main import create_app
@@ -78,6 +77,7 @@ def test_app_lifespan_opens_and_closes_shared_redis_client(monkeypatch) -> None:
 
     assert FakeRedis.instances[0].closed is True
 
+
 def test_redis_command_does_not_start_after_search_deadline(monkeypatch) -> None:
     FakeRedis.instances = []
     monkeypatch.setitem(sys.modules, "redis", SimpleNamespace(Redis=FakeRedis))
@@ -88,9 +88,7 @@ def test_redis_command_does_not_start_after_search_deadline(monkeypatch) -> None
             SearchDeadlineExceeded("search operation time budget is exhausted")
         ),
     )
-    redis_client = RedisClient(
-        Settings(search_idempotency_redis_host="redis.internal")
-    )
+    redis_client = RedisClient(Settings(search_idempotency_redis_host="redis.internal"))
 
     with pytest.raises(SearchDeadlineExceeded):
         redis_client.eval("return 1", 1, "key")

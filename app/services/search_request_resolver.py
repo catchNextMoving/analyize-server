@@ -5,8 +5,15 @@ from app.external_io import ProviderError, RepositoryError
 from app.features.chart_metadata import ChartMetadataExtractor, ExtractedChartMetadata
 from app.features.search_intent import SearchIntentResolver
 from app.repositories.market_symbol import MarketSymbolRepository
-from app.schemas.analysis import AnalysisSearchRequest, AnalysisSearchResponse, WarningMessage
-from app.services.market_symbol_resolver import MarketSymbolResolver, ResolvedMarketSymbol
+from app.schemas.analysis import (
+    AnalysisSearchRequest,
+    AnalysisSearchResponse,
+    WarningMessage,
+)
+from app.services.market_symbol_resolver import (
+    MarketSymbolResolver,
+    ResolvedMarketSymbol,
+)
 
 
 @dataclass(frozen=True)
@@ -115,7 +122,8 @@ class SearchRequestResolver:
                 metadata,
                 symbol=market_symbol.symbol,
                 asset_class=metadata.asset_class or market_symbol.asset_class,
-                instrument_type=metadata.instrument_type or market_symbol.instrument_type,
+                instrument_type=metadata.instrument_type
+                or market_symbol.instrument_type,
                 exchange=market_symbol.exchange or metadata.exchange,
             )
 
@@ -176,7 +184,10 @@ def _validate_search_request(
             ],
         )
 
-    if metadata.date_range and metadata.date_range.end_time <= metadata.date_range.start_time:
+    if (
+        metadata.date_range
+        and metadata.date_range.end_time <= metadata.date_range.start_time
+    ):
         return AnalysisSearchResponse(
             status=SearchStatus.INVALID_REQUEST,
             request_id=request.request_id,

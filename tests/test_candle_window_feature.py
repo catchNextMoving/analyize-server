@@ -2,7 +2,12 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from app.domain.models import FEATURE_VERSION, WINDOW_STRIDES, Candle, CandleFeaturePoint
+from app.domain.models import (
+    FEATURE_VERSION,
+    WINDOW_STRIDES,
+    Candle,
+    CandleFeaturePoint,
+)
 from app.features.candle_window import (
     build_candle_window_feature,
     build_feature_point_window_feature,

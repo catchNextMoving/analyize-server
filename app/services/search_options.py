@@ -1,8 +1,8 @@
 from app.domain.enums import (
+    MINUTE_CANDLE_INTERVALS,
     AssetScope,
     CandleInterval,
     InstrumentTypeScope,
-    MINUTE_CANDLE_INTERVALS,
     ProductForm,
     ProductFormScope,
     SymbolMode,
@@ -11,7 +11,11 @@ from app.domain.enums import (
 from app.domain.listings import product_form_for_instrument_type
 from app.domain.models import CANDIDATE_POOL_MULTIPLIER, SearchOptions
 from app.features.chart_metadata import ExtractedChartMetadata
-from app.schemas.analysis import AnalysisSearchRequest, SearchContext, SearchResultsRequest
+from app.schemas.analysis import (
+    AnalysisSearchRequest,
+    SearchContext,
+    SearchResultsRequest,
+)
 
 
 def integrated_scope_missing_fields(
@@ -62,9 +66,8 @@ def progressive_scope_missing_fields(
         and input_interval is None
     ):
         missing_fields.append("timeframe")
-    if (
-        filters.asset_scope == AssetScope.SAME_ASSET_CLASS
-        and not context_asset_class(request.search_context)
+    if filters.asset_scope == AssetScope.SAME_ASSET_CLASS and not context_asset_class(
+        request.search_context
     ):
         missing_fields.append("asset_class")
     if (
@@ -84,7 +87,6 @@ def integrated_search_options(
     request: AnalysisSearchRequest,
     metadata: ExtractedChartMetadata,
 ) -> SearchOptions:
-    filters = request.search_options.filters
     return _build_search_options(
         request=request,
         query_interval=metadata.interval,
@@ -128,9 +130,7 @@ def _build_search_options(
             filters.timeframe_mode,
             query_interval,
         ),
-        market_types=tuple(
-            market_type.upper() for market_type in filters.market_types
-        ),
+        market_types=tuple(market_type.upper() for market_type in filters.market_types),
         asset_classes=_scope_values(
             filters.asset_scope == AssetScope.SAME_ASSET_CLASS,
             asset_class,

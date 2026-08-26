@@ -21,18 +21,14 @@ def resolve_candle_count_estimate(
         temporal_candle_count,
     ):
         return badge_count
-    if (
-        periodic_candle_count_estimate is not None
-        and _count_is_plausible(
-            periodic_candle_count_estimate,
-            temporal_candle_count,
-        )
+    if periodic_candle_count_estimate is not None and _count_is_plausible(
+        periodic_candle_count_estimate,
+        temporal_candle_count,
     ):
         if temporal_candle_count is None:
             return periodic_candle_count_estimate
         return round(
-            (periodic_candle_count_estimate * 0.65)
-            + (temporal_candle_count * 0.35)
+            (periodic_candle_count_estimate * 0.65) + (temporal_candle_count * 0.35)
         )
     if temporal_candle_count is None:
         return pixel_candle_count_estimate
@@ -42,8 +38,7 @@ def resolve_candle_count_estimate(
     ratio = pixel_candle_count_estimate / max(1, temporal_candle_count)
     if 0.65 <= ratio <= 1.35:
         return round(
-            (temporal_candle_count * 0.65)
-            + (pixel_candle_count_estimate * 0.35)
+            (temporal_candle_count * 0.65) + (pixel_candle_count_estimate * 0.35)
         )
     return temporal_candle_count
 

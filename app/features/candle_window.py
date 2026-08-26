@@ -14,7 +14,9 @@ from app.domain.numeric import clamp
 def choose_window_size(candle_count: int) -> int:
     if candle_count <= 0:
         raise ValueError("candle_count must be greater than zero")
-    return min(SUPPORTED_WINDOW_SIZES, key=lambda size: (abs(size - candle_count), size))
+    return min(
+        SUPPORTED_WINDOW_SIZES, key=lambda size: (abs(size - candle_count), size)
+    )
 
 
 def embedding_dimension(window_size: int) -> int:

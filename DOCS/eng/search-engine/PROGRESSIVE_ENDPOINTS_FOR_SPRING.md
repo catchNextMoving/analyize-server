@@ -43,12 +43,13 @@ Request example:
   "prompt_text": "Find similar chart windows.",
   "search_options": {
     "search_profile": "fixed_window",
-    "window_size": 48,
     "distance_metric": "l2",
     "top_k": 20
   }
 }
 ```
+
+`window_size` is not an initial user or Spring input. The Search Engine derives it from the recognized/loaded chart candle count, returns it in `search_context.windowSize` and `effective_search_options.window_size`, and requires Spring to pass that effective value through unchanged to `/results`.
 
 Response shape:
 
@@ -57,6 +58,7 @@ Response shape:
   "status": "ok",
   "request_id": "123",
   "input_pattern": {
+    "extractionConfidence": 1.0,
     "extractionMethod": "database"
   },
   "search_context": {
@@ -88,7 +90,7 @@ assistant.contentJson.inputPattern = input_pattern
 emit SSE chart-search
 ```
 
-`input_pattern` is display data. `extractionMethod` is one of `database`, `database_with_image_tail`, or `image_fallback`, meaning stored DB candles, DB candles with an image-patched recent tail, or image-recognition fallback respectively. The frontend should use this field for its data provenance badge. `search_context` is internal data for the later `/results` call. `assetClass`, `market`, `exchange`, and `instrumentType` are resolved from the `market_symbol` catalog when possible. Base-only symbols such as `BTC` are normalized from catalog candidates. Without an explicit hint, quote priority is `USDT > USDC > USD > FDUSD > BUSD > BTC > ETH`. External catalog rows may have nullable `exchange` or `market_type`; unresolved values remain nullable and do not receive a fabricated Binance identity. Binance fallback is limited to symbols that expose a recognized cryptocurrency market identity.
+`input_pattern` is display data. `extractionMethod` is one of `database`, `database_with_image_tail`, or `image_fallback`, meaning stored DB candles, DB candles with an image-patched recent tail, or image-recognition fallback respectively. The frontend should use this field for its data provenance badge. `extractionConfidence` measures the resulting pattern rather than OCR metadata: pure DB is `1.0`, hybrid is weighted by DB candle count and image-tail quality, and image fallback uses image-shape quality. OCR confidence remains in `sourceChart.confidence`. DB display points use absolute OHLC wick extensions and fall back to the full OHLC range when the body-price span is flat; a hybrid applies that policy to the DB prefix and permits ratio-based wick promotion only in its image tail. `search_context` is internal data for the later `/results` call. `assetClass`, `market`, `exchange`, and `instrumentType` are resolved from the `market_symbol` catalog when possible. Base-only symbols such as `BTC` are normalized from catalog candidates. Without an explicit hint, quote priority is `USDT > USDC > USD > FDUSD > BUSD > BTC > ETH`. External catalog rows may have nullable `exchange` or `market_type`; unresolved values remain nullable and do not receive a fabricated Binance identity. Binance fallback is limited to symbols that expose a recognized cryptocurrency market identity.
 
 An external source chart, such as a stock that is absent from the cryptocurrency OHLCV database, still proceeds with `status=ok` and `querySource=image_extracted` when image-shape extraction succeeds. In that case `symbol`, `timeframe`, `rangeStart`, and `rangeEnd` are nullable. Missing values do not require clarification under `ANY_SYMBOL`/`ANY_TIMEFRAME`. The same structured source metadata is included in `input_pattern.sourceChart` and `search_context.sourceChart`.
 
@@ -272,7 +274,7 @@ For progressive UX, Spring should use `/input-pattern` and `/results`.
 
 ## 7. Idempotency and Error Contract
 
-Both progressive endpoints use `Idempotency-Key` for technical retries of the same `request_id`. The physical Redis key consists of the configured key prefix, stage, current feature/context versions, and the SHA-256 of `Idempotency-Key`. The canonical payload hash and `/input-pattern` image-bytes hash are stored in the Redis value. The payload hash is intentionally not part of the physical key so a different payload under the same key can be reported as `IDEMPOTENCY_KEY_REUSED`.
+Both progressive endpoints use `Idempotency-Key` for technical retries of the same `request_id`. The physical Redis key consists of the configured key prefix, stage, current feature/context versions, the search-execution version (`image-analysis-v2`), and the SHA-256 of `Idempotency-Key`. The execution version changes when completed responses from an older analysis pipeline must not be reused. The canonical payload hash and `/input-pattern` image-bytes hash are stored in the Redis value. The payload hash is intentionally not part of the physical key so a different payload under the same key can be reported as `IDEMPOTENCY_KEY_REUSED`.
 
 - The first request atomically claims `IN_PROGRESS` through a Lua script before OpenAI or search work starts.
 - A concurrent request with the same key and payload receives HTTP 409 `REQUEST_IN_PROGRESS` and `Retry-After: 5`.

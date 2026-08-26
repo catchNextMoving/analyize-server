@@ -70,7 +70,9 @@ class FakePool:
         self.close_timeouts.append(timeout)
 
 
-def test_postgres_connection_uses_remaining_deadline_and_read_only_statement_timeout() -> None:
+def test_postgres_connection_uses_remaining_deadline_and_read_only_statement_timeout() -> (
+    None
+):
     captured = {}
     connection = FakeConnection()
 
@@ -98,7 +100,9 @@ def test_postgres_connection_uses_remaining_deadline_and_read_only_statement_tim
     assert captured["database_url"] == "postgresql://localhost/search"
     assert 1 <= captured["connect_timeout"] <= 3
     assert "default_transaction_read_only=on" in captured["options"]
-    statement_timeout = int(captured["options"].split("statement_timeout=")[1].split()[0])
+    statement_timeout = int(
+        captured["options"].split("statement_timeout=")[1].split()[0]
+    )
     assert 1 <= statement_timeout <= 3000
     assert connection.executions[0][0].startswith("select set_config")
     assert connection.executions[1] == ("select 1", None)
@@ -200,7 +204,9 @@ def test_market_data_query_rejects_source_candle_limit_overflow() -> None:
 
     repository = PostgresMarketDataRepository(FakeConnectionFactory())
 
-    with pytest.raises(RepositoryResultLimitExceeded, match="DATABASE_MAX_SOURCE_CANDLES"):
+    with pytest.raises(
+        RepositoryResultLimitExceeded, match="DATABASE_MAX_SOURCE_CANDLES"
+    ):
         repository.get_candles(
             symbol="BTCUSDT",
             interval=CandleInterval.ONE_HOUR,
@@ -266,22 +272,28 @@ def test_market_data_query_requires_and_filters_resolved_market_identity() -> No
     start_time = datetime(2024, 1, 1, tzinfo=timezone.utc)
     end_time = datetime(2024, 1, 2, tzinfo=timezone.utc)
 
-    assert repository.get_candles(
-        symbol="BTCUSDT",
-        interval=CandleInterval.ONE_HOUR,
-        start_time=start_time,
-        end_time=end_time,
-    ) == []
+    assert (
+        repository.get_candles(
+            symbol="BTCUSDT",
+            interval=CandleInterval.ONE_HOUR,
+            start_time=start_time,
+            end_time=end_time,
+        )
+        == []
+    )
     assert connection.executions == []
 
-    assert repository.get_candles(
-        symbol="BTCUSDT",
-        interval=CandleInterval.ONE_HOUR,
-        start_time=start_time,
-        end_time=end_time,
-        exchange="BINANCE",
-        market_type="SPOT",
-    ) == []
+    assert (
+        repository.get_candles(
+            symbol="BTCUSDT",
+            interval=CandleInterval.ONE_HOUR,
+            start_time=start_time,
+            end_time=end_time,
+            exchange="BINANCE",
+            market_type="SPOT",
+        )
+        == []
+    )
     assert "to_jsonb(market_symbol) ->> 'market_type'" in connection.sql
     assert "to_jsonb(market_symbol) ->> 'exchange'" in connection.sql
     assert connection.params[:3] == ("BTCUSDT", "SPOT", "BINANCE")

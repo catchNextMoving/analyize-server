@@ -3,9 +3,7 @@ from collections.abc import Callable
 from time import perf_counter
 
 from app.core.deadline import current_request_id
-
 from app.domain.enums import WarningCode
-from app.domain.models import Candle
 from app.domain.numeric import clamp
 from app.features.candle_count import (
     resolve_candle_count_estimate,
@@ -36,25 +34,7 @@ from app.features.shape_sampling import (
 )
 from app.schemas.analysis import WarningMessage
 
-
 logger = logging.getLogger(__name__)
-
-
-class ImageCandleExtractor:
-    """Extension point for absolute OHLCV extraction when database lookup misses.
-
-    The default implementation intentionally returns no candles rather than
-    fabricating absolute prices from normalized image coordinates.
-    """
-
-    def extract_candles(
-        self,
-        metadata: ExtractedChartMetadata,
-        image_bytes: bytes | None,
-        target_window_size: int,
-    ) -> list[Candle]:
-        del metadata, image_bytes, target_window_size
-        return []
 
 
 class ImageShapeExtractor:
@@ -86,14 +66,10 @@ class ImageShapeExtractor:
                     "request_id": current_request_id(),
                     "failure_stage": "image_shape_extraction",
                     "error_type": type(exc).__name__,
-                    "elapsed_ms": round(
-                        (perf_counter() - started_at) * 1000
-                    ),
+                    "elapsed_ms": round((perf_counter() - started_at) * 1000),
                 },
             )
-            return _failed_shape_extraction(
-                "image candle structure extraction failed"
-            )
+            return _failed_shape_extraction("image candle structure extraction failed")
 
     def _extract_shape_points(
         self,
@@ -116,21 +92,28 @@ class ImageShapeExtractor:
 
         preprocessing = ImageCandlePreprocessing(cv2, np, image)
         temporal_count = temporal_candle_count_estimate_from_metadata(metadata)
+        pixel_count = estimate_candle_count(
+            cv2,
+            np,
+            image,
+            preprocessing=preprocessing,
+        )
+        periodic_pixel_lower_bound = (
+            pixel_count
+            if preprocessing.region_detection().method == "price_volume_split"
+            else None
+        )
         periodic_count = estimate_periodic_candle_count(
             cv2,
             np,
             image,
             expected_count=temporal_count,
+            pixel_count_estimate=periodic_pixel_lower_bound,
             preprocessing=preprocessing,
         )
         candle_count = resolve_candle_count_estimate(
             metadata,
-            estimate_candle_count(
-                cv2,
-                np,
-                image,
-                preprocessing=preprocessing,
-            ),
+            pixel_count,
             periodic_count,
             temporal_count,
         )
@@ -139,9 +122,7 @@ class ImageShapeExtractor:
             candle_count,
         )
         if selected_window_size is None:
-            return _failed_shape_extraction(
-                IMAGE_FEATURE_EXTRACTION_FAILED_MESSAGE
-            )
+            return _failed_shape_extraction(IMAGE_FEATURE_EXTRACTION_FAILED_MESSAGE)
         extraction = _extract_with_fallbacks(
             cv2,
             np,
@@ -241,8 +222,7 @@ def _extraction_quality(
     )
     return ImageExtractionQuality(
         chart_region_detected=(
-            extraction.region_method is not None
-            and not extraction.region_fallback_used
+            extraction.region_method is not None and not extraction.region_fallback_used
         ),
         chart_region_method=extraction.region_method,
         chart_region_confidence=extraction.region_confidence,
@@ -268,7 +248,6 @@ def _failed_shape_extraction(message: str) -> ImageShapeExtractionResult:
 
 
 __all__ = [
-    "ImageCandleExtractor",
     "ImageShapeExtractor",
     "estimate_candle_count",
     "estimate_visible_candle_x_range",

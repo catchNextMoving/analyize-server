@@ -2,9 +2,9 @@ from contextlib import contextmanager
 
 from fastapi.testclient import TestClient
 
-from app import __version__
 import app.core.config as config
 import app.main as main
+from app import __version__
 from app.core.config import get_settings
 from app.main import create_app
 

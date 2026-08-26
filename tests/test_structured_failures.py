@@ -35,7 +35,9 @@ def test_provider_metadata_failure_returns_structured_failed_response() -> None:
     ]
 
 
-def test_metadata_failure_without_usable_fallback_returns_structured_failed_response() -> None:
+def test_metadata_failure_without_usable_fallback_returns_structured_failed_response() -> (
+    None
+):
     class FailedMetadataExtractor(ChartMetadataExtractor):
         def extract(self, request, image_bytes=None, image_filename=None):
             return ExtractedChartMetadata(
@@ -220,7 +222,6 @@ def _analysis_request(request_id: str) -> AnalysisSearchRequest:
             },
             "search_options": {
                 "search_profile": "fixed_window",
-                "window_size": 48,
                 "top_k": 10,
             },
         }

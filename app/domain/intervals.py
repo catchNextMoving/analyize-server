@@ -2,7 +2,6 @@ from datetime import timedelta
 
 from app.domain.enums import CandleInterval
 
-
 _INTERVAL_DURATIONS: dict[CandleInterval, timedelta] = {
     CandleInterval.FIVE_MINUTES: timedelta(minutes=5),
     CandleInterval.FIFTEEN_MINUTES: timedelta(minutes=15),

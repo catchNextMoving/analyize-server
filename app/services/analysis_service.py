@@ -1,28 +1,31 @@
-from app.core.config import Settings, get_settings
 from app.clients.openai_client import OpenAIClient
 from app.clients.openai_metadata import OpenAIChartMetadataExtractor
 from app.clients.openai_search_intent import OpenAISearchIntentResolver
+from app.core.config import Settings, get_settings
 from app.domain.enums import (
     CandleInterval,
-    DistanceMetric,
     QuerySourceType,
-    SearchProfile,
     SearchStatus,
     WarningCode,
 )
-from app.domain.models import (
-    FEATURE_VERSION,
-    PER_CANDLE_FEATURE_COUNT,
-    SUPPORTED_WINDOW_SIZES,
-    Candle,
-    WindowFeature,
-)
+from app.domain.models import Candle, WindowFeature
 from app.features.chart_metadata import ChartMetadataExtractor, ExtractedChartMetadata
-from app.features.chart_shape import ImageCandleExtractor, ImageShapeExtractor
 from app.features.chart_metadata_ocr import LocalChartMetadataExtractor
-from app.features.search_intent import HeuristicSearchIntentResolver, SearchIntentResolver
-from app.repositories.market_data import InMemoryMarketDataRepository, MarketDataRepository, PostgresMarketDataRepository
-from app.repositories.market_symbol import InMemoryMarketSymbolRepository, MarketSymbolRepository, PostgresMarketSymbolRepository
+from app.features.chart_shape import ImageShapeExtractor
+from app.features.search_intent import (
+    HeuristicSearchIntentResolver,
+    SearchIntentResolver,
+)
+from app.repositories.market_data import (
+    InMemoryMarketDataRepository,
+    MarketDataRepository,
+    PostgresMarketDataRepository,
+)
+from app.repositories.market_symbol import (
+    InMemoryMarketSymbolRepository,
+    MarketSymbolRepository,
+    PostgresMarketSymbolRepository,
+)
 from app.repositories.postgres import PostgresConnectionFactory
 from app.schemas.analysis import (
     AnalysisSearchRequest,
@@ -38,17 +41,25 @@ from app.search.candidates import (
     InMemoryCandidateSearchRepository,
     PostgresCandidateSearchRepository,
 )
-from app.services.ranking_service import RankingService
+from app.services.progressive_contract import ProgressiveContractValidator
 from app.services.query_preparation import QueryPreparationService
-from app.services.search_request_resolver import SearchRequestResolver
-from app.services.search_response_mapper import SearchResponseMapper
+from app.services.query_preparation_models import PreparationFailure
+from app.services.ranking_service import RankingService
 from app.services.search_execution import SearchExecutionService
 from app.services.search_options import (
     integrated_scope_missing_fields,
+)
+from app.services.search_options import (
     integrated_search_options as _search_options,
+)
+from app.services.search_options import (
     progressive_scope_missing_fields as _progressive_scope_missing_fields,
+)
+from app.services.search_options import (
     progressive_search_options as _progressive_search_options,
 )
+from app.services.search_request_resolver import SearchRequestResolver
+from app.services.search_response_mapper import SearchResponseMapper
 
 
 class AnalysisService:
@@ -60,7 +71,6 @@ class AnalysisService:
         ranking_service: RankingService | None = None,
         metadata_extractor: ChartMetadataExtractor | None = None,
         search_intent_resolver: SearchIntentResolver | None = None,
-        image_candle_extractor: ImageCandleExtractor | None = None,
         image_shape_extractor: ImageShapeExtractor | None = None,
         db_min_coverage_ratio: float = 0.7,
         db_start_tolerance_intervals: int = 2,
@@ -68,28 +78,25 @@ class AnalysisService:
         self.market_data = market_data or InMemoryMarketDataRepository()
         self.candidate_search = candidate_search or InMemoryCandidateSearchRepository()
         resolved_metadata_extractor = metadata_extractor or ChartMetadataExtractor()
-        resolved_intent_resolver = search_intent_resolver or HeuristicSearchIntentResolver()
+        resolved_intent_resolver = (
+            search_intent_resolver or HeuristicSearchIntentResolver()
+        )
         self.request_resolver = SearchRequestResolver(
             metadata_extractor=resolved_metadata_extractor,
             search_intent_resolver=resolved_intent_resolver,
-            market_symbol_repository=market_symbol_repository or InMemoryMarketSymbolRepository(),
+            market_symbol_repository=market_symbol_repository
+            or InMemoryMarketSymbolRepository(),
         )
-        self.market_symbol_resolver = self.request_resolver.market_symbol_resolver
-        self.ranking_service = ranking_service or RankingService()
+        resolved_ranking_service = ranking_service or RankingService()
         self.search_execution = SearchExecutionService(
             candidate_search=self.candidate_search,
-            ranking_service=self.ranking_service,
+            ranking_service=resolved_ranking_service,
         )
-        self.metadata_extractor = resolved_metadata_extractor
-        self.search_intent_resolver = resolved_intent_resolver
-        self.image_candle_extractor = image_candle_extractor or ImageCandleExtractor()
-        self.image_shape_extractor = image_shape_extractor or ImageShapeExtractor()
-        self.db_min_coverage_ratio = db_min_coverage_ratio
-        self.db_start_tolerance_intervals = db_start_tolerance_intervals
+
+        resolved_image_shape_extractor = image_shape_extractor or ImageShapeExtractor()
         self.query_preparation = QueryPreparationService(
             market_data=self.market_data,
-            image_candle_extractor=self.image_candle_extractor,
-            image_shape_extractor=self.image_shape_extractor,
+            image_shape_extractor=resolved_image_shape_extractor,
             db_min_coverage_ratio=db_min_coverage_ratio,
             db_start_tolerance_intervals=db_start_tolerance_intervals,
         )
@@ -117,13 +124,16 @@ class AnalysisService:
             return scope_validation
 
         prepared = self.query_preparation.prepare(
-            request=request,
             metadata=metadata,
             market_symbol=market_symbol,
             image_bytes=image_bytes,
         )
-        if isinstance(prepared, AnalysisSearchResponse):
-            return prepared
+        if isinstance(prepared, PreparationFailure):
+            return self.response_mapper.preparation_failure(
+                request=request,
+                metadata=metadata,
+                failure=prepared,
+            )
         input_pattern, search_context = self.response_mapper.progressive_payload(
             prepared=prepared,
             request=request,
@@ -145,6 +155,7 @@ class AnalysisService:
         return self.response_mapper.integrated_response(
             request=request,
             prepared=prepared,
+            metadata=metadata,
             execution=execution,
             input_pattern=input_pattern,
             search_context=search_context,
@@ -177,13 +188,18 @@ class AnalysisService:
             return self.response_mapper.input_pattern_failure(scope_validation)
 
         prepared = self.query_preparation.prepare(
-            request=request,
             metadata=metadata,
             market_symbol=market_symbol,
             image_bytes=image_bytes,
         )
-        if isinstance(prepared, AnalysisSearchResponse):
-            return self.response_mapper.input_pattern_failure(prepared)
+        if isinstance(prepared, PreparationFailure):
+            return self.response_mapper.input_pattern_failure(
+                self.response_mapper.preparation_failure(
+                    request=request,
+                    metadata=metadata,
+                    failure=prepared,
+                )
+            )
 
         return self.response_mapper.input_pattern_success(
             request=request,
@@ -193,9 +209,16 @@ class AnalysisService:
         )
 
     def search_results(self, request: SearchResultsRequest) -> SearchResultsResponse:
-        validation_response = _validate_progressive_search_request(request)
-        if validation_response is not None:
-            return validation_response
+        contract_validation = ProgressiveContractValidator().validate(
+            request,
+            enforce_v2_contract=False,
+        )
+        contract_failure = contract_validation.domain_failure
+        if contract_failure is not None:
+            return self.response_mapper.progressive_contract_failure(
+                request_id=request.request_id,
+                violation=contract_failure,
+            )
 
         assert request.search_options.search_profile is not None
         input_interval = _progressive_interval(request)
@@ -205,15 +228,12 @@ class AnalysisService:
                 status=SearchStatus.NEEDS_CLARIFICATION,
                 request_id=request.request_id,
                 missing_fields=missing_fields,
-                warnings=[_warning(WarningCode.MISSING_CHART_METADATA, "required search scope metadata is missing")],
-            )
-
-        window_size = _progressive_window_size(request)
-        if window_size not in SUPPORTED_WINDOW_SIZES:
-            return SearchResultsResponse(
-                status=SearchStatus.INVALID_REQUEST,
-                request_id=request.request_id,
-                warnings=[_warning(WarningCode.INVALID_SEARCH_OPTION, f"unsupported window_size: {window_size}")],
+                warnings=[
+                    _warning(
+                        WarningCode.MISSING_CHART_METADATA,
+                        "required search scope metadata is missing",
+                    )
+                ],
             )
 
         query_feature = _feature_from_progressive_request(request)
@@ -246,14 +266,22 @@ class AnalysisService:
     ) -> list[Candle]:
         if search_context.query_source != QuerySourceType.DB_OHLCV:
             return []
-        if interval is None or search_context.range_start is None or search_context.range_end is None:
+        if (
+            interval is None
+            or search_context.range_start is None
+            or search_context.range_end is None
+        ):
             return []
         source_exchange = (
             search_context.source_chart.exchange
             if search_context.source_chart is not None
             else None
         )
-        if not search_context.symbol or not search_context.market_type or not source_exchange:
+        if (
+            not search_context.symbol
+            or not search_context.market_type
+            or not source_exchange
+        ):
             return []
         return self.market_data.get_candles(
             symbol=search_context.symbol,
@@ -265,126 +293,6 @@ class AnalysisService:
         )
 
 
-def _validate_progressive_search_request(
-    request: SearchResultsRequest,
-) -> SearchResultsResponse | None:
-    if request.search_options.search_profile is None:
-        return SearchResultsResponse(
-            status=SearchStatus.INVALID_REQUEST,
-            request_id=request.request_id,
-            warnings=[_warning(WarningCode.INVALID_SEARCH_OPTION, "search_options.search_profile is required")],
-        )
-
-    if request.search_options.search_profile != SearchProfile.FIXED_WINDOW:
-        return SearchResultsResponse(
-            status=SearchStatus.INVALID_REQUEST,
-            request_id=request.request_id,
-            warnings=[_warning(WarningCode.INVALID_SEARCH_OPTION, "only fixed_window search is enabled in MVP")],
-        )
-
-    if request.search_options.distance_metric != DistanceMetric.L2:
-        return SearchResultsResponse(
-            status=SearchStatus.INVALID_REQUEST,
-            request_id=request.request_id,
-            warnings=[
-                _warning(
-                    WarningCode.INVALID_SEARCH_OPTION,
-                    "distance_metric=cosine is reserved for future experiments; only l2 is currently supported",
-                )
-            ],
-        )
-
-    if request.search_context.request_id != request.request_id:
-        return SearchResultsResponse(
-            status=SearchStatus.INVALID_REQUEST,
-            request_id=request.request_id,
-            warnings=[
-                _warning(
-                    WarningCode.INVALID_SEARCH_OPTION,
-                    "request_id must match search_context.request_id",
-                )
-            ],
-        )
-
-    if request.search_context.search_profile != request.search_options.search_profile:
-        return SearchResultsResponse(
-            status=SearchStatus.INVALID_REQUEST,
-            request_id=request.request_id,
-            warnings=[
-                _warning(
-                    WarningCode.INVALID_SEARCH_OPTION,
-                    "search_options.search_profile must match search_context.searchProfile",
-                )
-            ],
-        )
-
-    if request.search_context.distance_metric != request.search_options.distance_metric:
-        return SearchResultsResponse(
-            status=SearchStatus.INVALID_REQUEST,
-            request_id=request.request_id,
-            warnings=[
-                _warning(
-                    WarningCode.INVALID_SEARCH_OPTION,
-                    "search_options.distance_metric must match search_context.distanceMetric",
-                )
-            ],
-        )
-
-    if request.search_context.feature_version != FEATURE_VERSION:
-        return SearchResultsResponse(
-            status=SearchStatus.INVALID_REQUEST,
-            request_id=request.request_id,
-            warnings=[
-                _warning(
-                    WarningCode.INVALID_SEARCH_OPTION,
-                    (
-                        "search_context.featureVersion is incompatible with the current search feature: "
-                        f"expected={FEATURE_VERSION}, actual={request.search_context.feature_version}"
-                    ),
-                )
-            ],
-        )
-
-    if (
-        request.search_options.window_size is not None
-        and request.search_options.window_size != request.search_context.window_size
-    ):
-        return SearchResultsResponse(
-            status=SearchStatus.INVALID_REQUEST,
-            request_id=request.request_id,
-            warnings=[
-                _warning(
-                    WarningCode.INVALID_SEARCH_OPTION,
-                    "search_options.window_size must match search_context.windowSize",
-                )
-            ],
-        )
-
-    if not request.search_context.feature_vector:
-        return SearchResultsResponse(
-            status=SearchStatus.NOT_FOUND,
-            request_id=request.request_id,
-            warnings=[_warning(WarningCode.IMAGE_CANDLE_EXTRACTION_FAILED, "search_context has no feature_vector")],
-        )
-    expected_dimension = request.search_context.window_size * PER_CANDLE_FEATURE_COUNT
-    if len(request.search_context.feature_vector) != expected_dimension:
-        return SearchResultsResponse(
-            status=SearchStatus.INVALID_REQUEST,
-            request_id=request.request_id,
-            warnings=[
-                _warning(
-                    WarningCode.INVALID_SEARCH_OPTION,
-                    (
-                        "search_context.feature_vector dimension mismatch: "
-                        f"expected={expected_dimension}, actual={len(request.search_context.feature_vector)}"
-                    ),
-                )
-            ],
-        )
-
-    return None
-
-
 def _progressive_interval(request: SearchResultsRequest) -> CandleInterval | None:
     if not request.search_context.timeframe:
         return None
@@ -392,10 +300,6 @@ def _progressive_interval(request: SearchResultsRequest) -> CandleInterval | Non
         return CandleInterval(request.search_context.timeframe)
     except (TypeError, ValueError):
         return None
-
-
-def _progressive_window_size(request: SearchResultsRequest) -> int:
-    return request.search_context.window_size
 
 
 def _feature_from_progressive_request(
@@ -424,7 +328,12 @@ def _validate_scope_requirements(
         search_profile=request.search_options.search_profile,
         search_options=request.search_options,
         missing_fields=missing_fields,
-        warnings=[_warning(WarningCode.MISSING_CHART_METADATA, "required search scope metadata is missing")],
+        warnings=[
+            _warning(
+                WarningCode.MISSING_CHART_METADATA,
+                "required search scope metadata is missing",
+            )
+        ],
     )
 
 
@@ -451,14 +360,18 @@ def create_analysis_service(
             candidate_search=PostgresCandidateSearchRepository(connection_factory),
             market_symbol_repository=PostgresMarketSymbolRepository(connection_factory),
             metadata_extractor=_metadata_extractor(resolved_settings, openai_client),
-            search_intent_resolver=_search_intent_resolver(resolved_settings, openai_client),
+            search_intent_resolver=_search_intent_resolver(
+                resolved_settings, openai_client
+            ),
             db_min_coverage_ratio=resolved_settings.db_min_coverage_ratio,
             db_start_tolerance_intervals=resolved_settings.db_start_tolerance_intervals,
         )
 
     return AnalysisService(
         metadata_extractor=_metadata_extractor(resolved_settings, openai_client),
-        search_intent_resolver=_search_intent_resolver(resolved_settings, openai_client),
+        search_intent_resolver=_search_intent_resolver(
+            resolved_settings, openai_client
+        ),
         db_min_coverage_ratio=resolved_settings.db_min_coverage_ratio,
         db_start_tolerance_intervals=resolved_settings.db_start_tolerance_intervals,
     )
@@ -469,7 +382,9 @@ def _metadata_extractor(
     openai_client: OpenAIClient | None = None,
 ) -> ChartMetadataExtractor:
     backend = settings.metadata_extractor_backend.lower()
-    local_extractor = LocalChartMetadataExtractor(default_timezone=settings.openai_metadata_timezone)
+    local_extractor = LocalChartMetadataExtractor(
+        default_timezone=settings.openai_metadata_timezone
+    )
     if backend in {"local_ocr", "heuristic"}:
         return local_extractor
     if backend not in {"hybrid", "openai"}:
@@ -477,7 +392,9 @@ def _metadata_extractor(
     if not settings.openai_api_key:
         if backend == "hybrid":
             return local_extractor
-        raise ValueError("OPENAI_API_KEY is required when METADATA_EXTRACTOR_BACKEND=openai")
+        raise ValueError(
+            "OPENAI_API_KEY is required when METADATA_EXTRACTOR_BACKEND=openai"
+        )
     return OpenAIChartMetadataExtractor(
         api_key=settings.openai_api_key,
         model=settings.openai_metadata_model,
@@ -497,7 +414,9 @@ def _search_intent_resolver(
         return HeuristicSearchIntentResolver()
     if backend == "openai":
         if not settings.openai_api_key:
-            raise ValueError("OPENAI_API_KEY is required when SEARCH_INTENT_RESOLVER_BACKEND=openai")
+            raise ValueError(
+                "OPENAI_API_KEY is required when SEARCH_INTENT_RESOLVER_BACKEND=openai"
+            )
         return OpenAISearchIntentResolver(
             api_key=settings.openai_api_key,
             model=settings.openai_intent_model,

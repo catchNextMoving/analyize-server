@@ -43,12 +43,13 @@ image: image/jpeg 또는 image/png
   "prompt_text": "비슷한 차트 구간 찾아줘",
   "search_options": {
     "search_profile": "fixed_window",
-    "window_size": 48,
     "distance_metric": "l2",
     "top_k": 20
   }
 }
 ```
+
+`window_size`는 최초 사용자 또는 Spring 입력값이 아니다. Search Engine이 인식하거나 조회한 차트 candle 수에서 파생해 `search_context.windowSize`와 `effective_search_options.window_size`로 반환하며, Spring은 이 파생값을 변경하지 않고 `/results`로 전달해야 한다.
 
 응답 예시:
 
@@ -118,7 +119,7 @@ assistant.contentJson.inputPattern = input_pattern
 SSE chart-search 발행
 ```
 
-`input_pattern`은 프론트 표시용이다. `extractionMethod`는 `database`, `database_with_image_tail`, `image_fallback` 중 하나이며 각각 DB 원본 사용, DB 원본과 이미지 tail 보강 혼합, 이미지 인식 fallback 사용을 뜻한다. 프론트는 이 필드로 데이터 출처 배지를 표시한다. `search_context`는 프론트 표시용이 아니라 다음 `/results` 호출을 위한 내부 payload다. `assetClass`, `market`, `exchange`, `instrumentType`은 가능한 경우 `market_symbol` catalog 기준으로 결정한다. `BTC`처럼 quote가 없는 base symbol은 catalog 후보를 조회해 보정하며, 명시 힌트가 없으면 quote 우선순위는 `USDT > USDC > USD > FDUSD > BUSD > BTC > ETH`다. 외부 catalog row의 `exchange`, `market_type`은 nullable일 수 있으며 해석할 수 없는 값은 nullable 상태로 유지한다. 임의의 Binance identity를 만들지 않고, 심볼 자체에서 지원되는 가상화폐 market identity를 확인할 수 있을 때만 Binance fallback을 적용한다.
+`input_pattern`은 프론트 표시용이다. `extractionMethod`는 `database`, `database_with_image_tail`, `image_fallback` 중 하나이며 각각 DB 원본 사용, DB 원본과 이미지 tail 보강 혼합, 이미지 인식 fallback 사용을 뜻한다. 프론트는 이 필드로 데이터 출처 배지를 표시한다. `extractionConfidence`는 OCR metadata가 아니라 최종 패턴 자체의 신뢰도다. 순수 DB는 `1.0`, hybrid는 DB candle 수와 image tail 품질의 가중값, image fallback은 image shape 품질을 사용한다. OCR 신뢰도는 `sourceChart.confidence`에 별도로 유지한다. DB 표시 point는 실제 OHLC의 절대 꼬리 확장을 사용하고 몸통 가격 span이 평평하면 전체 OHLC 범위를 fallback으로 사용한다. hybrid는 DB 앞 구간에 같은 정책을 적용하며 비율 기반 꼬리 승격은 image tail에서만 허용한다. `search_context`는 프론트 표시용이 아니라 다음 `/results` 호출을 위한 내부 payload다. `assetClass`, `market`, `exchange`, `instrumentType`은 가능한 경우 `market_symbol` catalog 기준으로 결정한다. `BTC`처럼 quote가 없는 base symbol은 catalog 후보를 조회해 보정하며, 명시 힌트가 없으면 quote 우선순위는 `USDT > USDC > USD > FDUSD > BUSD > BTC > ETH`다. 외부 catalog row의 `exchange`, `market_type`은 nullable일 수 있으며 해석할 수 없는 값은 nullable 상태로 유지한다. 임의의 Binance identity를 만들지 않고, 심볼 자체에서 지원되는 가상화폐 market identity를 확인할 수 있을 때만 Binance fallback을 적용한다.
 
 외부 주식 등 가상화폐 DB에 없는 원본 차트도 이미지 형상 추출에 성공하면 `status=ok`, `querySource=image_extracted`로 진행한다. 이때 `symbol`, `timeframe`, `rangeStart`, `rangeEnd`는 nullable이며 검색 범위가 `ANY_SYMBOL`/`ANY_TIMEFRAME`이면 누락 자체가 보완 요청 사유가 아니다. 원본 정보는 `input_pattern.sourceChart`와 `search_context.sourceChart`에 동일한 구조로 포함한다.
 
@@ -299,7 +300,7 @@ Progressive UX에서는 `/input-pattern`, `/results` 단계별 endpoint 사용�
 
 ## 7. Idempotency 및 오류 계약
 
-두 progressive endpoint는 같은 `request_id`의 기술적 재호출에 대해 `Idempotency-Key`를 사용한다. 물리 Redis key는 key prefix, stage, 현재 feature/context version, `Idempotency-Key`의 SHA-256으로 구성하고, canonical payload hash와 `/input-pattern` 이미지 bytes hash는 Redis value에 저장해 비교한다. payload hash를 물리 key에 넣지 않으므로 같은 key의 다른 payload를 `IDEMPOTENCY_KEY_REUSED`로 판정할 수 있다.
+두 progressive endpoint는 같은 `request_id`의 기술적 재호출에 대해 `Idempotency-Key`를 사용한다. 물리 Redis key는 key prefix, stage, 현재 feature/context version, 검색 실행 version(`image-analysis-v2`), `Idempotency-Key`의 SHA-256으로 구성한다. 이전 분석 pipeline의 완료 응답을 재사용하면 안 되는 변경에서는 검색 실행 version을 올린다. 또한 canonical payload hash와 `/input-pattern` 이미지 bytes hash는 Redis value에 저장해 비교한다. payload hash를 물리 key에 넣지 않으므로 같은 key의 다른 payload를 `IDEMPOTENCY_KEY_REUSED`로 판정할 수 있다.
 
 - 최초 요청은 OpenAI/검색 연산 전에 원자적 Lua script로 `IN_PROGRESS` 실행권을 획득한다.
 - 같은 key와 payload가 실행 중이면 HTTP 409 `REQUEST_IN_PROGRESS`와 `Retry-After: 5`를 반환한다.

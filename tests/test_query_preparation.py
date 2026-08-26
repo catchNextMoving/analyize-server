@@ -1,50 +1,74 @@
-from app.domain.models import CandleFeaturePoint
-from app.services.query_preparation import _aligned_image_tail_points
+from datetime import datetime, timedelta, timezone
+
+from app.domain.enums import CandleInterval, QuerySourceType
+from app.features.chart_metadata import ExtractedChartMetadata
+from app.features.chart_shape import ImageShapeExtractor
+from app.repositories.market_data import MarketDataRepository, build_fixture_candles
+from app.schemas.analysis import DateRange
+from app.services.market_symbol_resolver import ResolvedMarketSymbol
+from app.services.query_preparation import QueryPreparationService
+from app.services.query_preparation_models import PreparedQuery
 
 
-def _point(price_level: float, *, body: float = 0.25) -> CandleFeaturePoint:
-    return CandleFeaturePoint(
-        price_level=price_level,
-        signed_body_ratio=body,
-        upper_wick_ratio=0.1,
-        lower_wick_ratio=0.2,
-        volume_ratio=0.5,
+class CompleteMarketDataRepository(MarketDataRepository):
+    def get_candles(
+        self,
+        symbol,
+        interval,
+        start_time,
+        end_time,
+        *,
+        exchange=None,
+        market_type=None,
+    ):
+        return build_fixture_candles(
+            symbol=symbol,
+            interval=interval,
+            start_time=start_time,
+            step=timedelta(hours=1),
+            count=12,
+        )
+
+
+class ForbiddenImageShapeExtractor(ImageShapeExtractor):
+    def extract_shape_points(self, metadata, image_bytes, target_window_size):
+        raise AssertionError("complete DB coverage must not use image fallback")
+
+
+def test_prepare_coordinates_resolver_and_assembler_through_public_contract() -> None:
+    service = QueryPreparationService(
+        market_data=CompleteMarketDataRepository(),
+        image_shape_extractor=ForbiddenImageShapeExtractor(),
+        db_min_coverage_ratio=0.7,
+        db_start_tolerance_intervals=2,
     )
 
-
-def test_image_tail_alignment_preserves_db_points_and_first_missing_move() -> None:
-    db_points = [_point(10.0), _point(11.0), _point(12.0)]
-    original_db_points = list(db_points)
-    image_points = [
-        _point(0.1),
-        _point(0.2),
-        _point(0.5),  # join predecessor
-        _point(0.4, body=-0.3),
-        _point(0.6, body=0.4),
-    ]
-
-    aligned = _aligned_image_tail_points(
-        db_points=db_points,
-        image_points=image_points,
-        missing_tail_intervals=2,
+    prepared = service.prepare(
+        metadata=ExtractedChartMetadata(
+            symbol="BTCUSDT",
+            interval=CandleInterval.ONE_HOUR,
+            date_range=DateRange(
+                start_time=datetime(2024, 1, 1, tzinfo=timezone.utc),
+                end_time=datetime(2024, 1, 1, 12, tzinfo=timezone.utc),
+            ),
+            warnings=[],
+        ),
+        market_symbol=ResolvedMarketSymbol(
+            requested_symbol="BTCUSDT",
+            symbol="BTCUSDT",
+            asset_class="crypto",
+            market_type="USD_M_FUTURES",
+            exchange="BINANCE",
+            base_asset="BTC",
+            quote_asset="USDT",
+            instrument_type="perpetual_future",
+            data_provider="binance",
+            listing_id="binance:usd_m_futures:btcusdt",
+        ),
+        image_bytes=b"unused",
     )
 
-    assert db_points == original_db_points
-    assert [point.price_level for point in aligned] == [11.6, 12.4]
-    assert [point.signed_body_ratio for point in aligned] == [-0.3, 0.4]
-    assert [point.upper_wick_ratio for point in aligned] == [0.1, 0.1]
-    assert [point.lower_wick_ratio for point in aligned] == [0.2, 0.2]
-    assert [point.volume_ratio for point in aligned] == [0.5, 0.5]
-
-
-def test_image_tail_alignment_uses_db_join_for_flat_image_range() -> None:
-    db_points = [_point(10.0), _point(12.0)]
-    image_points = [_point(0.5), _point(0.5), _point(0.5)]
-
-    aligned = _aligned_image_tail_points(
-        db_points=db_points,
-        image_points=image_points,
-        missing_tail_intervals=2,
-    )
-
-    assert [point.price_level for point in aligned] == [12.0, 12.0]
+    assert isinstance(prepared, PreparedQuery)
+    assert prepared.source == QuerySourceType.DB_OHLCV
+    assert prepared.detected_candle_count == 12
+    assert prepared.feature.window_size == 12

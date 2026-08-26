@@ -47,7 +47,9 @@ def test_postgres_candidate_search_fetches_all_candidate_candles_in_one_batch() 
     start_time = datetime(2024, 1, 1, tzinfo=timezone.utc)
     candidate_rows = [
         _candidate_row(101, "BTCUSDT", start_time, vector_distance=0.1),
-        _candidate_row(202, "ETHUSDT", start_time + timedelta(days=1), vector_distance=0.2),
+        _candidate_row(
+            202, "ETHUSDT", start_time + timedelta(days=1), vector_distance=0.2
+        ),
     ]
     candle_rows = [
         *_candle_rows(1, start_time, first_close=101),
@@ -83,7 +85,9 @@ def test_postgres_candidate_search_fetches_all_candidate_candles_in_one_batch() 
         [start_time + timedelta(hours=12), start_time + timedelta(days=1, hours=12)],
     )
     assert [candidate.symbol for candidate in candidates] == ["BTCUSDT", "ETHUSDT"]
-    assert [[candle.close for candle in candidate.candles] for candidate in candidates] == [
+    assert [
+        [candle.close for candle in candidate.candles] for candidate in candidates
+    ] == [
         [float(value) for value in range(101, 113)],
         [float(value) for value in range(201, 213)],
     ]
@@ -95,7 +99,9 @@ def test_postgres_candidate_search_excludes_incomplete_candle_windows(
     start_time = datetime(2024, 1, 1, tzinfo=timezone.utc)
     candidate_rows = [
         _candidate_row(101, "BTCUSDT", start_time, vector_distance=0.1),
-        _candidate_row(202, "ETHUSDT", start_time + timedelta(days=1), vector_distance=0.2),
+        _candidate_row(
+            202, "ETHUSDT", start_time + timedelta(days=1), vector_distance=0.2
+        ),
     ]
     candle_rows = [
         *_candle_rows(1, start_time, first_close=101),
@@ -199,7 +205,9 @@ def test_postgres_candidate_search_rejects_invalid_candle_rows() -> None:
         )
 
 
-def test_postgres_candidate_search_skips_batch_query_when_there_are_no_candidates() -> None:
+def test_postgres_candidate_search_skips_batch_query_when_there_are_no_candidates() -> (
+    None
+):
     connection = _FakeConnection([[]])
     repository = PostgresCandidateSearchRepository(_FakeConnectionFactory(connection))
 
@@ -218,7 +226,9 @@ def test_postgres_candidate_search_skips_batch_query_when_there_are_no_candidate
     assert len(connection.calls) == 1
 
 
-def test_postgres_candidate_search_pushes_product_form_into_legacy_market_filter() -> None:
+def test_postgres_candidate_search_pushes_product_form_into_legacy_market_filter() -> (
+    None
+):
     connection = _FakeConnection([[]])
     repository = PostgresCandidateSearchRepository(_FakeConnectionFactory(connection))
 
@@ -230,7 +240,9 @@ def test_postgres_candidate_search_pushes_product_form_into_legacy_market_filter
             vector=[0.0] * 48,
         ),
         interval=CandleInterval.ONE_HOUR,
-        options=SearchOptions(top_k=10, candidate_pool_size=100, product_forms=(ProductForm.CASH,)),
+        options=SearchOptions(
+            top_k=10, candidate_pool_size=100, product_forms=(ProductForm.CASH,)
+        ),
     )
 
     sql, params = connection.calls[0]
@@ -293,9 +305,12 @@ def _candle_rows(
     count: int = 12,
 ) -> list[dict]:
     return [
-        _candle_row(candidate_index, start_time + timedelta(hours=index), first_close + index)
+        _candle_row(
+            candidate_index, start_time + timedelta(hours=index), first_close + index
+        )
         for index in range(count)
     ]
+
 
 def _candle_row(candidate_index: int, open_time: datetime, close_price: float) -> dict:
     return {

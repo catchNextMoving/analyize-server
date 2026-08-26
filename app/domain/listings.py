@@ -3,8 +3,9 @@ from __future__ import annotations
 from app.domain.enums import ProductForm
 from app.domain.models import CandidateListingRecord
 
-
-CRYPTO_EXCHANGES = frozenset({"BINANCE", "BYBIT", "OKX", "UPBIT", "BITHUMB", "COINBASE"})
+CRYPTO_EXCHANGES = frozenset(
+    {"BINANCE", "BYBIT", "OKX", "UPBIT", "BITHUMB", "COINBASE"}
+)
 
 
 def candidate_listing_from_market(
@@ -24,15 +25,17 @@ def candidate_listing_from_market(
     normalized_symbol = symbol.strip().upper()
     normalized_exchange = _optional_upper(exchange)
     normalized_market_type = _optional_upper(market_type)
-    resolved_asset_class = (asset_class or _asset_class(normalized_exchange)).strip().lower()
+    resolved_asset_class = (
+        (asset_class or _asset_class(normalized_exchange)).strip().lower()
+    )
     resolved_instrument_type = (
         instrument_type.strip().lower()
         if instrument_type
         else instrument_type_for_market_type(normalized_market_type)
     )
-    resolved_product_form = normalize_product_form(product_form) or product_form_for_instrument_type(
-        resolved_instrument_type
-    )
+    resolved_product_form = normalize_product_form(
+        product_form
+    ) or product_form_for_instrument_type(resolved_instrument_type)
     resolved_listing_id = listing_id or listing_id_for_market(
         exchange=normalized_exchange,
         market_type=normalized_market_type,
@@ -48,7 +51,9 @@ def candidate_listing_from_market(
         market_type=normalized_market_type,
         instrument_type=resolved_instrument_type,
         product_form=resolved_product_form,
-        data_provider=(data_provider or normalized_exchange).lower() if (data_provider or normalized_exchange) else None,
+        data_provider=(data_provider or normalized_exchange).lower()
+        if (data_provider or normalized_exchange)
+        else None,
         currency=_optional_upper(currency),
     )
 
@@ -69,7 +74,9 @@ def listing_id_for_market(
         return f"{exchange.lower()}-{market_slug}-{symbol.lower()}"
     if market_symbol_id is not None:
         return f"market-symbol-{market_symbol_id}"
-    raise ValueError("candidate listing requires listing_id or a resolvable market identity")
+    raise ValueError(
+        "candidate listing requires listing_id or a resolvable market identity"
+    )
 
 
 def instrument_type_for_market_type(market_type: str | None) -> str | None:

@@ -12,10 +12,10 @@ from app.domain.numeric import clamp, linear_slope
 from app.features.candle_window import build_candle_window_feature, resample_series
 from app.schemas.analysis import (
     CandidateListing,
+    RerankWeights,
     ResultMetadata,
     ResultScores,
     ResultWindow,
-    RerankWeights,
     SearchResult,
 )
 from app.search.similarity import distance_to_similarity, l2_distance
@@ -65,13 +65,19 @@ class RankingService:
         query_feature = query_feature or build_candle_window_feature(
             query_candles, window_size=candidate.window_size
         )
-        candidate_feature = build_candle_window_feature(candidate.candles, window_size=candidate.window_size)
+        candidate_feature = build_candle_window_feature(
+            candidate.candles, window_size=candidate.window_size
+        )
         _validate_feature_pair(query_feature, candidate_feature)
 
         price_shape = _price_shape_similarity(query_feature, candidate_feature)
         candle_shape = _candle_shape_similarity(query_feature, candidate_feature)
         wick = _wick_similarity(query_feature, candidate_feature)
-        volume_pattern = _volume_pattern_similarity(query_candles, candidate.candles) if query_candles else 0.0
+        volume_pattern = (
+            _volume_pattern_similarity(query_candles, candidate.candles)
+            if query_candles
+            else 0.0
+        )
         volatility = (
             _volatility_similarity(query_candles, candidate.candles)
             if query_candles
@@ -155,37 +161,60 @@ def _validate_feature_pair(
         raise RankingDataError("query and candidate feature dimensions must match")
 
 
-def _price_shape_similarity(query_feature: WindowFeature, candidate_feature: WindowFeature) -> float:
+def _price_shape_similarity(
+    query_feature: WindowFeature, candidate_feature: WindowFeature
+) -> float:
     query_levels = _component(query_feature, 0)
     candidate_levels = _component(candidate_feature, 0)
     return _weighted_average(
         [
             (_series_similarity(query_levels, candidate_levels), 0.45),
-            (_series_similarity(_deltas(query_levels), _deltas(candidate_levels)), 0.35),
-            (_direction_agreement(_deltas(query_levels), _deltas(candidate_levels)), 0.20),
+            (
+                _series_similarity(_deltas(query_levels), _deltas(candidate_levels)),
+                0.35,
+            ),
+            (
+                _direction_agreement(_deltas(query_levels), _deltas(candidate_levels)),
+                0.20,
+            ),
         ]
     )
 
 
-def _candle_shape_similarity(query_feature: WindowFeature, candidate_feature: WindowFeature) -> float:
+def _candle_shape_similarity(
+    query_feature: WindowFeature, candidate_feature: WindowFeature
+) -> float:
     query_bodies = _component(query_feature, 1)
     candidate_bodies = _component(candidate_feature, 1)
     return _weighted_average(
         [
             (_series_similarity(query_bodies, candidate_bodies), 0.45),
-            (_series_similarity([abs(value) for value in query_bodies], [abs(value) for value in candidate_bodies]), 0.35),
+            (
+                _series_similarity(
+                    [abs(value) for value in query_bodies],
+                    [abs(value) for value in candidate_bodies],
+                ),
+                0.35,
+            ),
             (_direction_agreement(query_bodies, candidate_bodies), 0.20),
         ]
     )
 
 
-def _wick_similarity(query_feature: WindowFeature, candidate_feature: WindowFeature) -> float:
+def _wick_similarity(
+    query_feature: WindowFeature, candidate_feature: WindowFeature
+) -> float:
     query_upper = _component(query_feature, 2)
     candidate_upper = _component(candidate_feature, 2)
     query_lower = _component(query_feature, 3)
     candidate_lower = _component(candidate_feature, 3)
-    query_balance = [upper - lower for upper, lower in zip(query_upper, query_lower)]
-    candidate_balance = [upper - lower for upper, lower in zip(candidate_upper, candidate_lower)]
+    query_balance = [
+        upper - lower for upper, lower in zip(query_upper, query_lower, strict=True)
+    ]
+    candidate_balance = [
+        upper - lower
+        for upper, lower in zip(candidate_upper, candidate_lower, strict=True)
+    ]
     return _weighted_average(
         [
             (_series_similarity(query_upper, candidate_upper), 0.30),
@@ -207,9 +236,7 @@ def _series_similarity(left: list[float], right: list[float]) -> float:
     right_normalized = _normalize(right)
     if not left_normalized:
         return 0.0
-    return distance_to_similarity(
-        l2_distance(left_normalized, right_normalized)
-    )
+    return distance_to_similarity(l2_distance(left_normalized, right_normalized))
 
 
 def _scalar_similarity(left: float, right: float) -> float:
@@ -232,8 +259,16 @@ def _volume_pattern_similarity(
     return _weighted_average(
         [
             (_series_similarity(query_volumes, candidate_volumes), 0.45),
-            (_series_similarity(_deltas(query_volumes), _deltas(candidate_volumes)), 0.25),
-            (_scalar_similarity(_spike_ratio(query_volumes), _spike_ratio(candidate_volumes)), 0.20),
+            (
+                _series_similarity(_deltas(query_volumes), _deltas(candidate_volumes)),
+                0.25,
+            ),
+            (
+                _scalar_similarity(
+                    _spike_ratio(query_volumes), _spike_ratio(candidate_volumes)
+                ),
+                0.20,
+            ),
             (
                 _scalar_similarity(
                     linear_slope(query_volumes),
@@ -245,7 +280,9 @@ def _volume_pattern_similarity(
     )
 
 
-def _volatility_similarity(query_candles: list[Candle], candidate_candles: list[Candle]) -> float:
+def _volatility_similarity(
+    query_candles: list[Candle], candidate_candles: list[Candle]
+) -> float:
     query_returns = _close_returns(query_candles)
     candidate_returns = _close_returns(candidate_candles)
     if not query_returns or not candidate_returns:
@@ -253,16 +290,33 @@ def _volatility_similarity(query_candles: list[Candle], candidate_candles: list[
     query_returns = resample_series(query_returns, len(candidate_returns))
     return _weighted_average(
         [
-            (_scalar_similarity(_series_std(query_returns), _series_std(candidate_returns)), 0.45),
-            (_series_similarity([abs(value) for value in query_returns], [abs(value) for value in candidate_returns]), 0.30),
-            (_scalar_similarity(_range_volatility(query_candles), _range_volatility(candidate_candles)), 0.25),
+            (
+                _scalar_similarity(
+                    _series_std(query_returns), _series_std(candidate_returns)
+                ),
+                0.45,
+            ),
+            (
+                _series_similarity(
+                    [abs(value) for value in query_returns],
+                    [abs(value) for value in candidate_returns],
+                ),
+                0.30,
+            ),
+            (
+                _scalar_similarity(
+                    _range_volatility(query_candles),
+                    _range_volatility(candidate_candles),
+                ),
+                0.25,
+            ),
         ]
     )
 
 
 def _close_returns(candles: list[Candle]) -> list[float]:
     returns = []
-    for previous, current in zip(candles, candles[1:]):
+    for previous, current in zip(candles, candles[1:], strict=False):
         if previous.close > 0:
             returns.append((current.close - previous.close) / previous.close)
     return returns
@@ -292,7 +346,10 @@ def _normalize(values: list[float]) -> list[float]:
 
 
 def _deltas(values: list[float]) -> list[float]:
-    return [current - previous for previous, current in zip(values, values[1:])]
+    return [
+        current - previous
+        for previous, current in zip(values, values[1:], strict=False)
+    ]
 
 
 def _direction_agreement(left: list[float], right: list[float]) -> float:
@@ -301,7 +358,7 @@ def _direction_agreement(left: list[float], right: list[float]) -> float:
     if not left:
         return 0.0
     matches = 0
-    for left_value, right_value in zip(left, right):
+    for left_value, right_value in zip(left, right, strict=True):
         if _sign(left_value) == _sign(right_value):
             matches += 1
     return matches / len(left)
@@ -322,8 +379,8 @@ def _quote_volume_series(candles: list[Candle]) -> list[float] | None:
         float(candle.quote_volume)
         for candle in candles
         if candle.quote_volume is not None
-
     ]
+
 
 def _safe_log_series(values: list[float]) -> list[float]:
     return [log(max(value, 0.0) + 1.0) for value in values]
@@ -344,7 +401,9 @@ def _weighted_average(items: list[tuple[float, float]]) -> float:
     return weighted_sum / total_weight if total_weight else 0.0
 
 
-def _effective_weights(weights: RerankWeights, query_source: QuerySourceType) -> RerankWeights:
+def _effective_weights(
+    weights: RerankWeights, query_source: QuerySourceType
+) -> RerankWeights:
     if query_source == QuerySourceType.DB_OHLCV:
         return weights
     return RerankWeights(
@@ -361,7 +420,9 @@ def _explanation(query_source: QuerySourceType) -> str:
         return "Fixed-window price shape and candle structure were reranked with missing tail candles patched from image structure; volume and volatility weights were disabled."
     if query_source == QuerySourceType.IMAGE_EXTRACTED:
         return "Fixed-window price shape and candle structure were reranked with image-extracted volume and volatility weights disabled."
-    return "Fixed-window price shape and candle structure were reranked from source OHLCV."
+    return (
+        "Fixed-window price shape and candle structure were reranked from source OHLCV."
+    )
 
 
 def _chart_data_ref(candidate: CandidateSegment) -> str:

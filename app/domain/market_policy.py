@@ -18,12 +18,10 @@ CRYPTO_QUOTE_ASSETS = QUOTE_ASSET_PRIORITY
 USD_SETTLED_QUOTE_ASSETS = frozenset({"USDT", "USDC", "FDUSD", "BUSD"})
 
 _QUOTE_ASSET_RANK = {
-    quote_asset: rank
-    for rank, quote_asset in enumerate(QUOTE_ASSET_PRIORITY)
+    quote_asset: rank for rank, quote_asset in enumerate(QUOTE_ASSET_PRIORITY)
 }
 _MARKET_TYPE_RANK = {
-    market_type: rank
-    for rank, market_type in enumerate(MARKET_TYPE_PRIORITY)
+    market_type: rank for rank, market_type in enumerate(MARKET_TYPE_PRIORITY)
 }
 
 

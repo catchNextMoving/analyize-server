@@ -10,7 +10,9 @@ class SearchDeadlineExceeded(TimeoutError):
 
 
 _search_deadline: ContextVar[float | None] = ContextVar("search_deadline", default=None)
-_search_request_id: ContextVar[str | None] = ContextVar("search_request_id", default=None)
+_search_request_id: ContextVar[str | None] = ContextVar(
+    "search_request_id", default=None
+)
 
 
 @contextmanager
@@ -32,7 +34,9 @@ def search_operation_deadline(
 
 def remaining_timeout_seconds(max_timeout_seconds: float) -> float:
     if not isfinite(max_timeout_seconds) or max_timeout_seconds <= 0:
-        raise ValueError("max_timeout_seconds must be a finite number greater than zero")
+        raise ValueError(
+            "max_timeout_seconds must be a finite number greater than zero"
+        )
     deadline = _search_deadline.get()
     if deadline is None:
         return float(max_timeout_seconds)

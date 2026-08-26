@@ -129,6 +129,7 @@ Spring 백엔드는 인증, 권한, 사용자 대상 데이터 저장, 결제 �
 - push나 pull request 요청이 없으면 로컬 구현과 검증 후 멈추고 branch와 worktree 상태를 보고한다.
 - 기존의 관련 없는 변경 때문에 안전하게 분리할 수 없으면 처리 방법을 묻는다. 임의로 이동, 폐기, commit하지 않는다.
 - pull request가 요청되면 범위 내 코드와 문서를 모두 검토하고 오래된 쌍 문서를 갱신한 뒤 최종 diff 검사를 수행하고 commit, push, pull request 생성을 진행한다.
+- pull request 본문에 고정적인 `Verification` 또는 `검증` 영역을 작성하지 않는다.
 - 필수 검사와 review가 완료된 뒤 pull request를 통해서만 base branch에 merge한다. 작업 commit을 base branch에 직접 push하지 않는다.
 
 ## 10) 문서 규칙

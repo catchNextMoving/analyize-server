@@ -7,7 +7,6 @@ from anyio import CapacityLimiter, to_thread
 from app.core.config import SEARCH_OPERATION_SLA_SECONDS
 from app.core.deadline import search_operation_deadline
 
-
 P = ParamSpec("P")
 R = TypeVar("R")
 

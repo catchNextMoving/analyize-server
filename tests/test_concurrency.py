@@ -61,6 +61,7 @@ def test_search_task_runner_finishes_worker_after_caller_cancellation() -> None:
 
     assert finished.wait(timeout=2)
 
+
 def test_search_task_runner_propagates_deadline_and_trace_id() -> None:
     runner = SearchTaskRunner(max_concurrency=1, timeout_seconds=3)
 
