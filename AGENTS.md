@@ -129,6 +129,7 @@ Service identity: `Historical Crypto Chart Similarity Search`
 - If no push or pull request was requested, stop after local implementation and verification and report the branch and worktree state.
 - If unrelated pre-existing changes prevent safe isolation, stop and ask how they should be handled. Do not move, discard, or commit them implicitly.
 - When a pull request is requested, review all in-scope code and documents, update stale paired documents, run final diff checks, then commit, push, and open the pull request against the requested base.
+- Do not add a fixed `Verification` or `검증` section to pull request descriptions.
 - Merge into the base branch only through the pull request after required checks and review. Do not push task commits directly to the base branch.
 
 ## 10) Documentation Rules
