@@ -35,7 +35,8 @@ class ProgressiveSearchExecutor:
         response_model: type[BaseModel],
         include_v2_fields: bool,
     ) -> str:
-        serialize = lambda value: serialize_progressive_response(value, include_v2_fields)
+        def serialize(value: BaseModel) -> str:
+            return serialize_progressive_response(value, include_v2_fields)
         if idempotency_key is None:
             return validate_progressive_response_json(
                 serialize(operation()),

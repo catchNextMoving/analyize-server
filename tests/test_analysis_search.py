@@ -18,25 +18,68 @@ from app.features.chart_image import (
     ImageShapeExtractor,
 )
 from app.main import create_app
-from app.repositories.market_data import InMemoryMarketDataRepository, MarketDataRepository, build_fixture_candles
+from app.repositories.market_data import (
+    InMemoryMarketDataRepository,
+    MarketDataRepository,
+    build_fixture_candles,
+)
 from app.repositories.market_symbol import InMemoryMarketSymbolRepository, MarketSymbol
 from app.schemas.analysis import AnalysisSearchRequest, DateRange, SearchResultsRequest
-from app.search.candidates import CandidateSearchRepository, FeatureTableNotFoundError, _feature_table_name
+from app.search.candidates import (
+    CandidateSearchRepository,
+    FeatureTableNotFoundError,
+    _feature_table_name,
+)
 from app.services.ranking_service import RankingService
 from app.services.analysis_service import AnalysisService
 from app.services.market_symbol_resolver import MarketSymbolResolver
 from app.services.search_options import candidate_intervals, candidate_pool_size
 
-
 _VALID_PNG = (
-    b"\x89PNG\r\n\x1a\n"
-    + b"\x00" * 8
-    + (1).to_bytes(4, "big")
-    + (1).to_bytes(4, "big")
+    b"\x89PNG\r\n\x1a\n" + b"\x00" * 8 + (1).to_bytes(4, "big") + (1).to_bytes(4, "big")
 )
 
 
-def test_analysis_search_needs_clarification_when_metadata_is_missing(monkeypatch) -> None:
+def test_database_extraction_confidence_is_independent_from_metadata_confidence() -> (
+    None
+):
+    class LowConfidenceMetadataExtractor:
+        def extract(self, request, image_bytes=None, image_filename=None):
+            return ExtractedChartMetadata(
+                symbol="BTCUSDT",
+                interval=CandleInterval.ONE_HOUR,
+                date_range=DateRange(
+                    start_time=datetime(2024, 1, 1, tzinfo=timezone.utc),
+                    end_time=datetime(2024, 1, 3, tzinfo=timezone.utc),
+                ),
+                confidence=0.4,
+                warnings=[],
+            )
+
+    service = AnalysisService(metadata_extractor=LowConfidenceMetadataExtractor())
+
+    response = service.extract_input_pattern(
+        AnalysisSearchRequest.model_validate(
+            {
+                "request_id": "req-db-extraction-confidence",
+                "search_options": {
+                    "search_profile": "fixed_window",
+                    "top_k": 10,
+                },
+            }
+        )
+    )
+
+    assert response.status == "ok"
+    assert response.input_pattern is not None
+    assert response.input_pattern.extraction_method == "database"
+    assert response.input_pattern.extraction_confidence == 1.0
+    assert response.input_pattern.source_chart.confidence == 0.4
+
+
+def test_analysis_search_needs_clarification_when_metadata_is_missing(
+    monkeypatch,
+) -> None:
     monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
     get_settings.cache_clear()
     client = TestClient(create_app())
@@ -107,7 +150,9 @@ def test_external_chart_image_search_does_not_require_crypto_metadata() -> None:
             exchange=None,
             market_type=None,
         ):
-            raise AssertionError("external image-only queries must not look up source OHLCV")
+            raise AssertionError(
+                "external image-only queries must not look up source OHLCV"
+            )
 
     class FixtureImageShapeExtractor(ImageShapeExtractor):
         def extract_shape_points(self, metadata, image_bytes, target_window_size):
@@ -168,7 +213,9 @@ def test_external_chart_image_search_does_not_require_crypto_metadata() -> None:
     assert len(response.results) == 10
     assert "db_ohlcv_not_found" not in {warning.code for warning in response.warnings}
 
-    input_response = service.extract_input_pattern(request, image_bytes=b"external-stock-image")
+    input_response = service.extract_input_pattern(
+        request, image_bytes=b"external-stock-image"
+    )
     assert input_response.input_pattern is not None
     assert input_response.search_context is not None
     assert input_response.effective_search_options is not None
@@ -185,7 +232,9 @@ def test_external_chart_image_search_does_not_require_crypto_metadata() -> None:
     assert progressive_response.result_set.result_count == 10
 
 
-def test_analysis_search_uses_prompt_intent_before_missing_metadata_check(monkeypatch) -> None:
+def test_analysis_search_uses_prompt_intent_before_missing_metadata_check(
+    monkeypatch,
+) -> None:
     monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
     get_settings.cache_clear()
     client = TestClient(create_app())
@@ -216,7 +265,9 @@ def test_analysis_search_uses_prompt_intent_before_missing_metadata_check(monkey
     assert body["search_options"]["rerank_weights"]["volume_pattern"] == 0.3
 
 
-def test_analysis_search_returns_ranked_candidates_with_fixture_adapters(monkeypatch) -> None:
+def test_analysis_search_returns_ranked_candidates_with_fixture_adapters(
+    monkeypatch,
+) -> None:
     monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
     get_settings.cache_clear()
     client = TestClient(create_app())
@@ -265,7 +316,9 @@ def test_analysis_search_returns_ranked_candidates_with_fixture_adapters(monkeyp
     assert 0 <= body["results"][0]["score"] <= 1
 
 
-def test_analysis_search_uses_ten_times_result_limit_for_candidate_pool(monkeypatch) -> None:
+def test_analysis_search_uses_ten_times_result_limit_for_candidate_pool(
+    monkeypatch,
+) -> None:
     assert candidate_pool_size(10) == 100
     assert candidate_pool_size(20) == 200
     assert candidate_pool_size(30) == 300
@@ -322,7 +375,9 @@ def test_analysis_search_requires_search_profile_for_search(monkeypatch) -> None
     assert body["warnings"][0]["code"] == "invalid_search_option"
 
 
-def test_analysis_search_rejects_unsupported_cosine_distance_metric(monkeypatch) -> None:
+def test_analysis_search_rejects_unsupported_cosine_distance_metric(
+    monkeypatch,
+) -> None:
     monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
     get_settings.cache_clear()
     client = TestClient(create_app())
@@ -458,7 +513,9 @@ def test_analysis_search_applies_quote_volume_candidate_filters(
     assert body["warnings"][0]["code"] == "low_candidate_count"
 
 
-def test_analysis_search_applies_metadata_filters_with_fixture_adapters(monkeypatch) -> None:
+def test_analysis_search_applies_metadata_filters_with_fixture_adapters(
+    monkeypatch,
+) -> None:
     monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
     get_settings.cache_clear()
     client = TestClient(create_app())
@@ -616,7 +673,9 @@ def test_analysis_search_applies_same_time_unit_scope(monkeypatch) -> None:
     assert body["search_options"]["filters"]["timeframe_mode"] == "SAME_TIME_UNIT"
 
 
-def test_analysis_search_requires_instrument_type_for_same_instrument_scope(monkeypatch) -> None:
+def test_analysis_search_requires_instrument_type_for_same_instrument_scope(
+    monkeypatch,
+) -> None:
     monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
     get_settings.cache_clear()
     client = TestClient(create_app())
@@ -629,7 +688,9 @@ def test_analysis_search_requires_instrument_type_for_same_instrument_scope(monk
                 '"search_options":{"search_profile":"fixed_window","top_k":10}}'
             )
         },
-        files={"image": ("BTCUSDT_1h_2024-01-01_2024-01-03.png", _VALID_PNG, "image/png")},
+        files={
+            "image": ("BTCUSDT_1h_2024-01-01_2024-01-03.png", _VALID_PNG, "image/png")
+        },
     ).json()
     prepared["search_context"]["instrumentType"] = None
 
@@ -682,7 +743,9 @@ def test_integrated_scope_validation_skips_query_preparation() -> None:
 
     class UnexpectedImageShapeExtractor(ImageShapeExtractor):
         def extract_shape_points(self, metadata, image_bytes, target_window_size):
-            raise AssertionError("scope validation must run before image feature extraction")
+            raise AssertionError(
+                "scope validation must run before image feature extraction"
+            )
 
     service = AnalysisService(
         metadata_extractor=MissingSymbolMetadataExtractor(),
@@ -736,7 +799,9 @@ def test_input_pattern_scope_validation_skips_query_preparation() -> None:
 
     class UnexpectedImageShapeExtractor(ImageShapeExtractor):
         def extract_shape_points(self, metadata, image_bytes, target_window_size):
-            raise AssertionError("scope validation must run before image feature extraction")
+            raise AssertionError(
+                "scope validation must run before image feature extraction"
+            )
 
     service = AnalysisService(
         metadata_extractor=MissingSymbolMetadataExtractor(),
@@ -762,7 +827,9 @@ def test_input_pattern_scope_validation_skips_query_preparation() -> None:
     assert response.search_context is None
 
 
-def test_analysis_search_applies_same_instrument_scope_when_market_type_is_known(monkeypatch) -> None:
+def test_analysis_search_applies_same_instrument_scope_when_market_type_is_known(
+    monkeypatch,
+) -> None:
     monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
     get_settings.cache_clear()
     client = TestClient(create_app())
@@ -791,11 +858,18 @@ def test_analysis_search_applies_same_instrument_scope_when_market_type_is_known
     assert response.status_code == 200
     body = response.json()
     assert body["status"] == "ok"
-    assert {result["metadata"]["market_type"] for result in body["results"]} == {"USD_M_FUTURES"}
-    assert body["search_options"]["filters"]["instrument_type_scope"] == "SAME_INSTRUMENT_TYPE"
+    assert {result["metadata"]["market_type"] for result in body["results"]} == {
+        "USD_M_FUTURES"
+    }
+    assert (
+        body["search_options"]["filters"]["instrument_type_scope"]
+        == "SAME_INSTRUMENT_TYPE"
+    )
 
 
-def test_analysis_search_returns_not_found_when_filters_remove_all_candidates(monkeypatch) -> None:
+def test_analysis_search_returns_not_found_when_filters_remove_all_candidates(
+    monkeypatch,
+) -> None:
     monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
     get_settings.cache_clear()
     client = TestClient(create_app())
@@ -936,7 +1010,9 @@ def test_multipart_search_accepts_json_request_part(monkeypatch) -> None:
     assert body["query"]["interval"] == "1h"
 
 
-def test_multipart_input_pattern_endpoint_returns_progressive_contract(monkeypatch) -> None:
+def test_multipart_input_pattern_endpoint_returns_progressive_contract(
+    monkeypatch,
+) -> None:
     monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
     get_settings.cache_clear()
     client = TestClient(create_app())
@@ -1240,7 +1316,9 @@ def test_search_results_rejects_mismatched_search_context_options() -> None:
             {
                 "request_id": "req-progressive-option-mismatch",
                 "input_pattern": input_response.input_pattern.model_dump(by_alias=True),
-                "search_context": input_response.search_context.model_dump(by_alias=True),
+                "search_context": input_response.search_context.model_dump(
+                    by_alias=True
+                ),
                 "search_options": {
                     "search_profile": "fixed_window",
                     "window_size": 96,
@@ -1251,7 +1329,10 @@ def test_search_results_rejects_mismatched_search_context_options() -> None:
     )
 
     assert result_response.status == "invalid_request"
-    assert result_response.warnings[0].message == "search_options.window_size must match search_context.windowSize"
+    assert (
+        result_response.warnings[0].message
+        == "search_options.window_size must match search_context.windowSize"
+    )
 
 
 def test_search_results_rejects_incompatible_feature_version() -> None:
@@ -1331,10 +1412,14 @@ def test_search_results_uses_search_context_source_and_reloads_query_candles() -
             self.query_candle_count = 0
             self.query_source = None
 
-        def rerank(self, query_candles, candidates, weights, query_source, query_feature=None):
+        def rerank(
+            self, query_candles, candidates, weights, query_source, query_feature=None
+        ):
             self.query_candle_count = len(query_candles)
             self.query_source = query_source
-            return super().rerank(query_candles, candidates, weights, query_source, query_feature)
+            return super().rerank(
+                query_candles, candidates, weights, query_source, query_feature
+            )
 
     ranking_service = SpyRankingService()
     market_data = SpyMarketDataRepository()
@@ -1367,7 +1452,9 @@ def test_search_results_uses_search_context_source_and_reloads_query_candles() -
             {
                 "request_id": "req-progressive-rerank-source",
                 "input_pattern": input_response.input_pattern.model_dump(by_alias=True),
-                "search_context": input_response.search_context.model_dump(by_alias=True),
+                "search_context": input_response.search_context.model_dump(
+                    by_alias=True
+                ),
                 "search_options": {
                     "search_profile": "fixed_window",
                     "window_size": input_response.search_context.window_size,
@@ -1386,7 +1473,9 @@ def test_search_results_uses_search_context_source_and_reloads_query_candles() -
     ]
 
 
-def test_multipart_search_compatibility_includes_progressive_snapshot(monkeypatch) -> None:
+def test_multipart_search_compatibility_includes_progressive_snapshot(
+    monkeypatch,
+) -> None:
     monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
     get_settings.cache_clear()
     client = TestClient(create_app())
@@ -1414,7 +1503,10 @@ def test_multipart_search_compatibility_includes_progressive_snapshot(monkeypatc
     assert body["input_pattern"]["symbol"] == "BTCUSDT"
     assert len(body["search_context"]["featureVector"]) == 48 * 4
     assert body["result_set"]["status"] == "succeeded"
-    assert body["result_set"]["results"][0]["chartTarget"]["listingId"] == "binance-perp-btcusdt"
+    assert (
+        body["result_set"]["results"][0]["chartTarget"]["listingId"]
+        == "binance-perp-btcusdt"
+    )
 
 
 def test_multipart_search_accepts_standard_spring_style_multipart(monkeypatch) -> None:
@@ -1423,7 +1515,13 @@ def test_multipart_search_accepts_standard_spring_style_multipart(monkeypatch) -
     get_settings.cache_clear()
     client = TestClient(create_app())
 
-    image_path = Path(__file__).resolve().parents[2] / "backend" / "weasel" / "testsrc" / "testImg1-display-target100kb.jpg"
+    image_path = (
+        Path(__file__).resolve().parents[2]
+        / "backend"
+        / "weasel"
+        / "testsrc"
+        / "testImg1-display-target100kb.jpg"
+    )
     if not image_path.exists():
         pytest.skip(f"Spring E2E fixture image is not available: {image_path}")
 
@@ -1448,7 +1546,9 @@ def test_multipart_search_accepts_standard_spring_style_multipart(monkeypatch) -
     assert response.json()["request_id"] == "100"
 
 
-def test_multipart_search_rejects_nonstandard_extended_request_part_name(monkeypatch) -> None:
+def test_multipart_search_rejects_nonstandard_extended_request_part_name(
+    monkeypatch,
+) -> None:
     monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
     monkeypatch.setenv("METADATA_EXTRACTOR_BACKEND", "heuristic")
     get_settings.cache_clear()
@@ -1760,7 +1860,9 @@ def test_db_miss_can_fallback_to_image_extracted_candles() -> None:
         "image_extracted_fallback",
     ]
     assert response.results[0].scores.volume_pattern >= 0
-    assert "volume and volatility weights disabled" in (response.results[0].explanation or "")
+    assert "volume and volatility weights disabled" in (
+        response.results[0].explanation or ""
+    )
 
 
 def test_typed_market_data_failure_returns_structured_failed_response() -> None:
@@ -1798,7 +1900,9 @@ def test_typed_market_data_failure_returns_structured_failed_response() -> None:
     )
 
     assert response.status == "failed"
-    assert [warning.code for warning in response.warnings] == ["market_data_lookup_failed"]
+    assert [warning.code for warning in response.warnings] == [
+        "market_data_lookup_failed"
+    ]
 
 
 def test_unexpected_market_data_error_is_not_swallowed() -> None:
@@ -1907,83 +2011,14 @@ def test_db_miss_can_use_image_shape_points_without_fake_ohlcv() -> None:
     assert response.query_source == "image_extracted"
     assert response.query is not None
     assert response.query.detected_candle_count == 48
-    assert "volume and volatility weights disabled" in (response.results[0].explanation or "")
-
-
-def test_typed_market_data_failure_returns_structured_failed_response() -> None:
-    class LimitedMarketDataRepository(MarketDataRepository):
-        def get_candles(
-            self,
-            symbol,
-            interval,
-            start_time,
-            end_time,
-            *,
-            exchange=None,
-            market_type=None,
-        ):
-            raise RepositoryResultLimitExceeded("source candle limit exceeded")
-
-    service = AnalysisService(market_data=LimitedMarketDataRepository())
-
-    response = service.search(
-        AnalysisSearchRequest.model_validate(
-            {
-                "request_id": "req-market-data-limit",
-                "symbol": "BTCUSDT",
-                "interval": "1h",
-                "date_range": {
-                    "start_time": "2024-01-01T00:00:00+00:00",
-                    "end_time": "2024-01-03T00:00:00+00:00",
-                },
-                "search_options": {
-                    "search_profile": "fixed_window",
-                    "top_k": 10,
-                },
-            }
-        )
+    assert "volume and volatility weights disabled" in (
+        response.results[0].explanation or ""
     )
 
-    assert response.status == "failed"
-    assert [warning.code for warning in response.warnings] == ["market_data_lookup_failed"]
 
-
-def test_unexpected_market_data_error_is_not_swallowed() -> None:
-    class BrokenMarketDataRepository(MarketDataRepository):
-        def get_candles(
-            self,
-            symbol,
-            interval,
-            start_time,
-            end_time,
-            *,
-            exchange=None,
-            market_type=None,
-        ):
-            raise RuntimeError("programming bug")
-
-    service = AnalysisService(market_data=BrokenMarketDataRepository())
-    request = AnalysisSearchRequest.model_validate(
-        {
-            "request_id": "req-market-data-programming-error",
-            "symbol": "BTCUSDT",
-            "interval": "1h",
-            "date_range": {
-                "start_time": "2024-01-01T00:00:00+00:00",
-                "end_time": "2024-01-03T00:00:00+00:00",
-            },
-            "search_options": {
-                "search_profile": "fixed_window",
-                "top_k": 10,
-            },
-        }
-    )
-
-    with pytest.raises(RuntimeError, match="programming bug"):
-        service.search(request)
-
-
-def test_image_shape_fallback_auto_selects_window_when_request_omits_window_size() -> None:
+def test_image_shape_fallback_auto_selects_window_when_request_omits_window_size() -> (
+    None
+):
     class EmptyMarketDataRepository(MarketDataRepository):
         def get_candles(
             self,
@@ -2169,7 +2204,7 @@ def test_db_coverage_at_threshold_patches_large_tail_from_image() -> None:
                     candle_count_estimate=48,
                     body_detection_ratio=1.0,
                     wick_detection_ratio=1.0,
-                    quality_score=1.0,
+                    quality_score=0.8,
                 ),
                 warnings=[],
             )
@@ -2202,6 +2237,7 @@ def test_db_coverage_at_threshold_patches_large_tail_from_image() -> None:
     assert response.query_source == "db_ohlcv_with_image_tail"
     assert response.input_pattern is not None
     assert response.input_pattern.extraction_method == "database_with_image_tail"
+    assert response.input_pattern.extraction_confidence == pytest.approx(0.941667)
     assert [warning.code for warning in response.warnings[:2]] == [
         "db_ohlcv_recent_lag",
         "image_tail_patched",
@@ -2254,7 +2290,9 @@ def test_recent_tail_patch_failure_does_not_full_image_fallback() -> None:
 
     class ForbiddenImageCandleExtractor(ImageCandleExtractor):
         def extract_candles(self, metadata, image_bytes, target_window_size):
-            raise AssertionError("recent tail patch failure must not trigger full image fallback")
+            raise AssertionError(
+                "recent tail patch failure must not trigger full image fallback"
+            )
 
     service = AnalysisService(
         market_data=RecentLagMarketDataRepository(),
@@ -2289,6 +2327,7 @@ def test_recent_tail_patch_failure_does_not_full_image_fallback() -> None:
     ]
     assert response.query is not None
     assert response.query.detected_candle_count == 48
+
 
 def test_multipart_search_rejects_image_above_configured_limit(monkeypatch) -> None:
     monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
@@ -2379,7 +2418,10 @@ def test_low_quality_image_shape_requires_replacement_image() -> None:
     assert response.missing_fields == ["image"]
     assert response.results == []
     assert response.warnings[-1].code == "low_image_quality"
-    assert response.warnings[-1].message == "이미지 품질이 저조합니다. 다른 이미지를 선택해 주세요."
+    assert (
+        response.warnings[-1].message
+        == "이미지 품질이 저조합니다. 다른 이미지를 선택해 주세요."
+    )
 
 
 def test_unknown_image_candle_count_requests_image_reattachment() -> None:
@@ -2430,6 +2472,7 @@ def test_unknown_image_candle_count_requests_image_reattachment() -> None:
         response.warnings[-1].message
         == "이미지로부터 차트 특징을 추출하지 못했습니다. 이미지를 다시 첨부해 주세요."
     )
+
 
 def test_low_quality_image_shape_is_not_used_for_tail_patch() -> None:
     class LowQualityImageShapeExtractor(ImageShapeExtractor):

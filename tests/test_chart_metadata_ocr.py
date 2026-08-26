@@ -47,8 +47,7 @@ _LOCAL_CHART_REGRESSION_EXPECTATIONS = {
 def local_chart_regression_results():
     pytest.importorskip("rapidocr_onnxruntime")
     paths = {
-        name: Path("testImg") / name
-        for name in _LOCAL_CHART_REGRESSION_EXPECTATIONS
+        name: Path("testImg") / name for name in _LOCAL_CHART_REGRESSION_EXPECTATIONS
     }
     missing = [str(path) for path in paths.values() if not path.exists()]
     if missing:
@@ -135,7 +134,9 @@ def test_binance_volume_axis_labels_are_excluded_from_time_ticks(
             tick.raw_text
             for tick in local_chart_regression_results[image_name].visible_time_ticks
         ]
-        assert not any(text.upper().endswith(("K", "M", "B", "T")) for text in raw_ticks)
+        assert not any(
+            text.upper().endswith(("K", "M", "B", "T")) for text in raw_ticks
+        )
 
 
 def test_lab_daily_date_range_ignores_volume_axis_value(
@@ -165,7 +166,9 @@ def test_local_ocr_parser_extracts_metadata_from_binance_mobile_text() -> None:
     symbols = _symbol_candidates(candidates, image_height)
     intervals = _interval_candidates(candidates, image_height)
     ticks = _visible_time_ticks(candidates, image_height, "Asia/Seoul")
-    date_range = _infer_visible_date_range(ticks, image_width=1080, interval=CandleInterval.ONE_DAY)
+    date_range = _infer_visible_date_range(
+        ticks, image_width=1080, interval=CandleInterval.ONE_DAY
+    )
 
     assert symbols[0].text == "GUAUSDT"
     assert intervals[0].text == "1d"
@@ -175,8 +178,12 @@ def test_local_ocr_parser_extracts_metadata_from_binance_mobile_text() -> None:
         datetime(2026, 6, 7, 9, tzinfo=ZoneInfo("Asia/Seoul")),
     ]
     assert date_range is not None
-    assert date_range.start_time == datetime(2026, 4, 12, 9, tzinfo=ZoneInfo("Asia/Seoul"))
-    assert date_range.end_time == datetime(2026, 6, 21, 9, tzinfo=ZoneInfo("Asia/Seoul"))
+    assert date_range.start_time == datetime(
+        2026, 4, 12, 9, tzinfo=ZoneInfo("Asia/Seoul")
+    )
+    assert date_range.end_time == datetime(
+        2026, 6, 21, 9, tzinfo=ZoneInfo("Asia/Seoul")
+    )
 
 
 def test_local_ocr_parser_extracts_bottom_year_axis_ticks() -> None:
@@ -193,17 +200,30 @@ def test_local_ocr_parser_extracts_bottom_year_axis_ticks() -> None:
     ticks = _visible_time_ticks(candidates, image_height, "Asia/Seoul")
     date_range = _infer_visible_date_range(ticks, image_width=2236)
 
-    assert [tick.timestamp.year for tick in ticks] == [2017, 2018, 2019, 2020, 2026, 2027]
+    assert [tick.timestamp.year for tick in ticks] == [
+        2017,
+        2018,
+        2019,
+        2020,
+        2026,
+        2027,
+    ]
     assert date_range is not None
     assert date_range.start_time.astimezone(ZoneInfo("Asia/Seoul")).year == 2017
     assert date_range.end_time.astimezone(ZoneInfo("Asia/Seoul")).year == 2027
 
 
-def test_visible_date_range_ends_after_last_detected_candle_instead_of_chart_boundary() -> None:
+def test_visible_date_range_ends_after_last_detected_candle_instead_of_chart_boundary() -> (
+    None
+):
     timezone = ZoneInfo("Asia/Seoul")
     ticks = [
-        _parsed_tick("2026-06-30 12:00", datetime(2026, 6, 30, 12, tzinfo=timezone), 377.0),
-        _parsed_tick("2026-07-01 21:00", datetime(2026, 7, 1, 21, tzinfo=timezone), 735.5),
+        _parsed_tick(
+            "2026-06-30 12:00", datetime(2026, 6, 30, 12, tzinfo=timezone), 377.0
+        ),
+        _parsed_tick(
+            "2026-07-01 21:00", datetime(2026, 7, 1, 21, tzinfo=timezone), 735.5
+        ),
     ]
 
     date_range = _infer_visible_date_range(
@@ -220,8 +240,12 @@ def test_visible_date_range_ends_after_last_detected_candle_instead_of_chart_bou
 def test_visible_date_range_rejects_last_candle_left_of_rightmost_time_tick() -> None:
     timezone = ZoneInfo("Asia/Seoul")
     ticks = [
-        _parsed_tick("2026-06-13 05:00", datetime(2026, 6, 13, 5, tzinfo=timezone), 293.0),
-        _parsed_tick("2026-06-24 17:00", datetime(2026, 6, 24, 17, tzinfo=timezone), 655.0),
+        _parsed_tick(
+            "2026-06-13 05:00", datetime(2026, 6, 13, 5, tzinfo=timezone), 293.0
+        ),
+        _parsed_tick(
+            "2026-06-24 17:00", datetime(2026, 6, 24, 17, tzinfo=timezone), 655.0
+        ),
     ]
 
     date_range = _infer_visible_date_range(
@@ -281,9 +305,56 @@ def test_interval_candidates_ignore_price_label_outside_timeframe_bar() -> None:
     assert [candidate.text for candidate in intervals] == ["4h"]
 
 
-@pytest.mark.parametrize("text", ["9.15M", "11.3M", "1.14B", "302K"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "9.15M",
+        "11.3M",
+        "1.14B",
+        "302K",
+        "Vol(SYN): 59.4M",
+        "MA(10): 99.3M",
+        "33.47%",
+    ],
+)
 def test_volume_axis_labels_are_not_time_ticks(text: str) -> None:
     assert _looks_like_time_tick(text) is False
+
+
+def test_time_axis_row_ignores_volume_legend_with_more_numeric_labels() -> None:
+    candidates = [
+        _candidate("Vol(SYN): 59.4M", 0.89, 43, 1496, 256, 1519),
+        _candidate("Vol(USDT): 29.8M", 0.84, 274, 1496, 510, 1519),
+        _candidate("MA(5): 93.4M", 0.85, 531, 1495, 711, 1521),
+        _candidate("MA(10): 99.3M", 0.86, 731, 1496, 922, 1519),
+        _candidate("2026-06-13 05:00", 0.89, 174, 1710, 412, 1733),
+        _candidate("2026-06-24 17:00", 0.85, 536, 1710, 774, 1733),
+    ]
+
+    ticks = _visible_time_ticks(candidates, 2340, "Asia/Seoul")
+
+    assert [tick.raw_text for tick in ticks] == [
+        "2026-06-13 05:00",
+        "2026-06-24 17:00",
+    ]
+
+
+def test_time_axis_row_prefers_resolvable_dates_over_more_price_like_values() -> None:
+    candidates = [
+        _candidate("10.20", 0.95, 50, 1500, 100, 1520),
+        _candidate("10.21", 0.95, 150, 1500, 200, 1520),
+        _candidate("10.22", 0.95, 250, 1500, 300, 1520),
+        _candidate("10.23", 0.95, 350, 1500, 400, 1520),
+        _candidate("2026-06-13 05:00", 0.89, 174, 1710, 412, 1733),
+        _candidate("2026-06-24 17:00", 0.85, 536, 1710, 774, 1733),
+    ]
+
+    ticks = _visible_time_ticks(candidates, 2340, "Asia/Seoul")
+
+    assert [tick.raw_text for tick in ticks] == [
+        "2026-06-13 05:00",
+        "2026-06-24 17:00",
+    ]
 
 
 def test_interval_can_be_inferred_from_date_range_and_candle_count() -> None:
@@ -292,7 +363,10 @@ def test_interval_can_be_inferred_from_date_range_and_candle_count() -> None:
         end_time=datetime(2027, 1, 1, tzinfo=ZoneInfo("Asia/Seoul")),
     )
 
-    assert _infer_interval_from_date_range_and_candle_count(date_range, 93) == CandleInterval.ONE_WEEK
+    assert (
+        _infer_interval_from_date_range_and_candle_count(date_range, 93)
+        == CandleInterval.ONE_WEEK
+    )
 
 
 def test_korean_stock_axis_dates_roll_over_year_and_ignore_annotation_dates() -> None:
@@ -365,11 +439,15 @@ def test_korean_stock_future_screen_is_classified_as_derivative() -> None:
 
 def test_metadata_factory_selects_configured_backend() -> None:
     extractor = _metadata_extractor(Settings(metadata_extractor_backend="local_ocr"))
-    hybrid_without_key = _metadata_extractor(Settings(metadata_extractor_backend="hybrid"))
+    hybrid_without_key = _metadata_extractor(
+        Settings(metadata_extractor_backend="hybrid")
+    )
     openai_configured_extractor = _metadata_extractor(
         Settings(metadata_extractor_backend="openai", openai_api_key="test-key")
     )
-    heuristic_configured_extractor = _metadata_extractor(Settings(metadata_extractor_backend="heuristic"))
+    heuristic_configured_extractor = _metadata_extractor(
+        Settings(metadata_extractor_backend="heuristic")
+    )
 
     assert isinstance(extractor, LocalChartMetadataExtractor)
     assert isinstance(hybrid_without_key, LocalChartMetadataExtractor)
@@ -400,7 +478,10 @@ def _parsed_tick(text: str, timestamp: datetime, center_x: float) -> ParsedTimeT
         center_x=center_x,
     )
 
-def test_low_confidence_local_ocr_does_not_confirm_required_metadata(monkeypatch) -> None:
+
+def test_low_confidence_local_ocr_does_not_confirm_required_metadata(
+    monkeypatch,
+) -> None:
     monkeypatch.setattr(
         chart_metadata_ocr,
         "extract_local_chart_metadata",
@@ -429,6 +510,35 @@ def test_low_confidence_local_ocr_does_not_confirm_required_metadata(monkeypatch
     assert metadata.warnings[-1].code == "low_metadata_confidence"
 
 
+def test_inferred_interval_survives_local_metadata_adapter(monkeypatch) -> None:
+    monkeypatch.setattr(
+        chart_metadata_ocr,
+        "extract_local_chart_metadata",
+        lambda **_kwargs: LocalMetadataExtraction(
+            symbol="BTCUSDT",
+            interval=CandleInterval.ONE_HOUR,
+            date_range=DateRange(
+                start_time="2024-01-01T00:00:00+00:00",
+                end_time="2024-01-03T00:00:00+00:00",
+            ),
+            confidence=0.72,
+            symbol_candidates=(_candidate("BTCUSDT", 0.9, 40, 40, 140, 65),),
+            interval_candidates=(),
+            visible_time_ticks=(),
+            candle_count_hint=48,
+            interval_source="inferred",
+            interval_confidence=0.81,
+        ),
+    )
+
+    metadata = LocalChartMetadataExtractor(min_confidence=0.55).extract(
+        AnalysisSearchRequest.model_validate({"request_id": "req-inferred-interval"}),
+        image_bytes=b"image",
+    )
+
+    assert metadata.interval == CandleInterval.ONE_HOUR
+    assert "interval" not in metadata.missing_fields
+
 
 def test_confident_fields_survive_low_aggregate_metadata_confidence(
     monkeypatch,
@@ -441,12 +551,8 @@ def test_confident_fields_survive_low_aggregate_metadata_confidence(
             interval=CandleInterval.FOUR_HOURS,
             date_range=None,
             confidence=0.4446,
-            symbol_candidates=(
-                _candidate("SYNUSDT", 0.7963, 40, 40, 140, 65),
-            ),
-            interval_candidates=(
-                _candidate("4h", 0.6636, 180, 180, 220, 205),
-            ),
+            symbol_candidates=(_candidate("SYNUSDT", 0.7963, 40, 40, 140, 65),),
+            interval_candidates=(_candidate("4h", 0.6636, 180, 180, 220, 205),),
             visible_time_ticks=(),
             candle_count_hint=48,
         ),
@@ -466,7 +572,7 @@ def test_confident_fields_survive_low_aggregate_metadata_confidence(
     assert metadata.warnings[-1].code == "low_metadata_confidence"
 
 
-def test_test6_adapter_keeps_confident_symbol_and_interval(
+def test_test6_adapter_keeps_confident_metadata_and_date_range(
     monkeypatch,
     local_chart_regression_results,
 ) -> None:
@@ -482,11 +588,22 @@ def test_test6_adapter_keeps_confident_symbol_and_interval(
         image_bytes=b"image",
     )
 
-    assert local.confidence < 0.55
+    assert local.confidence >= 0.55
     assert metadata.symbol == "SYNUSDT"
     assert metadata.interval == CandleInterval.FOUR_HOURS
-    assert metadata.date_range is None
-    assert metadata.missing_fields == ["date_range"]
+    assert metadata.date_range == local.date_range
+    assert metadata.date_range is not None
+    assert metadata.date_range.start_time == datetime(
+        2026, 6, 4, 4, tzinfo=ZoneInfo("UTC")
+    )
+    assert metadata.date_range.end_time == datetime(
+        2026, 6, 30, 0, tzinfo=ZoneInfo("UTC")
+    )
+    assert metadata.visible_time_ticks == (
+        "2026-06-13 05:00",
+        "2026-06-24 17:00",
+    )
+    assert metadata.missing_fields == []
 
 
 def test_local_ocr_structures_postprocessing_runtime_failure(
@@ -508,12 +625,14 @@ def test_local_ocr_structures_postprocessing_runtime_failure(
     assert result.warnings[0].code == "metadata_extraction_failed"
     assert result.warnings[0].message == "local OCR metadata extraction failed"
     record = next(
-        item for item in caplog.records
-        if getattr(item, "failure_stage", None)
-        == "local_ocr_metadata_processing"
+        item
+        for item in caplog.records
+        if getattr(item, "failure_stage", None) == "local_ocr_metadata_processing"
     )
     assert record.error_type == "ValueError"
     assert "private OCR details" not in result.warnings[0].message
+
+
 def test_ocr_debug_images_use_unique_request_directories(tmp_path) -> None:
     cv2 = pytest.importorskip("cv2")
     np = pytest.importorskip("numpy")

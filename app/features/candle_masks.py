@@ -6,6 +6,7 @@ _HORIZONTAL_OVERLAY_MIN_KERNEL_WIDTH = 16
 _HORIZONTAL_OVERLAY_DENSE_ROW_RATIO = 0.18
 _HORIZONTAL_OVERLAY_ROW_PADDING = 6
 _RIGHT_AXIS_HARD_TRIM_RATIO = 0.98
+_BODY_ROW_PEAK_DENSITY_RATIO = 0.60
 
 
 @dataclass(frozen=True)
@@ -352,7 +353,16 @@ def _dominant_body_bounds(np, dominant_mask, fallback_ys) -> tuple[int, int]:
     if len(positive_counts) < 2:
         return int(np.percentile(fallback_ys, 10)), int(np.percentile(fallback_ys, 90))
 
-    dense_threshold = max(2, int(np.ceil(float(np.percentile(positive_counts, 65)))))
+    dense_threshold = max(
+        2,
+        int(np.ceil(float(np.percentile(positive_counts, 65)))),
+        int(
+            np.ceil(
+                float(np.max(positive_counts))
+                * _BODY_ROW_PEAK_DENSITY_RATIO
+            )
+        ),
+    )
     dense_rows = np.where(row_counts >= dense_threshold)[0]
     if len(dense_rows) < 2:
         return int(np.percentile(fallback_ys, 10)), int(np.percentile(fallback_ys, 90))

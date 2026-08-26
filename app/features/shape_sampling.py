@@ -17,9 +17,12 @@ from app.features.shape_normalization import (
 
 _SAMPLES_PER_TARGET_CANDLE = 3
 _LOCAL_BODY_SAMPLE_HALF_WIDTH_MULTIPLIER = 1.5
-_LOCAL_BODY_SLOT_HALF_WIDTH_RATIO = 0.6
+_LOCAL_BODY_SLOT_HALF_WIDTH_RATIO = 0.9
 _DOMINANT_VERTICAL_MIN_SPAN = 0.08
 _DOMINANT_VERTICAL_AVERAGE_MULTIPLIER = 2.0
+_MAJOR_VERTICAL_MIN_SPAN = 0.30
+_MAJOR_VERTICAL_AVERAGE_MULTIPLIER = 1.25
+_MAJOR_VERTICAL_BODY_WIDTH_ADVANTAGE = 1.15
 _EXTREME_PRICE_SPREAD_THRESHOLD = 0.18
 _EXTREME_VERTICAL_SPAN_THRESHOLD = 0.35
 _MIXED_EXTREME_PRICE_SPREAD_THRESHOLD = 0.12
@@ -28,6 +31,11 @@ _BUCKET_SUPPORT_MAX_PRICE_GAP = 0.08
 _BUCKET_ISOLATED_OUTLIER_MIN_GAP = 0.16
 _BUCKET_BODY_SUPPORTED_RATIO = 0.25
 _BUCKET_WICK_ONLY_RATIO = 0.12
+_DUPLICATE_BODY_MIN_ABS_RATIO = 0.90
+_DUPLICATE_BODY_NEIGHBOR_WICK_MIN_RATIO = 0.70
+_DUPLICATE_BODY_MIN_PRICE_GAP = 0.15
+_ISOLATED_NOISE_MAX_POSITION_RATIO = 0.42
+_ISOLATED_NOISE_MAX_VERTICAL_SPAN = 0.32
 
 
 @dataclass(frozen=True)
@@ -101,20 +109,39 @@ def extract_binned_candle_points(
         if len(ys) < 3:
             continue
 
-        color_counts = [
-            int(cv2.countNonZero(mask[:, left:right]))
-            for mask in color_masks
-        ]
-        color_index = max(
-            range(len(color_counts)),
-            key=lambda index: color_counts[index],
-        )
         body_left, body_right = _local_body_detection_bounds(
             left,
             right,
             crop_width,
             target_window_size,
         )
+        color_counts = [
+            int(cv2.countNonZero(mask[:, body_left:body_right])) for mask in color_masks
+        ]
+        color_index = max(
+            range(len(color_counts)),
+            key=lambda index: color_counts[index],
+        )
+        raw_vertical_span = (int(np.max(ys)) - int(np.min(ys))) / max(
+            1, crop_height - 1
+        )
+        if (
+            detection.region_detection.method == "price_volume_split"
+            and raw_vertical_span >= _MAJOR_VERTICAL_MIN_SPAN
+        ):
+            color_scores = [
+                _body_color_score(np, mask[:, body_left:body_right])
+                for mask in color_masks
+            ]
+            widest_color_index = max(
+                range(len(color_scores)),
+                key=lambda index: color_scores[index],
+            )
+            if (
+                color_scores[widest_color_index][0]
+                >= color_scores[color_index][0] * _MAJOR_VERTICAL_BODY_WIDTH_ADVANTAGE
+            ):
+                color_index = widest_color_index
         dominant_mask = color_masks[color_index][:, body_left:body_right]
         body_ys, _ = np.where(dominant_mask > 0)
         if len(body_ys) < 2:
@@ -176,8 +203,7 @@ def extract_binned_candle_points(
     wick_detection_count = sum(
         1
         for point in detected_points
-        if point.point.upper_wick_ratio > 0.02
-        or point.point.lower_wick_ratio > 0.02
+        if point.point.upper_wick_ratio > 0.02 or point.point.lower_wick_ratio > 0.02
     )
     shape_points = bucket_positioned_feature_points(
         detected_points,
@@ -207,17 +233,13 @@ def _detected_point_from_raw(
         raw_point.body_bottom,
         is_bullish,
     )
-    signed_body_ratio = (
-        raw_point.body_bottom - raw_point.body_top
-    ) / total_range
+    signed_body_ratio = (raw_point.body_bottom - raw_point.body_top) / total_range
     if not is_bullish:
         signed_body_ratio *= -1
     return DetectedCandlePoint(
         x_position=raw_point.x_position,
         point=ImageShapePoint(
-            price_level=float(
-                1.0 - (close_y / max(1, crop_height - 1))
-            ),
+            price_level=float(1.0 - (close_y / max(1, crop_height - 1))),
             signed_body_ratio=clamp(signed_body_ratio, -1.0, 1.0),
             upper_wick_ratio=clamp(
                 (raw_point.body_top - raw_point.wick_top) / total_range,
@@ -251,6 +273,19 @@ def _local_body_detection_bounds(
     if body_right <= body_left:
         body_right = min(crop_width, body_left + 1)
     return body_left, body_right
+
+
+def _body_color_score(np, mask) -> tuple[float, float, int, int]:
+    row_counts = np.sum(mask > 0, axis=1)
+    positive_counts = row_counts[row_counts > 0]
+    if len(positive_counts) == 0:
+        return 0.0, 0.0, 0, 0
+    return (
+        float(np.max(positive_counts)),
+        float(np.percentile(positive_counts, 90)),
+        -len(positive_counts),
+        int(np.sum(positive_counts)),
+    )
 
 
 def with_normalized_feature_points(
@@ -300,17 +335,23 @@ def _smooth_isolated_shape_noise(
         return points
     smoothed = list(points)
     for index in range(1, len(points) - 1):
-        if index >= int(len(points) * 0.42):
-            continue
         previous = points[index - 1]
         current = points[index]
         next_point = points[index + 1]
-        if current.vertical_span > 0.32:
+        is_duplicate_body_interpretation = _is_duplicate_body_interpretation(
+            previous,
+            current,
+            next_point,
+        )
+        if (
+            index >= int(len(points) * _ISOLATED_NOISE_MAX_POSITION_RATIO)
+            and not is_duplicate_body_interpretation
+        ):
+            continue
+        if current.vertical_span > _ISOLATED_NOISE_MAX_VERTICAL_SPAN:
             continue
 
-        neighbor_average = (
-            previous.price_level + next_point.price_level
-        ) / 2
+        neighbor_average = (previous.price_level + next_point.price_level) / 2
         local_peak = (
             current.price_level > previous.price_level
             and current.price_level > next_point.price_level
@@ -340,12 +381,32 @@ def _smooth_isolated_shape_noise(
                     previous.lower_wick_ratio + next_point.lower_wick_ratio
                 )
                 / 2,
-                vertical_span=(
-                    previous.vertical_span + next_point.vertical_span
-                )
-                / 2,
+                vertical_span=(previous.vertical_span + next_point.vertical_span) / 2,
             )
     return smoothed
+
+
+def _is_duplicate_body_interpretation(
+    previous: ImageShapePoint,
+    current: ImageShapePoint,
+    next_point: ImageShapePoint,
+) -> bool:
+    has_full_body = abs(current.signed_body_ratio) >= _DUPLICATE_BODY_MIN_ABS_RATIO
+    duplicates_upper_wick = (
+        max(previous.upper_wick_ratio, next_point.upper_wick_ratio)
+        >= _DUPLICATE_BODY_NEIGHBOR_WICK_MIN_RATIO
+        and current.price_level
+        >= max(previous.price_level, next_point.price_level)
+        + _DUPLICATE_BODY_MIN_PRICE_GAP
+    )
+    duplicates_lower_wick = (
+        max(previous.lower_wick_ratio, next_point.lower_wick_ratio)
+        >= _DUPLICATE_BODY_NEIGHBOR_WICK_MIN_RATIO
+        and current.price_level
+        <= min(previous.price_level, next_point.price_level)
+        - _DUPLICATE_BODY_MIN_PRICE_GAP
+    )
+    return has_full_body and (duplicates_upper_wick or duplicates_lower_wick)
 
 
 def bucket_positioned_feature_points(
@@ -404,6 +465,11 @@ def _choose_bucket_point(
         and max_vertical_span
         >= average_vertical_span * _DOMINANT_VERTICAL_AVERAGE_MULTIPLIER
     )
+    has_major_vertical_candle = (
+        max_vertical_span >= _MAJOR_VERTICAL_MIN_SPAN
+        and max_vertical_span
+        >= average_vertical_span * _MAJOR_VERTICAL_AVERAGE_MULTIPLIER
+    )
     should_preserve_extreme = (
         price_spread > _EXTREME_PRICE_SPREAD_THRESHOLD
         and max_vertical_span > _EXTREME_VERTICAL_SPAN_THRESHOLD
@@ -412,15 +478,13 @@ def _choose_bucket_point(
         and max_vertical_span > _MIXED_EXTREME_VERTICAL_SPAN_THRESHOLD
         and has_mixed_directions
     )
-    if has_dominant_vertical_candle:
+    if has_dominant_vertical_candle or has_major_vertical_candle:
         return max(bucket_points, key=lambda point: point.vertical_span)
     if not should_preserve_extreme:
         return _mean_shape_point(bucket_points)
 
     reference = (
-        previous_point.price_level
-        if previous_point
-        else sum(prices) / len(prices)
+        previous_point.price_level if previous_point else sum(prices) / len(prices)
     )
     extreme_candidate = max(
         bucket_points,
@@ -441,8 +505,7 @@ def remove_isolated_bucket_price_outlier(
         wick_only = min(points, key=lambda point: abs(point.signed_body_ratio))
         if (
             price_gap >= _BUCKET_ISOLATED_OUTLIER_MIN_GAP
-            and abs(body_supported.signed_body_ratio)
-            >= _BUCKET_BODY_SUPPORTED_RATIO
+            and abs(body_supported.signed_body_ratio) >= _BUCKET_BODY_SUPPORTED_RATIO
             and abs(wick_only.signed_body_ratio) <= _BUCKET_WICK_ONLY_RATIO
         ):
             return [body_supported]

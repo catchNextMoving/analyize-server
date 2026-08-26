@@ -84,7 +84,6 @@ def integrated_search_options(
     request: AnalysisSearchRequest,
     metadata: ExtractedChartMetadata,
 ) -> SearchOptions:
-    filters = request.search_options.filters
     return _build_search_options(
         request=request,
         query_interval=metadata.interval,

@@ -1,4 +1,5 @@
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -27,6 +28,21 @@ def test_wide_connected_candle_run_uses_right_edge_for_last_candle() -> None:
     )
 
     assert center == 829.0
+
+
+def test_dominant_body_bounds_separates_thick_body_from_long_wick() -> None:
+    mask = np.zeros((160, 20), dtype=np.uint8)
+    mask[10:120, 8:13] = 255
+    mask[90:120, 5:15] = 255
+    fallback_ys, _ = np.where(mask > 0)
+
+    body_top, body_bottom = candle_masks.dominant_body_bounds(
+        np,
+        mask,
+        fallback_ys,
+    )
+
+    assert (body_top, body_bottom) == (90, 119)
 
 
 def test_image_shape_extractor_detects_colored_chart_region() -> None:
@@ -154,9 +170,9 @@ def test_image_shape_extractor_prefers_valid_candle_count_badge() -> None:
 
 
 def test_candle_count_estimate_uses_larger_valid_detector() -> None:
-    assert image_candle_count.select_largest_candle_count_estimate(
-        (4, 41, 24, None)
-    ) == 41
+    assert (
+        image_candle_count.select_largest_candle_count_estimate((4, 41, 24, None)) == 41
+    )
 
 
 def test_candle_count_estimate_uses_x_profile_for_dense_connected_candles() -> None:
@@ -239,9 +255,75 @@ def test_bounded_periodic_count_uses_component_count_as_lower_bound() -> None:
     assert 43 <= count <= 46
 
 
+def test_physical_candle_count_prefers_repeated_center_spacing() -> None:
+    detection = SimpleNamespace(
+        candle_mask=np.zeros((40, 829), dtype=np.uint8),
+        crop_width=829,
+    )
+    for index, left in enumerate(range(0, 821, 20)):
+        width = 6 if index % 2 == 0 else 7
+        detection.candle_mask[5:20, left : left + width] = 255
+
+    estimate = image_candle_count._physical_candle_count_estimate(
+        np,
+        detection,
+        visible_width=829.0,
+    )
+
+    assert estimate is not None
+    assert estimate.source == "center_spacing"
+    assert estimate.confidence >= 0.55
+    assert 41 <= estimate.count <= 43
+
+
+def test_sparse_body_runs_remain_low_confidence_width_fallback() -> None:
+    detection = SimpleNamespace(
+        candle_mask=np.zeros((40, 972), dtype=np.uint8),
+        crop_width=972,
+    )
+    for left, width in ((0, 6), (20, 7), (40, 6), (60, 7)):
+        detection.candle_mask[5:20, left : left + width] = 255
+
+    estimate = image_candle_count._physical_candle_count_estimate(
+        np,
+        detection,
+        visible_width=829.0,
+    )
+
+    assert estimate is not None
+    assert estimate.source == "body_width_fallback"
+    assert estimate.confidence < 0.5
+    assert estimate.count == 129
+
+
+def test_paired_edge_count_converts_two_edges_per_candle() -> None:
+    x_values = np.arange(972, dtype=float)
+    profile = 100.0 + 60.0 * np.cos((2.0 * np.pi * x_values) / 2.66)
+
+    count = image_candle_count.paired_edge_candle_count_from_edge_profile(
+        np,
+        profile,
+        visible_width=829.0,
+        expected_count=129,
+    )
+
+    assert count is not None
+    assert 154 <= count <= 159
+
+
 def test_candle_count_merge_preserves_dense_mobile_candles() -> None:
-    assert image_candle_count.merged_x_position_count([10.0, 14.0, 18.0, 22.0], 1000, merge_gap_ratio=0.002) == 4
-    assert image_candle_count.merged_x_position_count([10.0, 11.0, 30.0, 31.0], 1000, merge_gap_ratio=0.002) == 2
+    assert (
+        image_candle_count.merged_x_position_count(
+            [10.0, 14.0, 18.0, 22.0], 1000, merge_gap_ratio=0.002
+        )
+        == 4
+    )
+    assert (
+        image_candle_count.merged_x_position_count(
+            [10.0, 11.0, 30.0, 31.0], 1000, merge_gap_ratio=0.002
+        )
+        == 2
+    )
 
 
 def test_legacy_color_polarity_detects_korean_blue_red_convention() -> None:
@@ -299,10 +381,38 @@ def test_bucket_prefers_dominant_vertical_candle_over_small_mixed_fragments() ->
         ),
     ]
 
-    bucketed = shape_sampling.bucket_positioned_feature_points(positioned_points, target_window_size=2)
+    bucketed = shape_sampling.bucket_positioned_feature_points(
+        positioned_points, target_window_size=2
+    )
 
     assert bucketed[-1].signed_body_ratio < 0
     assert bucketed[-1].upper_wick_ratio > 0.7
+
+
+def test_late_duplicate_lower_wick_body_is_smoothed_symmetrically() -> None:
+    points = [
+        shape_sampling.ImageShapePoint(0.50, 0.1, 0.1, 0.1, 0.04) for _ in range(10)
+    ]
+    points[5] = shape_sampling.ImageShapePoint(0.50, 0.1, 0.1, 0.8, 0.04)
+    points[6] = shape_sampling.ImageShapePoint(0.30, -0.9, 0.1, 0.1, 0.04)
+    points[7] = shape_sampling.ImageShapePoint(0.52, 0.1, 0.1, 0.75, 0.04)
+
+    smoothed = shape_sampling._smooth_isolated_shape_noise(points)
+
+    assert smoothed[6].price_level == pytest.approx(0.51)
+    assert smoothed[6].signed_body_ratio == pytest.approx(0.1)
+
+
+def test_bucket_preserves_major_vertical_candle_without_mixed_directions() -> None:
+    points = [
+        shape_sampling.ImageShapePoint(0.5, 0.1, 0.1, 0.1, 0.04),
+        shape_sampling.ImageShapePoint(0.55, 0.15, 0.8, 0.05, 0.42),
+        shape_sampling.ImageShapePoint(0.6, 0.2, 0.15, 0.1, 0.05),
+    ]
+
+    chosen = shape_sampling._choose_bucket_point(points, previous_point=None)
+
+    assert chosen is points[1]
 
 
 def test_image_shape_extractor_falls_back_to_monochrome_candles() -> None:
@@ -324,7 +434,9 @@ def test_image_shape_extractor_falls_back_to_monochrome_candles() -> None:
     assert result.quality.quality_score >= 0.9
 
 
-def test_mobile_stock_chart_keeps_low_left_edge_and_excludes_floating_controls() -> None:
+def test_mobile_stock_chart_keeps_low_left_edge_and_excludes_floating_controls() -> (
+    None
+):
     image = _draw_mobile_stock_chart()
 
     region = detect_chart_region(cv2, np, image, target_window_size=72)
@@ -388,13 +500,18 @@ def test_test6_shape_preserves_rising_structure_without_volume_artifacts() -> No
         target_window_size=None,
     )
     prices = np.array([point.price_level for point in result.points])
+    upper_wicks = np.array([point.upper_wick_ratio for point in result.points])
+    prominent_wick_index = int(np.argmax(upper_wicks))
 
     assert result.quality.candle_count_estimate is not None
-    assert result.quality.candle_count_estimate >= 40
-    assert len(prices) == 48
+    assert 150 <= result.quality.candle_count_estimate <= 162
+    assert len(prices) == 144
     assert np.corrcoef(np.arange(len(prices)), prices)[0, 1] > 0.85
     assert np.max(np.abs(np.diff(prices))) < 0.2
-    assert np.mean(prices[-12:]) > np.mean(prices[:20]) + 0.55
+    assert np.mean(prices[-18:]) > np.mean(prices[:30]) + 0.55
+    assert upper_wicks[prominent_wick_index] >= 0.8
+    assert upper_wicks[prominent_wick_index] >= np.median(upper_wicks) + 0.5
+    assert 118 <= prominent_wick_index <= 122
 
 
 @pytest.mark.skipif(
@@ -523,7 +640,9 @@ def test_monochrome_floating_button_group_is_removed_without_erasing_candle() ->
         cv2.rectangle(candle_mask, (20, y), (59, y + 39), 255, -1)
     cv2.line(candle_mask, (220, 80), (220, 230), 255, 2)
 
-    cleaned = candle_masks.remove_floating_ui_components(cv2, np, candle_mask, dark_mask)
+    cleaned = candle_masks.remove_floating_ui_components(
+        cv2, np, candle_mask, dark_mask
+    )
 
     assert cv2.countNonZero(cleaned[45:195, 15:65]) == 0
     assert cv2.countNonZero(cleaned[80:231, 218:223]) > 0
@@ -559,7 +678,9 @@ def _draw_colored_candles(image, count: int) -> None:
         wick_bottom = body_bottom + 14
         color = (80, 210, 80) if index % 2 == 0 else (70, 70, 220)
         cv2.line(image, (center_x, wick_top), (center_x, wick_bottom), color, 2)
-        cv2.rectangle(image, (center_x - 4, body_top), (center_x + 4, body_bottom), color, -1)
+        cv2.rectangle(
+            image, (center_x - 4, body_top), (center_x + 4, body_bottom), color, -1
+        )
 
 
 def _draw_monochrome_candles(image, count: int) -> None:
@@ -574,7 +695,9 @@ def _draw_monochrome_candles(image, count: int) -> None:
         wick_bottom = body_bottom + 12
         color = (30, 30, 30)
         cv2.line(image, (center_x, wick_top), (center_x, wick_bottom), color, 2)
-        cv2.rectangle(image, (center_x - 4, body_top), (center_x + 4, body_bottom), color, -1)
+        cv2.rectangle(
+            image, (center_x - 4, body_top), (center_x + 4, body_bottom), color, -1
+        )
 
 
 def _draw_mobile_stock_chart():
@@ -592,7 +715,13 @@ def _draw_mobile_stock_chart():
 
     legend_colors = ((70, 180, 70), (50, 50, 220), (210, 70, 180), (20, 170, 230))
     for index, color in enumerate(legend_colors):
-        cv2.rectangle(image, (6 + index * 34, plot_top + 8), (15 + index * 34, plot_top + 18), color, -1)
+        cv2.rectangle(
+            image,
+            (6 + index * 34, plot_top + 8),
+            (15 + index * 34, plot_top + 18),
+            color,
+            -1,
+        )
 
     for y in (602, 658, 714):
         cv2.rectangle(image, (16, y), (63, y + 47), (125, 125, 125), -1)
@@ -616,7 +745,9 @@ def _draw_mobile_stock_chart():
         bullish = index == 0 or price >= prices[index - 1]
         color = (70, 190, 70) if bullish else (60, 60, 220)
         cv2.line(image, (center_x, center_y - 10), (center_x, center_y + 11), color, 1)
-        cv2.rectangle(image, (center_x - 2, center_y - 4), (center_x + 2, center_y + 5), color, -1)
+        cv2.rectangle(
+            image, (center_x - 2, center_y - 4), (center_x + 2, center_y + 5), color, -1
+        )
 
     cv2.line(image, (0, 1_065), (560, 1_065), (185, 185, 185), 2)
     for index in range(30):
@@ -642,7 +773,8 @@ def test_image_shape_extractor_structures_runtime_failures(caplog) -> None:
     assert result.warnings[0].code == "image_candle_extraction_failed"
     assert result.warnings[0].message == "image candle structure extraction failed"
     record = next(
-        item for item in caplog.records
+        item
+        for item in caplog.records
         if getattr(item, "failure_stage", None) == "image_shape_extraction"
     )
     assert record.error_type == "RuntimeError"

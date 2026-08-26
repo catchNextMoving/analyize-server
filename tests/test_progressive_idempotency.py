@@ -18,7 +18,6 @@ from app.core.idempotency import (
     IdempotencyCoordinator,
     IdempotencyKeyReused,
     IdempotencyRequestInProgress,
-    IdempotencyStoreUnavailable,
 )
 from app.domain.enums import SearchStatus
 from app.domain.models import CONTEXT_SCHEMA_VERSION, FEATURE_VERSION

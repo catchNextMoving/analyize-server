@@ -19,6 +19,11 @@ from app.features.candle_window import (
 )
 from app.features.chart_metadata import ExtractedChartMetadata
 from app.features.chart_shape import ImageCandleExtractor, ImageShapeExtractor
+from app.features.input_pattern_projection import (
+    project_db_input_pattern,
+    project_feature_input_pattern,
+    project_hybrid_input_pattern,
+)
 from app.features.shape_quality import (
     IMAGE_FEATURE_EXTRACTION_FAILED_MESSAGE,
     LOW_IMAGE_QUALITY_MESSAGE,
@@ -38,6 +43,8 @@ from app.services.market_symbol_resolver import ResolvedMarketSymbol
 class PreparedQuery:
     candles: list[Candle]
     feature: WindowFeature
+    display_price_levels: list[float]
+    extraction_confidence: float
     source: QuerySourceType
     summary: QuerySummary
     warnings: list[WarningMessage]
@@ -48,6 +55,21 @@ class DbCoverage:
     usable: bool
     warning: WarningMessage | None = None
     missing_tail_intervals: int = 0
+
+
+@dataclass(frozen=True)
+class ImageTailPatch:
+    feature: WindowFeature
+    quality_score: float
+
+
+@dataclass(frozen=True)
+class PreparedSource:
+    candles: list[Candle]
+    feature: WindowFeature | None
+    detected_candle_count: int
+    extraction_confidence: float
+    source: QuerySourceType
 
 
 class QueryPreparationService:
@@ -76,119 +98,186 @@ class QueryPreparationService:
         market_symbol: ResolvedMarketSymbol | None,
         image_bytes: bytes | None,
     ) -> PreparedQuery | AnalysisSearchResponse:
-        query_source = QuerySourceType.DB_OHLCV
         source_warnings = list(metadata.warnings)
-        query_feature: WindowFeature | None = None
-        query_candles: list[Candle] = []
         db_lookup_attempted = _can_use_db_ohlcv(metadata, market_symbol)
+        prepared_source: PreparedSource | AnalysisSearchResponse | None = None
         if db_lookup_attempted:
-            assert metadata.symbol is not None
-            assert metadata.interval is not None
-            assert metadata.date_range is not None
-            try:
-                query_candles = self.market_data.get_candles(
-                    symbol=metadata.symbol,
-                    interval=metadata.interval,
-                    start_time=metadata.date_range.start_time,
-                    end_time=metadata.date_range.end_time,
-                    exchange=market_symbol.exchange if market_symbol else None,
-                    market_type=market_symbol.market_type if market_symbol else None,
-                )
-            except RepositoryError:
-                return AnalysisSearchResponse(
-                    status=SearchStatus.FAILED,
-                    request_id=request.request_id,
-                    search_profile=request.search_options.search_profile,
-                    search_options=request.search_options,
-                    warnings=[_warning(WarningCode.MARKET_DATA_LOOKUP_FAILED)],
-                )
-        detected_candle_count = len(query_candles)
-
-        if query_candles:
-            assert metadata.interval is not None
-            assert metadata.date_range is not None
-            coverage = _db_coverage(
-                candles=query_candles,
-                requested_start=metadata.date_range.start_time,
-                requested_end=metadata.date_range.end_time,
-                interval=metadata.interval,
-                min_coverage_ratio=self.db_min_coverage_ratio,
-                start_tolerance_intervals=self.db_start_tolerance_intervals,
+            prepared_source = self._prepare_database_source(
+                request=request,
+                metadata=metadata,
+                market_symbol=market_symbol,
+                image_bytes=image_bytes,
+                source_warnings=source_warnings,
             )
-            if coverage.warning is not None:
-                source_warnings.append(coverage.warning)
-            if coverage.usable and coverage.missing_tail_intervals > 0:
-                patched_feature = self.patch_recent_tail_from_image(
-                    metadata=metadata,
-                    query_candles=query_candles,
-                    image_bytes=image_bytes,
-                    missing_tail_intervals=coverage.missing_tail_intervals,
-                    source_warnings=source_warnings,
-                )
-                if patched_feature is not None:
-                    query_feature = patched_feature
-                    query_source = QuerySourceType.DB_OHLCV_WITH_IMAGE_TAIL
-                    detected_candle_count = len(query_candles) + coverage.missing_tail_intervals
-                else:
-                    window_size = choose_window_size(
-                        len(query_candles) + coverage.missing_tail_intervals
-                    )
-                    validation_response = _validate_window_size(request, window_size)
-                    if validation_response is not None:
-                        return validation_response
-                    return AnalysisSearchResponse(
-                        status=SearchStatus.NOT_FOUND,
-                        request_id=request.request_id,
-                        search_profile=request.search_options.search_profile,
-                        query_source=QuerySourceType.DB_OHLCV_WITH_IMAGE_TAIL,
-                        query=_query_summary(
-                            request=request,
-                            metadata=metadata,
-                            detected_candle_count=(
-                                len(query_candles) + coverage.missing_tail_intervals
-                            ),
-                            window_size=window_size,
-                        ),
-                        search_options=request.search_options,
-                        warnings=source_warnings,
-                    )
-            elif not coverage.usable:
-                query_candles = []
-                detected_candle_count = 0
+            if isinstance(prepared_source, AnalysisSearchResponse):
+                return prepared_source
 
-        if not query_candles:
-            fallback = self.prepare_image_fallback(
+        if prepared_source is None:
+            prepared_source = self.prepare_image_fallback(
                 request=request,
                 metadata=metadata,
                 image_bytes=image_bytes,
                 source_warnings=source_warnings,
                 db_lookup_attempted=db_lookup_attempted,
             )
-            if isinstance(fallback, AnalysisSearchResponse):
-                return fallback
-            query_candles, query_feature, detected_candle_count = fallback
-            query_source = QuerySourceType.IMAGE_EXTRACTED
+            if isinstance(prepared_source, AnalysisSearchResponse):
+                return prepared_source
 
+        return self._finalize_prepared_source(
+            request=request,
+            metadata=metadata,
+            prepared_source=prepared_source,
+            source_warnings=source_warnings,
+        )
+
+    def _prepare_database_source(
+        self,
+        *,
+        request: AnalysisSearchRequest,
+        metadata: ExtractedChartMetadata,
+        market_symbol: ResolvedMarketSymbol | None,
+        image_bytes: bytes | None,
+        source_warnings: list[WarningMessage],
+    ) -> PreparedSource | AnalysisSearchResponse | None:
+        assert metadata.symbol is not None
+        assert metadata.interval is not None
+        assert metadata.date_range is not None
+        try:
+            query_candles = self.market_data.get_candles(
+                symbol=metadata.symbol,
+                interval=metadata.interval,
+                start_time=metadata.date_range.start_time,
+                end_time=metadata.date_range.end_time,
+                exchange=market_symbol.exchange if market_symbol else None,
+                market_type=market_symbol.market_type if market_symbol else None,
+            )
+        except RepositoryError:
+            return AnalysisSearchResponse(
+                status=SearchStatus.FAILED,
+                request_id=request.request_id,
+                search_profile=request.search_options.search_profile,
+                search_options=request.search_options,
+                warnings=[_warning(WarningCode.MARKET_DATA_LOOKUP_FAILED)],
+            )
+        if not query_candles:
+            return None
+
+        coverage = _db_coverage(
+            candles=query_candles,
+            requested_start=metadata.date_range.start_time,
+            requested_end=metadata.date_range.end_time,
+            interval=metadata.interval,
+            min_coverage_ratio=self.db_min_coverage_ratio,
+            start_tolerance_intervals=self.db_start_tolerance_intervals,
+        )
+        if coverage.warning is not None:
+            source_warnings.append(coverage.warning)
+        if not coverage.usable:
+            return None
+        if coverage.missing_tail_intervals <= 0:
+            return PreparedSource(
+                candles=query_candles,
+                feature=None,
+                detected_candle_count=len(query_candles),
+                extraction_confidence=1.0,
+                source=QuerySourceType.DB_OHLCV,
+            )
+
+        patched_feature = self.patch_recent_tail_from_image(
+            metadata=metadata,
+            query_candles=query_candles,
+            image_bytes=image_bytes,
+            missing_tail_intervals=coverage.missing_tail_intervals,
+            source_warnings=source_warnings,
+        )
+        if patched_feature is None:
+            return self._missing_tail_response(
+                request=request,
+                metadata=metadata,
+                db_candle_count=len(query_candles),
+                missing_tail_intervals=coverage.missing_tail_intervals,
+                source_warnings=source_warnings,
+            )
+        return PreparedSource(
+            candles=query_candles,
+            feature=patched_feature.feature,
+            detected_candle_count=(
+                len(query_candles) + coverage.missing_tail_intervals
+            ),
+            extraction_confidence=_hybrid_extraction_confidence(
+                db_candle_count=len(query_candles),
+                image_tail_count=coverage.missing_tail_intervals,
+                image_quality_score=patched_feature.quality_score,
+            ),
+            source=QuerySourceType.DB_OHLCV_WITH_IMAGE_TAIL,
+        )
+
+    def _missing_tail_response(
+        self,
+        *,
+        request: AnalysisSearchRequest,
+        metadata: ExtractedChartMetadata,
+        db_candle_count: int,
+        missing_tail_intervals: int,
+        source_warnings: list[WarningMessage],
+    ) -> AnalysisSearchResponse:
+        detected_candle_count = db_candle_count + missing_tail_intervals
+        window_size = choose_window_size(detected_candle_count)
+        validation_response = _validate_window_size(request, window_size)
+        if validation_response is not None:
+            return validation_response
+        return AnalysisSearchResponse(
+            status=SearchStatus.NOT_FOUND,
+            request_id=request.request_id,
+            search_profile=request.search_options.search_profile,
+            query_source=QuerySourceType.DB_OHLCV_WITH_IMAGE_TAIL,
+            query=_query_summary(
+                request=request,
+                metadata=metadata,
+                detected_candle_count=detected_candle_count,
+                window_size=window_size,
+            ),
+            search_options=request.search_options,
+            warnings=source_warnings,
+        )
+
+    def _finalize_prepared_source(
+        self,
+        *,
+        request: AnalysisSearchRequest,
+        metadata: ExtractedChartMetadata,
+        prepared_source: PreparedSource,
+        source_warnings: list[WarningMessage],
+    ) -> PreparedQuery | AnalysisSearchResponse:
+        query_feature = prepared_source.feature
         if query_feature is None:
-            window_size = choose_window_size(len(query_candles))
+            window_size = choose_window_size(len(prepared_source.candles))
             validation_response = _validate_window_size(request, window_size)
             if validation_response is not None:
                 return validation_response
             query_feature = build_candle_window_feature(
-                query_candles,
+                prepared_source.candles,
                 window_size=window_size,
             )
         else:
             window_size = query_feature.window_size
 
-        return PreparedQuery(
-            candles=query_candles,
+        display_price_levels = _display_price_levels(
+            source=prepared_source.source,
+            candles=prepared_source.candles,
             feature=query_feature,
-            source=query_source,
+            detected_candle_count=prepared_source.detected_candle_count,
+        )
+        return PreparedQuery(
+            candles=prepared_source.candles,
+            feature=query_feature,
+            display_price_levels=display_price_levels,
+            extraction_confidence=prepared_source.extraction_confidence,
+            source=prepared_source.source,
             summary=_query_summary(
                 request,
                 metadata,
-                detected_candle_count,
+                prepared_source.detected_candle_count,
                 window_size,
             ),
             warnings=source_warnings,
@@ -202,7 +291,7 @@ class QueryPreparationService:
         image_bytes: bytes | None,
         source_warnings: list[WarningMessage],
         db_lookup_attempted: bool,
-    ) -> tuple[list[Candle], WindowFeature | None, int] | AnalysisSearchResponse:
+    ) -> PreparedSource | AnalysisSearchResponse:
         if db_lookup_attempted:
             if not any(
                 warning.code
@@ -248,20 +337,22 @@ class QueryPreparationService:
                 warnings=source_warnings,
             )
         if shape_result.points:
-            detected_candle_count = (
-                shape_result.quality.candle_count_estimate or len(shape_result.points)
+            detected_candle_count = shape_result.quality.candle_count_estimate or len(
+                shape_result.points
             )
             window_size = len(shape_result.points)
             validation_response = _validate_window_size(request, window_size)
             if validation_response is not None:
                 return validation_response
-            return (
-                [],
-                build_feature_point_window_feature(
+            return PreparedSource(
+                candles=[],
+                feature=build_feature_point_window_feature(
                     shape_result.points,
                     window_size=window_size,
                 ),
-                detected_candle_count,
+                detected_candle_count=detected_candle_count,
+                extraction_confidence=round(shape_result.quality.quality_score, 6),
+                source=QuerySourceType.IMAGE_EXTRACTED,
             )
 
         fallback_window_size = _fallback_window_size_from_shape_result(shape_result)
@@ -284,7 +375,13 @@ class QueryPreparationService:
                 missing_fields=["image"],
                 warnings=_image_extraction_failure_warnings(source_warnings),
             )
-        return query_candles, None, len(query_candles)
+        return PreparedSource(
+            candles=query_candles,
+            feature=None,
+            detected_candle_count=len(query_candles),
+            extraction_confidence=0.7,
+            source=QuerySourceType.IMAGE_EXTRACTED,
+        )
 
     def patch_recent_tail_from_image(
         self,
@@ -294,7 +391,7 @@ class QueryPreparationService:
         image_bytes: bytes | None,
         missing_tail_intervals: int,
         source_warnings: list[WarningMessage],
-    ) -> WindowFeature | None:
+    ) -> ImageTailPatch | None:
         if missing_tail_intervals <= 0:
             return None
         target_window_size = choose_window_size(
@@ -345,10 +442,47 @@ class QueryPreparationService:
                 ),
             )
         )
-        return build_feature_point_window_feature(
-            combined_points,
-            window_size=target_window_size,
+        return ImageTailPatch(
+            feature=build_feature_point_window_feature(
+                combined_points,
+                window_size=target_window_size,
+            ),
+            quality_score=shape_result.quality.quality_score,
         )
+
+
+def _display_price_levels(
+    *,
+    source: QuerySourceType,
+    candles: list[Candle],
+    feature: WindowFeature,
+    detected_candle_count: int,
+) -> list[float]:
+    if source == QuerySourceType.DB_OHLCV:
+        return project_db_input_pattern(candles, feature.window_size)
+    if source == QuerySourceType.DB_OHLCV_WITH_IMAGE_TAIL:
+        return project_hybrid_input_pattern(
+            candles=candles,
+            feature_vector=feature.vector,
+            detected_candle_count=detected_candle_count,
+        )
+    return project_feature_input_pattern(feature.vector)
+
+
+def _hybrid_extraction_confidence(
+    *,
+    db_candle_count: int,
+    image_tail_count: int,
+    image_quality_score: float,
+) -> float:
+    total_count = db_candle_count + image_tail_count
+    if total_count <= 0:
+        return 0.0
+    bounded_quality = min(1.0, max(0.0, image_quality_score))
+    weighted_confidence = (
+        db_candle_count + (image_tail_count * bounded_quality)
+    ) / total_count
+    return round(weighted_confidence, 6)
 
 
 def _image_extraction_failure_warnings(
@@ -403,9 +537,7 @@ def _db_coverage(
     last_covered_until = max(last_close, candles[-1].open_time + duration)
     end_gap = max(timedelta(0), requested_end - last_covered_until)
     start_tolerance = duration * start_tolerance_intervals
-    missing_tail_intervals = (
-        ceil(end_gap / duration) if end_gap > timedelta(0) else 0
-    )
+    missing_tail_intervals = ceil(end_gap / duration) if end_gap > timedelta(0) else 0
 
     if start_gap > start_tolerance or coverage_ratio < min_coverage_ratio:
         return DbCoverage(
@@ -459,9 +591,9 @@ def _aligned_image_tail_points(
 
     aligned: list[CandleFeaturePoint] = []
     for point in image_tail:
-        price_level = db_join_price + (
-            point.price_level - image_bridge.price_level
-        ) * price_scale
+        price_level = (
+            db_join_price + (point.price_level - image_bridge.price_level) * price_scale
+        )
         aligned.append(
             CandleFeaturePoint(
                 price_level=price_level,

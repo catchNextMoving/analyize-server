@@ -10,7 +10,6 @@ from app.domain.enums import (
 )
 from app.domain.listings import listing_id_for_market, product_form_for_instrument_type
 from app.domain.models import CONTEXT_SCHEMA_VERSION
-from app.domain.numeric import clamp
 from app.features.chart_metadata import ExtractedChartMetadata
 from app.schemas.analysis import (
     AnalysisSearchRequest,
@@ -199,7 +198,8 @@ def _input_pattern_from_prepared(
             exchange=metadata.exchange,
             market_symbol=market_symbol,
         )
-    price_levels = prepared.feature.vector[0::4]
+    price_levels = prepared.display_price_levels
+
     points = [
         PatternPoint(x=index, y=round(float(value), 6))
         for index, value in enumerate(price_levels)
@@ -232,7 +232,7 @@ def _input_pattern_from_prepared(
             else (source_chart.exchange.lower() if source_chart.exchange else None)
         ),
         point_count=len(points),
-        extraction_confidence=_input_pattern_confidence(metadata, prepared.source),
+        extraction_confidence=prepared.extraction_confidence,
         extraction_method=_extraction_method(prepared.source),
         source_chart=source_chart,
         points=points,
@@ -266,19 +266,6 @@ def _search_context_from_prepared(
         feature_vector=[float(value) for value in prepared.feature.vector],
         source_chart=_source_chart(metadata, market_symbol),
     )
-
-
-def _input_pattern_confidence(
-    metadata: ExtractedChartMetadata,
-    source: QuerySourceType,
-) -> float:
-    if metadata.confidence is not None:
-        return round(clamp(float(metadata.confidence), 0.0, 1.0), 6)
-    if source == QuerySourceType.DB_OHLCV:
-        return 1.0
-    if source == QuerySourceType.DB_OHLCV_WITH_IMAGE_TAIL:
-        return 0.85
-    return 0.7
 
 
 def _extraction_method(source: QuerySourceType) -> ExtractionMethod:

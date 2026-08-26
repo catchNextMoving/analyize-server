@@ -6,22 +6,42 @@ from app.clients.openai_search_intent import OpenAISearchIntentResolver
 from app.core.config import get_settings
 from app.domain.enums import CandleInterval, SearchProfile
 from app.features.chart_image import ExtractedChartMetadata
-from app.features.search_intent import HeuristicSearchIntentResolver, SearchIntentResolver, resolution_from_payload
+from app.features.search_intent import (
+    HeuristicSearchIntentResolver,
+    SearchIntentResolver,
+    resolution_from_payload,
+)
 from app.schemas.analysis import AnalysisSearchRequest, DateRange, SearchOptionRequest
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Smoke-test natural-language search intent resolution.")
+    parser = argparse.ArgumentParser(
+        description="Smoke-test natural-language search intent resolution."
+    )
     parser.add_argument("prompt", help="Natural-language search prompt.")
     parser.add_argument("--backend", choices=("heuristic", "openai"), default=None)
     parser.add_argument("--symbol", default=None, help="Known request/metadata symbol.")
-    parser.add_argument("--interval", choices=[item.value for item in CandleInterval], default=None)
-    parser.add_argument("--date-start", default=None, help="Known date range start, ISO-8601.")
-    parser.add_argument("--date-end", default=None, help="Known date range end, ISO-8601.")
-    parser.add_argument("--search-profile", choices=[SearchProfile.FIXED_WINDOW.value], default="fixed_window")
-    parser.add_argument("--window-size", type=int, default=48)
+    parser.add_argument(
+        "--interval", choices=[item.value for item in CandleInterval], default=None
+    )
+    parser.add_argument(
+        "--date-start", default=None, help="Known date range start, ISO-8601."
+    )
+    parser.add_argument(
+        "--date-end", default=None, help="Known date range end, ISO-8601."
+    )
+    parser.add_argument(
+        "--search-profile",
+        choices=[SearchProfile.FIXED_WINDOW.value],
+        default="fixed_window",
+    )
+
     parser.add_argument("--top-k", type=int, default=20)
-    parser.add_argument("--debug", action="store_true", help="Show raw OpenAI errors/payloads for smoke testing.")
+    parser.add_argument(
+        "--debug",
+        action="store_true",
+        help="Show raw OpenAI errors/payloads for smoke testing.",
+    )
     args = parser.parse_args()
 
     settings = get_settings()
@@ -38,7 +58,6 @@ def main() -> None:
         date_range=date_range,
         search_options=SearchOptionRequest(
             search_profile=SearchProfile(args.search_profile),
-            window_size=args.window_size,
             top_k=args.top_k,
         ),
     )
@@ -49,7 +68,9 @@ def main() -> None:
         warnings=[],
     )
     if args.debug and isinstance(resolver, OpenAISearchIntentResolver):
-        fallback = HeuristicSearchIntentResolver().resolve(request=request, metadata=metadata)
+        fallback = HeuristicSearchIntentResolver().resolve(
+            request=request, metadata=metadata
+        )
         payload = resolver._request_intent(fallback.request, fallback.metadata)
         resolution = resolution_from_payload(
             request=fallback.request,
@@ -76,11 +97,15 @@ def main() -> None:
                 "resolved": {
                     "metadata": {
                         "symbol": resolution.metadata.symbol,
-                        "interval": resolution.metadata.interval.value if resolution.metadata.interval else None,
+                        "interval": resolution.metadata.interval.value
+                        if resolution.metadata.interval
+                        else None,
                         "date_range": _dump_date_range(resolution.metadata.date_range),
                         "missing_fields": resolution.metadata.missing_fields,
                     },
-                    "search_options": resolution.request.search_options.model_dump(mode="json"),
+                    "search_options": resolution.request.search_options.model_dump(
+                        mode="json"
+                    ),
                     "warnings": [
                         {
                             "code": warning.code.value,
