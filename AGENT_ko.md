@@ -43,6 +43,7 @@ Spring 백엔드는 인증, 권한, 사용자 대상 데이터 저장, 결제 �
   - PostgreSQL 기반 검색 조회와 테스트용 인메모리 지원.
   - Redis 기반 progressive 요청 멱등성, 실제 적용 검색 옵션/hash, context/feature version 계약.
   - 단계적 Spring 배포를 위한 호환성 flag.
+  - PR CI와 main 릴리스 승인 흐름, version 기반 GHCR 게시와 중앙 digest 배포.
 - 진행 중:
   - Spring-Python progressive V2 및 멱등성 header 필수 모드의 운영 배포와 관찰.
   - 검색 품질 강화, feature table 생성, 실제 데이터 검증.
@@ -100,6 +101,8 @@ Spring 백엔드는 인증, 권한, 사용자 대상 데이터 저장, 결제 �
 ## 7) 테스트와 검증
 
 - Windows 전체 테스트는 `\.venv\Scripts\python.exe -m pytest -q`로 실행한다.
+- `local_regression` marker 테스트는 Git에서 제외한 `testImg` 자산이 필요하며 PR 자동 검사에서는 제외한다. 검색 또는 OCR 회귀 확인이 필요할 때만 로컬에서 `\.venv\Scripts\python.exe -m pytest -q -m local_regression`으로 실행한다.
+- `integration` marker 테스트는 실제 Redis 8.2 또는 PostgreSQL 18 서비스가 필요하며 PR 자동 검사에서는 제외한다. 로컬에서 `\.venv\Scripts\python.exe scripts\run_integration_tests.py`를 실행하면 격리된 Docker container와 필수 환경변수를 준비하고 종료 시 제거한다.
 - HTTP 계약 테스트는 FastAPI `TestClient`, 외부 provider 테스트는 mock/fake를 사용한다.
 - 새 엔드포인트나 계약 분기를 추가하면 성공 사례와 대표 실패 사례를 함께 추가한다.
 - feature 추출, 유사도, 랭킹, 결과 개수 제한, version 호환 동작이 바뀌면 회귀 테스트를 추가한다.
@@ -118,6 +121,9 @@ Spring 백엔드는 인증, 권한, 사용자 대상 데이터 저장, 결제 �
 
 ## 9) 브랜치와 풀 리퀘스트 작업 흐름
 
+- `develop`에서 `main`으로 보내는 운영 릴리스 PR 또는 GitHub Release 작업을 진행하기 전에 `DOCS/ko/search-engine/RELEASE_PROCESS_ko.md` 전체를 읽고 따른다. 사용자가 올바른 버전의 main 릴리스 PR을 머지하는 것은 최종 배포 승인으로 간주하며 annotated version tag 생성과 운영 배포가 자동으로 시작된다. main 릴리스 PR 생성과 GitHub Release 게시는 서로 다른 외부 작업이며 각각 현재 대화에서 사용자의 명시적 요청이 필요하다.
+- 운영 릴리스 PR은 반드시 이 저장소의 `develop`에서 `main`으로 만들고 **Create a merge commit** 방식으로 머지한다. feature branch나 fork에서 직접 릴리스하지 않는다.
+- `main` 대상 운영 릴리스 PR 제목은 정확히 `release: vMAJOR.MINOR.PATCH` 또는 `release: vMAJOR.MINOR.PATCH-beta.N` 형식을 사용하고 해당 버전은 `app.__version__`과 일치해야 한다.
 - base branch에서 직접 작업하지 않는다. 먼저 현재 브랜치와 worktree를 확인하고 관련 없는 사용자 변경을 보존한 뒤 전용 작업 브랜치를 생성하거나 전환한다.
 - 사용자가 다른 base를 지정하지 않으면 일반 작업의 base branch는 `develop`이다.
 - 브랜치 접두사는 `feat/`, `fix/`, `refactor/`, `docs/`, `test/`, `chore/`, `build/`, `hotfix/` 같은 보편적인 영문 접두사를 사용한다.
