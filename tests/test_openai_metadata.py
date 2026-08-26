@@ -1,4 +1,7 @@
-from app.clients.openai_metadata import OpenAIChartMetadataExtractor, _metadata_from_payload
+from app.clients.openai_metadata import (
+    OpenAIChartMetadataExtractor,
+    _metadata_from_payload,
+)
 from app.schemas.analysis import AnalysisSearchRequest
 
 
@@ -107,7 +110,9 @@ def test_openai_extractor_ignores_low_confidence_required_fields() -> None:
     assert metadata.warnings[-1].code == "low_metadata_confidence"
 
 
-def test_openai_extractor_ignores_uncertain_required_fields_and_warns_partial_date_range() -> None:
+def test_openai_extractor_ignores_uncertain_required_fields_and_warns_partial_date_range() -> (
+    None
+):
     class FakeOpenAIExtractor(OpenAIChartMetadataExtractor):
         def _request_metadata(self, image_bytes, image_filename):
             return {
@@ -166,7 +171,9 @@ def test_openai_extractor_rejects_date_range_when_visible_edges_are_uncertain() 
     assert metadata.visible_time_ticks == ("2026-05-10 09:00", "2026-06-07 09:00")
 
 
-def test_openai_extractor_allows_confident_inferred_date_range_from_visible_ticks() -> None:
+def test_openai_extractor_allows_confident_inferred_date_range_from_visible_ticks() -> (
+    None
+):
     class FakeOpenAIExtractor(OpenAIChartMetadataExtractor):
         def _request_metadata(self, image_bytes, image_filename):
             return {
@@ -184,7 +191,9 @@ def test_openai_extractor_allows_confident_inferred_date_range_from_visible_tick
             }
 
     metadata = FakeOpenAIExtractor(api_key="test", model="test").extract(
-        AnalysisSearchRequest.model_validate({"request_id": "req-confident-inferred-date"}),
+        AnalysisSearchRequest.model_validate(
+            {"request_id": "req-confident-inferred-date"}
+        ),
         image_bytes=b"image",
     )
 

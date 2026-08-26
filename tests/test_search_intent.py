@@ -3,7 +3,10 @@ from pydantic import ValidationError
 
 from app.domain.enums import CandleInterval
 from app.features.chart_image import ExtractedChartMetadata
-from app.features.search_intent import HeuristicSearchIntentResolver, resolution_from_payload
+from app.features.search_intent import (
+    HeuristicSearchIntentResolver,
+    resolution_from_payload,
+)
 from app.schemas.analysis import AnalysisSearchRequest
 
 
@@ -17,7 +20,9 @@ def test_heuristic_resolver_extracts_explicit_prompt_slots() -> None:
             },
         }
     )
-    metadata = ExtractedChartMetadata(symbol=None, interval=None, date_range=None, warnings=[])
+    metadata = ExtractedChartMetadata(
+        symbol=None, interval=None, date_range=None, warnings=[]
+    )
 
     resolved = HeuristicSearchIntentResolver().resolve(request, metadata)
 
@@ -35,7 +40,9 @@ def test_heuristic_resolver_extracts_short_interval_hint() -> None:
             "prompt_text": "BTCUSDT 15분봉과 비슷한 구간",
         }
     )
-    metadata = ExtractedChartMetadata(symbol=None, interval=None, date_range=None, warnings=[])
+    metadata = ExtractedChartMetadata(
+        symbol=None, interval=None, date_range=None, warnings=[]
+    )
 
     resolved = HeuristicSearchIntentResolver().resolve(request, metadata)
 
@@ -52,7 +59,9 @@ def test_heuristic_resolver_maps_qualitative_volume_spike_intent() -> None:
             },
         }
     )
-    metadata = ExtractedChartMetadata(symbol=None, interval=None, date_range=None, warnings=[])
+    metadata = ExtractedChartMetadata(
+        symbol=None, interval=None, date_range=None, warnings=[]
+    )
 
     resolved = HeuristicSearchIntentResolver().resolve(request, metadata)
 
@@ -72,7 +81,9 @@ def test_intent_payload_merges_supported_filters_and_weights() -> None:
             },
         }
     )
-    metadata = ExtractedChartMetadata(symbol=None, interval=None, date_range=None, warnings=[])
+    metadata = ExtractedChartMetadata(
+        symbol=None, interval=None, date_range=None, warnings=[]
+    )
 
     resolved = resolution_from_payload(
         request=request,
@@ -124,7 +135,9 @@ def test_intent_payload_merges_supported_filters_and_weights() -> None:
 
 def test_intent_payload_accepts_short_interval_override() -> None:
     request = AnalysisSearchRequest.model_validate({"request_id": "req-short-payload"})
-    metadata = ExtractedChartMetadata(symbol=None, interval=None, date_range=None, warnings=[])
+    metadata = ExtractedChartMetadata(
+        symbol=None, interval=None, date_range=None, warnings=[]
+    )
 
     resolved = resolution_from_payload(
         request=request,
@@ -151,7 +164,9 @@ def test_intent_payload_low_confidence_does_not_change_request() -> None:
             },
         }
     )
-    metadata = ExtractedChartMetadata(symbol=None, interval=None, date_range=None, warnings=[])
+    metadata = ExtractedChartMetadata(
+        symbol=None, interval=None, date_range=None, warnings=[]
+    )
 
     resolved = resolution_from_payload(
         request=request,
@@ -195,8 +210,12 @@ def test_intent_payload_low_confidence_does_not_change_request() -> None:
 
 
 def test_intent_payload_cannot_bypass_top_k_validation() -> None:
-    request = AnalysisSearchRequest.model_validate({"request_id": "req-invalid-provider-top-k"})
-    metadata = ExtractedChartMetadata(symbol=None, interval=None, date_range=None, warnings=[])
+    request = AnalysisSearchRequest.model_validate(
+        {"request_id": "req-invalid-provider-top-k"}
+    )
+    metadata = ExtractedChartMetadata(
+        symbol=None, interval=None, date_range=None, warnings=[]
+    )
 
     with pytest.raises(ValidationError, match="10, 20 or 30"):
         resolution_from_payload(

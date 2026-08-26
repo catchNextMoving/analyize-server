@@ -63,7 +63,9 @@ def test_image_input_rejects_content_type_mismatch() -> None:
     assert exc_info.value.code == "IMAGE_CONTENT_TYPE_MISMATCH"
 
 
-@pytest.mark.parametrize("content_type", [None, "", "application/octet-stream", "image/png"])
+@pytest.mark.parametrize(
+    "content_type", [None, "", "application/octet-stream", "image/png"]
+)
 def test_image_input_accepts_compatible_png_content_types(
     content_type: str | None,
 ) -> None:

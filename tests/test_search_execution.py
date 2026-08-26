@@ -4,7 +4,11 @@ from app.domain.enums import CandleInterval, QuerySourceType
 from app.domain.models import FEATURE_VERSION, SearchOptions, WindowFeature
 from app.external_io import RepositoryUnavailable
 from app.repositories.market_data import InMemoryMarketDataRepository
-from app.schemas.analysis import AnalysisSearchRequest, RerankWeights, SearchResultsRequest
+from app.schemas.analysis import (
+    AnalysisSearchRequest,
+    RerankWeights,
+    SearchResultsRequest,
+)
 from app.search.candidates import (
     CandidateSearchRepository,
     FeatureTableNotFoundError,
@@ -108,7 +112,9 @@ def test_search_execution_does_not_swallow_unexpected_candidate_error() -> None:
         _execute(BrokenCandidateSearch())
 
 
-def test_api_flows_share_empty_candidate_outcome_with_existing_outer_contracts() -> None:
+def test_api_flows_share_empty_candidate_outcome_with_existing_outer_contracts() -> (
+    None
+):
     class EmptyCandidateSearch(CandidateSearchRepository):
         def search(self, query_feature, interval, options):
             return []
@@ -118,9 +124,7 @@ def test_api_flows_share_empty_candidate_outcome_with_existing_outer_contracts()
         candidate_search=EmptyCandidateSearch(),
     )
     integrated = service.search(_analysis_request("req-integrated-empty"))
-    progressive = service.search_results(
-        _progressive_request("req-progressive-empty")
-    )
+    progressive = service.search_results(_progressive_request("req-progressive-empty"))
 
     assert integrated.status == "not_found"
     assert progressive.status == "ok"
@@ -129,9 +133,7 @@ def test_api_flows_share_empty_candidate_outcome_with_existing_outer_contracts()
     assert [warning.code for warning in integrated.warnings][-1:] == [
         "low_candidate_count"
     ]
-    assert [warning.code for warning in progressive.warnings] == [
-        "low_candidate_count"
-    ]
+    assert [warning.code for warning in progressive.warnings] == ["low_candidate_count"]
 
 
 def _execute(

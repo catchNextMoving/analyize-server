@@ -14,7 +14,6 @@ from app.core.deadline import (
 )
 from app.external_io import RepositoryTimeout, RepositoryUnavailable
 
-
 logger = logging.getLogger(__name__)
 DatabaseErrorType = type[BaseException] | tuple[type[BaseException], ...]
 PoolFactory = Callable[..., Any]
@@ -131,7 +130,9 @@ class PostgresConnectionFactory:
                     )
         except SearchDeadlineExceeded as exc:
             self._log_failure("deadline_exhausted", started_at)
-            raise RepositoryTimeout("postgres operation exceeded the search time budget") from exc
+            raise RepositoryTimeout(
+                "postgres operation exceeded the search time budget"
+            ) from exc
         except handled_error_types as exc:
             self._raise_database_error(exc, started_at)
 
@@ -205,7 +206,9 @@ class PostgresConnectionFactory:
             import psycopg
             from psycopg.rows import dict_row
         except ImportError as exc:
-            raise RepositoryUnavailable("psycopg is required for postgres repositories") from exc
+            raise RepositoryUnavailable(
+                "psycopg is required for postgres repositories"
+            ) from exc
         return psycopg.connect, dict_row, psycopg.Error
 
     def _pool_driver(
@@ -234,7 +237,9 @@ class PostgresConnectionFactory:
             self._pool_timeout_type,
         ):
             self._log_failure("pool_acquire_timeout", started_at, exc)
-            raise RepositoryTimeout("postgres connection pool acquisition timed out") from exc
+            raise RepositoryTimeout(
+                "postgres connection pool acquisition timed out"
+            ) from exc
         if getattr(exc, "sqlstate", None) == "57014":
             self._log_failure("statement_timeout", started_at, exc)
             raise RepositoryTimeout("postgres statement timed out") from exc

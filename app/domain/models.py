@@ -6,7 +6,6 @@ from typing import Literal, TypeAlias
 from app.domain.enums import CandleInterval, DistanceMetric, ProductForm, SearchProfile
 from app.domain.intervals import interval_duration
 
-
 SUPPORTED_WINDOW_SIZES = (12, 24, 48, 72, 96, 120, 144)
 WINDOW_STRIDES = {
     12: 4,
@@ -58,7 +57,9 @@ class Candle:
             _require_finite(self.quote_volume, "quote_volume")
         if min(self.open, self.high, self.low, self.close) <= 0:
             raise ValueError("OHLC prices must be greater than zero")
-        if self.high < max(self.open, self.close) or self.low > min(self.open, self.close):
+        if self.high < max(self.open, self.close) or self.low > min(
+            self.open, self.close
+        ):
             raise ValueError("OHLC prices do not form a valid candle")
         if self.volume < 0 or (self.quote_volume is not None and self.quote_volume < 0):
             raise ValueError("volume values must be non-negative")
@@ -73,7 +74,12 @@ class CandleFeaturePoint:
     volume_ratio: float | None = None
 
     def __post_init__(self) -> None:
-        for field_name in ("price_level", "signed_body_ratio", "upper_wick_ratio", "lower_wick_ratio"):
+        for field_name in (
+            "price_level",
+            "signed_body_ratio",
+            "upper_wick_ratio",
+            "lower_wick_ratio",
+        ):
             _require_finite(getattr(self, field_name), field_name)
         if self.volume_ratio is not None:
             _require_finite(self.volume_ratio, "volume_ratio")

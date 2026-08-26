@@ -10,11 +10,19 @@ from app.core.idempotency import (
 from app.schemas.analysis import ProgressiveErrorDetail, ProgressiveErrorResponse
 from app.services.progressive_search import ProgressiveSearchContractError
 
-
 PROGRESSIVE_ERROR_RESPONSES = {
-    400: {"model": ProgressiveErrorResponse, "description": "Invalid idempotency contract"},
-    409: {"model": ProgressiveErrorResponse, "description": "Retry or progressive contract conflict"},
-    503: {"model": ProgressiveErrorResponse, "description": "Idempotency store unavailable"},
+    400: {
+        "model": ProgressiveErrorResponse,
+        "description": "Invalid idempotency contract",
+    },
+    409: {
+        "model": ProgressiveErrorResponse,
+        "description": "Retry or progressive contract conflict",
+    },
+    503: {
+        "model": ProgressiveErrorResponse,
+        "description": "Idempotency store unavailable",
+    },
 }
 
 
@@ -43,7 +51,9 @@ def resolve_idempotency_key(
     return value, None
 
 
-def progressive_exception_response(exc: Exception, retry_after_seconds: int) -> JSONResponse | None:
+def progressive_exception_response(
+    exc: Exception, retry_after_seconds: int
+) -> JSONResponse | None:
     if isinstance(exc, ProgressiveSearchContractError):
         return error_response(409, exc.code, exc.message)
     if isinstance(exc, IdempotencyRequestInProgress):
@@ -77,7 +87,9 @@ def error_response(
     retry_after: int | None = None,
 ) -> JSONResponse:
     headers = {"Retry-After": str(retry_after)} if retry_after is not None else None
-    body = ProgressiveErrorResponse(error=ProgressiveErrorDetail(code=code, message=message))
+    body = ProgressiveErrorResponse(
+        error=ProgressiveErrorDetail(code=code, message=message)
+    )
     return JSONResponse(
         status_code=status_code,
         content=body.model_dump(mode="json"),

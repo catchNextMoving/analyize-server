@@ -4,7 +4,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 import app.main as main
-
 from app.clients.openai_client import OpenAIClient
 from app.clients.openai_metadata import OpenAIChartMetadataExtractor
 from app.clients.openai_search_intent import OpenAISearchIntentResolver
@@ -95,7 +94,9 @@ def test_openai_client_translates_timeout_but_not_programming_error() -> None:
         bug_client.create_response(timeout_seconds=20, model="test")
 
 
-def test_metadata_provider_timeout_falls_back_but_programming_error_propagates() -> None:
+def test_metadata_provider_timeout_falls_back_but_programming_error_propagates() -> (
+    None
+):
     class TimeoutExtractor(OpenAIChartMetadataExtractor):
         def _request_metadata(self, image_bytes, image_filename):
             raise ProviderTimeout("provider timeout")
@@ -104,7 +105,9 @@ def test_metadata_provider_timeout_falls_back_but_programming_error_propagates()
         def _request_metadata(self, image_bytes, image_filename):
             raise RuntimeError("programming bug")
 
-    request = AnalysisSearchRequest.model_validate({"request_id": "req-openai-metadata"})
+    request = AnalysisSearchRequest.model_validate(
+        {"request_id": "req-openai-metadata"}
+    )
     fallback = TimeoutExtractor(api_key="test", model="test").extract(
         request,
         image_bytes=b"image",
@@ -130,13 +133,16 @@ def test_intent_provider_timeout_falls_back_but_programming_error_propagates() -
     request = AnalysisSearchRequest.model_validate(
         {"request_id": "req-openai-intent", "prompt_text": "find a similar chart"}
     )
-    metadata = ExtractedChartMetadata(symbol=None, interval=None, date_range=None, warnings=[])
+    metadata = ExtractedChartMetadata(
+        symbol=None, interval=None, date_range=None, warnings=[]
+    )
 
     fallback = TimeoutResolver(api_key="test", model="test").resolve(request, metadata)
 
     assert fallback.warnings[-1].code == "search_intent_interpretation_failed"
     with pytest.raises(RuntimeError, match="programming bug"):
         BrokenResolver(api_key="test", model="test").resolve(request, metadata)
+
 
 def test_analysis_service_shares_one_openai_client_across_adapters() -> None:
     shared_client = OpenAIClient(
@@ -153,8 +159,8 @@ def test_analysis_service_shares_one_openai_client_across_adapters() -> None:
         openai_client=shared_client,
     )
 
-    assert service.metadata_extractor.client is shared_client
-    assert service.search_intent_resolver.client is shared_client
+    assert service.request_resolver.metadata_extractor.client is shared_client
+    assert service.request_resolver.search_intent_resolver.client is shared_client
 
 
 def test_create_app_builds_analysis_service_once(monkeypatch) -> None:
@@ -168,9 +174,7 @@ def test_create_app_builds_analysis_service_once(monkeypatch) -> None:
         openai_client=None,
         postgres_connection_factory=None,
     ):
-        calls.append(
-            (resolved_settings, openai_client, postgres_connection_factory)
-        )
+        calls.append((resolved_settings, openai_client, postgres_connection_factory))
         return service
 
     monkeypatch.setattr(main, "get_settings", lambda: settings)

@@ -14,7 +14,6 @@ from app.features.shape_normalization import (
     normalize_feature_price_levels,
 )
 
-
 _SAMPLES_PER_TARGET_CANDLE = 3
 _LOCAL_BODY_SAMPLE_HALF_WIDTH_MULTIPLIER = 1.5
 _LOCAL_BODY_SLOT_HALF_WIDTH_RATIO = 0.9

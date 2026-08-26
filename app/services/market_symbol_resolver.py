@@ -41,7 +41,9 @@ class MarketSymbolResolver:
         if exact_matches:
             return _resolved_from_market_symbol(
                 requested_symbol=normalized_symbol,
-                market_symbol=_choose_best_match(exact_matches, market_type_hint, exchange_hint),
+                market_symbol=_choose_best_match(
+                    exact_matches, market_type_hint, exchange_hint
+                ),
                 is_inferred=False,
             )
 
@@ -64,13 +66,21 @@ def _choose_best_match(
     exchange_hint: str | None,
 ) -> MarketSymbol:
     normalized_market_type_hint = market_type_hint.upper() if market_type_hint else None
-    normalized_exchange_hint = _normalize_exchange(exchange_hint) if exchange_hint else None
+    normalized_exchange_hint = (
+        _normalize_exchange(exchange_hint) if exchange_hint else None
+    )
 
     return sorted(
         matches,
         key=lambda match: (
-            0 if normalized_market_type_hint and (match.market_type or "").upper() == normalized_market_type_hint else 1,
-            0 if normalized_exchange_hint and _normalize_exchange(match.exchange) == normalized_exchange_hint else 1,
+            0
+            if normalized_market_type_hint
+            and (match.market_type or "").upper() == normalized_market_type_hint
+            else 1,
+            0
+            if normalized_exchange_hint
+            and _normalize_exchange(match.exchange) == normalized_exchange_hint
+            else 1,
             quote_asset_rank(match.quote_asset or _infer_quote_asset(match.symbol)),
             market_type_rank(match.market_type),
             match.symbol,
@@ -104,7 +114,9 @@ def _resolved_from_market_symbol(
         instrument_type=instrument_type_for_market_type(market_type) or "unknown",
         data_provider=exchange.lower() if exchange else None,
         listing_id=(
-            listing_id_for_market(exchange=exchange, market_type=market_type, symbol=symbol)
+            listing_id_for_market(
+                exchange=exchange, market_type=market_type, symbol=symbol
+            )
             if exchange and market_type
             else None
         ),
@@ -122,7 +134,7 @@ def _fallback_from_symbol(
     exchange = _normalize_exchange(exchange_hint)
     if exchange is None and inferred_market_type is not None:
         exchange = "BINANCE"
-    market_type = (market_type_hint or inferred_market_type)
+    market_type = market_type_hint or inferred_market_type
     market_type = market_type.upper() if market_type else None
     asset_class = _asset_class(exchange, symbol)
     return ResolvedMarketSymbol(
@@ -136,7 +148,9 @@ def _fallback_from_symbol(
         instrument_type=instrument_type_for_market_type(market_type) or "unknown",
         data_provider=exchange.lower() if exchange else None,
         listing_id=(
-            listing_id_for_market(exchange=exchange, market_type=market_type, symbol=symbol)
+            listing_id_for_market(
+                exchange=exchange, market_type=market_type, symbol=symbol
+            )
             if asset_class == "crypto" and exchange and market_type
             else None
         ),
@@ -144,7 +158,14 @@ def _fallback_from_symbol(
 
 
 def _asset_class(exchange: str | None, symbol: str) -> str:
-    if exchange and _normalize_exchange(exchange) in {"BINANCE", "BYBIT", "OKX", "UPBIT", "BITHUMB", "COINBASE"}:
+    if exchange and _normalize_exchange(exchange) in {
+        "BINANCE",
+        "BYBIT",
+        "OKX",
+        "UPBIT",
+        "BITHUMB",
+        "COINBASE",
+    }:
         return "crypto"
     if _infer_quote_asset(symbol):
         return "crypto"
@@ -173,8 +194,6 @@ def _infer_quote_asset(symbol: str) -> str | None:
         if normalized.endswith(quote_asset) and len(normalized) > len(quote_asset):
             return quote_asset
     return None
-
-
 
 
 def _normalize_symbol(symbol: str) -> str:

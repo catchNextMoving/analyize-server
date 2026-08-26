@@ -9,7 +9,6 @@ from app.features.candle_masks import (
 )
 from app.features.chart_region import ChartRegionDetection, detect_chart_region
 
-
 _INDICATOR_BAND_HEIGHT_RATIO = 0.07
 _MIN_CANDLE_MASK_DENSITY_RATIO = 0.0005
 
@@ -82,9 +81,7 @@ def prepare_color_candle_detection(
 def has_sufficient_candle_mask(cv2, detection: ColorCandleDetection) -> bool:
     minimum_pixels = max(
         16,
-        detection.crop_width
-        * detection.crop_height
-        * _MIN_CANDLE_MASK_DENSITY_RATIO,
+        detection.crop_width * detection.crop_height * _MIN_CANDLE_MASK_DENSITY_RATIO,
     )
     return cv2.countNonZero(detection.candle_mask) >= minimum_pixels
 

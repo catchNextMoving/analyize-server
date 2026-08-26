@@ -6,7 +6,6 @@ from typing import Sequence
 from app.domain.models import Candle
 from app.features.candle_window import resample_series
 
-
 _SIGNIFICANT_WICK_MIN_RATIO = 0.65
 _SIGNIFICANT_WICK_BASELINE_MARGIN = 0.20
 _SIGNIFICANT_WICK_CHANNEL_MARGIN = 0.20

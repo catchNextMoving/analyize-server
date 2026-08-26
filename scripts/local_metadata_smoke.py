@@ -6,7 +6,9 @@ from app.features.chart_metadata_ocr import extract_local_chart_metadata
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Smoke-test local OpenCV/OCR chart metadata extraction.")
+    parser = argparse.ArgumentParser(
+        description="Smoke-test local OpenCV/OCR chart metadata extraction."
+    )
     parser.add_argument("image_path")
     parser.add_argument("--timezone", default="Asia/Seoul")
     parser.add_argument("--debug-dir", default=".tmp/local_metadata_debug")

@@ -8,11 +8,10 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.clients.openai_client import OpenAIClient
 from app.domain.enums import CandleInterval, WarningCode
-from app.external_io import ProviderError, ProviderInvalidResponse
 from app.domain.listings import normalize_product_form
+from app.external_io import ProviderError, ProviderInvalidResponse
 from app.features.chart_metadata import ChartMetadataExtractor, ExtractedChartMetadata
 from app.schemas.analysis import AnalysisSearchRequest, DateRange, WarningMessage
-
 
 logger = logging.getLogger(__name__)
 
@@ -127,7 +126,10 @@ class OpenAIChartMetadataExtractor(ChartMetadataExtractor):
 
         parsed = _metadata_from_payload(payload, default_timezone=self.default_timezone)
         warnings = [*fallback.warnings, *parsed.warnings]
-        low_confidence = parsed.confidence is not None and parsed.confidence < self.confidence_threshold
+        low_confidence = (
+            parsed.confidence is not None
+            and parsed.confidence < self.confidence_threshold
+        )
         if low_confidence:
             warnings.append(
                 WarningMessage(
@@ -144,8 +146,14 @@ class OpenAIChartMetadataExtractor(ChartMetadataExtractor):
             )
         uncertain_fields = _normalize_uncertain_fields(parsed.uncertain_fields)
         warnings.extend(_uncertain_field_warnings(uncertain_fields))
-        parsed_symbol = None if low_confidence or "symbol" in uncertain_fields else parsed.symbol
-        parsed_interval = None if low_confidence or "interval" in uncertain_fields else parsed.interval
+        parsed_symbol = (
+            None if low_confidence or "symbol" in uncertain_fields else parsed.symbol
+        )
+        parsed_interval = (
+            None
+            if low_confidence or "interval" in uncertain_fields
+            else parsed.interval
+        )
         parsed_date_range = (
             None
             if low_confidence or _date_range_is_uncertain(uncertain_fields)
@@ -170,7 +178,9 @@ class OpenAIChartMetadataExtractor(ChartMetadataExtractor):
             date_range_inference_reason=parsed.date_range_inference_reason,
         )
 
-    def _request_metadata(self, image_bytes: bytes, image_filename: str | None) -> dict[str, Any]:
+    def _request_metadata(
+        self, image_bytes: bytes, image_filename: str | None
+    ) -> dict[str, Any]:
         response = self.client.create_response(
             timeout_seconds=self.timeout_seconds,
             model=self.model,
@@ -241,14 +251,18 @@ def _metadata_from_payload(
         instrument_name=_normalize_optional_string(payload.get("instrument_name")),
         asset_class=_normalize_optional_string(payload.get("asset_class")),
         instrument_type=_normalize_optional_string(payload.get("instrument_type")),
-        product_form=normalize_product_form(_normalize_optional_string(payload.get("product_form"))),
+        product_form=normalize_product_form(
+            _normalize_optional_string(payload.get("product_form"))
+        ),
         exchange=_normalize_optional_string(payload.get("exchange")),
         chart_type=_normalize_optional_string(payload.get("chart_type")),
         confidence=_normalize_confidence(payload.get("confidence")),
         uncertain_fields=tuple(str(field) for field in uncertain_fields),
         visible_time_ticks=tuple(str(tick) for tick in visible_time_ticks),
         date_range_is_inferred=bool(payload.get("date_range_is_inferred")),
-        date_range_inference_reason=_normalize_optional_string(payload.get("date_range_inference_reason")),
+        date_range_inference_reason=_normalize_optional_string(
+            payload.get("date_range_inference_reason")
+        ),
     )
 
 
@@ -263,7 +277,10 @@ def _normalize_uncertain_fields(fields: tuple[str, ...]) -> set[str]:
 
 
 def _date_range_is_uncertain(fields: set[str]) -> bool:
-    return any(field in fields for field in ("date_range", "visible_start_time", "visible_end_time"))
+    return any(
+        field in fields
+        for field in ("date_range", "visible_start_time", "visible_end_time")
+    )
 
 
 def _uncertain_field_warnings(fields: set[str]) -> list[WarningMessage]:
@@ -272,7 +289,8 @@ def _uncertain_field_warnings(fields: set[str]) -> list[WarningMessage]:
     return [
         WarningMessage(
             code=WarningCode.MISSING_CHART_METADATA,
-            message="metadata extractor marked fields as uncertain: " + ", ".join(sorted(fields)),
+            message="metadata extractor marked fields as uncertain: "
+            + ", ".join(sorted(fields)),
         )
     ]
 
@@ -286,7 +304,16 @@ def _metadata_schema() -> dict[str, Any]:
             "symbol": {"type": ["string", "null"]},
             "asset_class": {
                 "type": ["string", "null"],
-                "enum": ["crypto", "stock", "etf", "index", "commodity", "forex", "unknown", None],
+                "enum": [
+                    "crypto",
+                    "stock",
+                    "etf",
+                    "index",
+                    "commodity",
+                    "forex",
+                    "unknown",
+                    None,
+                ],
             },
             "instrument_type": {"type": ["string", "null"]},
             "product_form": {
@@ -399,7 +426,11 @@ def _data_url(image_bytes: bytes, image_filename: str | None) -> str:
 
 def _mime_type(image_bytes: bytes, image_filename: str | None) -> str:
     filename = (image_filename or "").lower()
-    if filename.endswith(".jpg") or filename.endswith(".jpeg") or image_bytes.startswith(b"\xff\xd8"):
+    if (
+        filename.endswith(".jpg")
+        or filename.endswith(".jpeg")
+        or image_bytes.startswith(b"\xff\xd8")
+    ):
         return "image/jpeg"
     if filename.endswith(".webp"):
         return "image/webp"

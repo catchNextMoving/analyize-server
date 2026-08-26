@@ -368,10 +368,11 @@ The fourth Phase 5 batch validates scope earlier, centralizes shared policy mapp
 
 - Integrated search and progressive `/input-pattern` validate required scope after metadata, intent, and catalog resolution but before market-candle reads or image-feature extraction. Metadata interpretation remains before this check because image, prompt, filename, and catalog evidence can supply required scope values.
 - [SearchRequestResolver](../../../app/services/search_request_resolver.py) owns metadata extraction, intent application, request validation, and market-symbol resolution.
-- [QueryPreparationService](../../../app/services/query_preparation.py) owns DB/image query-source selection, coverage evaluation, fallback, and tail-patch preparation.
+- [QueryPreparationService](../../../app/services/query_preparation.py) is the façade that coordinates source resolution and feature assembly.
+- [QuerySourceResolver](../../../app/services/query_source_resolver.py) owns DB/image query-source selection, coverage evaluation, fallback, and tail-patch source preparation. [QueryFeatureAssembler](../../../app/services/query_feature_assembler.py) owns fixed-window feature construction, hybrid-tail alignment, confidence calculation, and frontend price-level projection.
 - [SearchExecutionService](../../../app/services/search_execution.py) continues to own candidate lookup and reranking, while [SearchResponseMapper](../../../app/services/search_response_mapper.py) owns external response construction.
 - [search_options.py](../../../app/services/search_options.py) uses one integrated/progressive `SearchOptions` builder and shared scope rules. [market_policy.py](../../../app/domain/market_policy.py) is the single source for quote-asset and market-type priority; interval duration remains centralized in `domain/intervals.py`.
-- `AnalysisService` is now a thin flow coordinator. Tests for image fallback and tail preparation target `QueryPreparationService` directly, so the temporary private compatibility delegates have been removed.
+- `AnalysisService` is now a thin flow coordinator. Source-resolution and feature-assembly behaviors are tested against their owning components, while `QueryPreparationService` retains a focused façade-coordination test. The temporary private compatibility delegates have been removed.
 
 - Service-split/policy/API focused verification: `97 passed`
 - Full suite after this batch: `275 passed, 1 skipped`
@@ -449,7 +450,7 @@ Automated tests made no paid OpenAI calls; provider paths use fakes/mocks. Envir
 
 - Complete: continue through deterministic ranked feature pages until the valid `top_k * 10` candidate target is filled or exhausted after incomplete candle windows are excluded.
 - Complete: convert invalid source and candidate DB candle rows into typed `RepositoryInvalidResponse` failures so expected external-data defects do not become raw HTTP 500 errors.
-- Complete: remove the two `AnalysisService` private compatibility delegates and target `QueryPreparationService` directly in component tests.
+- Complete: remove the two `AnalysisService` private compatibility delegates, split source resolution from feature assembly, and target each owning component directly in focused tests.
 - Complete: synchronize backend integration, implementation status, handoff, API, pipeline, progressive, operations, and environment-reference documents with the refactored codebase.
 
 ### Phase 4-A low-priority follow-up complete

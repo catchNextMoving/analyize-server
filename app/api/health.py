@@ -47,9 +47,7 @@ async def readiness_check(
             redis_status = "unreachable"
 
     readiness_status = (
-        "failed"
-        if "unreachable" in {database_status, redis_status}
-        else "ok"
+        "failed" if "unreachable" in {database_status, redis_status} else "ok"
     )
     if readiness_status == "failed":
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE

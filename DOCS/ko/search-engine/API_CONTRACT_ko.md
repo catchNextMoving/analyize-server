@@ -303,7 +303,7 @@ Spring과 프론트엔드는 MVP 연동에서 위 필드명과 의미를 고정 
 
 이 예시의 `featureVector` 배열은 축약했다. 실제 길이는 정확히 `windowSize * 4`이며 window size 48이면 192개 값이다. Request/response validation이 이 차원을 강제한다.
 
-`input_pattern.points`는 검색과 동일한 query source에서 만든 프론트 표시용 데이터다. 순수 DB source는 authoritative OHLCV의 log close를 resample하고, 꼬리의 절대 log-price 확장이 보이는 몸통 가격 범위에서 충분히 클 때만 표시 선에 포함한다. 몸통 가격 범위가 0이면 실제 꼬리가 모두 `0.5`로 사라지지 않도록 전체 OHLC high/low 범위를 정규화 span으로 사용한다. 여러 원본 candle이 같은 표시 bin으로 축소되면 순회 순서가 아니라 정규화한 절대 확장이 가장 큰 꼬리를 선택한다. Hybrid source는 DB가 담당하는 앞 구간에는 이 authoritative 정책을 적용하고 이미지에서 보강한 tail 구간에만 비율 기반 꼬리 승격을 허용한다. 이미지 fallback source는 4채널 candle feature를 투영한다. 비율 기반 image point에서는 지배적인 윗꼬리나 아랫꼬리가 있으면 위쪽 또는 아래쪽 여백을 확보하고 그 극값을 `1.0` 또는 `0.0`으로 포함한다. 약한 비율 후보는 승격하지 않고 같은 실제 꼬리가 인접 bin에 걸쳐 검출되면 가장 강한 bin 하나로 합친다. `/searches/results`에서 `search_context`는 필수이며, 검색엔진 서버는 body와 wick 채널을 포함한 전체 `featureVector`를 사용한다. Spring은 `/input-pattern`이 반환한 `effective_search_options`를 `search_options`로 그대로 전달한다. V2 계약은 canonical options hash 불일치를 HTTP 409 `SEARCH_OPTIONS_MISMATCH`, feature/context version 불일치를 각각 HTTP 409 `FEATURE_VERSION_MISMATCH`, `CONTEXT_SCHEMA_VERSION_MISMATCH`로 반환한다.
+`input_pattern.points`는 검색과 동일한 query source에서 만든 프론트 표시용 데이터다. 순수 DB source는 authoritative OHLCV의 log close를 resample하고, 꼬리의 절대 log-price 확장이 보이는 몸통 가격 범위에서 충분히 클 때만 표시 선에 포함한다. 몸통 가격 범위가 0이면 실제 꼬리가 모두 `0.5`로 사라지지 않도록 전체 OHLC high/low 범위를 정규화 span으로 사용한다. 여러 원본 candle이 같은 표시 bin으로 축소되면 순회 순서가 아니라 정규화한 절대 확장이 가장 큰 꼬리를 선택한다. Hybrid source는 DB가 담당하는 앞 구간에는 이 authoritative 정책을 적용하고 이미지에서 보강한 tail 구간에만 비율 기반 꼬리 승격을 허용한다. 이미지 fallback source는 4채널 candle feature를 투영한다. 비율 기반 image point에서는 지배적인 윗꼬리나 아랫꼬리가 있으면 위쪽 또는 아래쪽 여백을 확보하고 그 극값을 `1.0` 또는 `0.0`으로 포함한다. 약한 비율 후보는 승격하지 않고 같은 실제 꼬리가 인접 bin에 걸쳐 검출되면 가장 강한 bin 하나로 합친다. `/searches/results`에서 `search_context`는 필수이며, 검색엔진 서버는 body와 wick 채널을 포함한 전체 `featureVector`를 사용한다. Spring은 `/input-pattern`이 반환한 `effective_search_options`를 `search_options`로 그대로 전달한다. 하나의 typed progressive-contract validator가 request/context 불변식을 모두 판정하고 HTTP와 domain 계층은 그 결과를 각 응답 형식으로 변환만 한다. V2 계약은 canonical options hash 불일치를 HTTP 409 `SEARCH_OPTIONS_MISMATCH`, feature/context version 불일치를 각각 HTTP 409 `FEATURE_VERSION_MISMATCH`, `CONTEXT_SCHEMA_VERSION_MISMATCH`로 반환한다.
 
 `input_pattern.extractionMethod`는 프론트 표시용 데이터 출처다. 새 클라이언트는 이 값을 사용해 DB 원본, DB 원본과 image tail의 혼합, 이미지 fallback 중 어느 경로인지 표시한다. `input_pattern.extractionConfidence`는 최종 패턴 자체의 신뢰도다. 순수 authoritative DB 패턴은 `1.0`, hybrid 패턴은 DB 구간과 이미지 품질을 candle 수로 가중한 값, 일반 image fallback은 image shape 품질 점수를 사용한다. Metadata OCR 신뢰도는 `input_pattern.sourceChart.confidence`에 별도로 남으며 DB에서 성공적으로 복원한 패턴 신뢰도를 낮추지 않는다. 기존 내부 검색 계약인 `search_context.querySource`는 그대로 유지한다.
 
@@ -505,11 +505,7 @@ price_shape, candle_shape, wick, volume_pattern, volatility는 현재 MVP 공식
 OpenCV image extraction:
 
 ```text
-현재 extraction은 OpenCV 기반 local fallback으로 동작한다.
-chart 영역 자동 탐지, 캔들 색상 후보 자동 탐지, 지표선/오버레이 제거, fixed_window feature point 추출을 수행한다.
-포인트가 전혀 없으면 image_candle_extraction_failed warning과 함께 not_found로 종료한다.
-품질이 낮지만 일부 포인트가 있으면 warning을 포함해 반환할 수 있다.
-운영용으로는 거래소별 UI 대응, 사용자별 상승/하락 색상 반전 설정, 밝은 테마, 흑백 candle, volume 영역 추출 여부 결정이 남아 있다.
+현재 extraction은 OpenCV 기반 local fallback으로 chart 영역, candle 색상 근거, overlay와 fixed-window feature point를 검출하며 단일 fixture가 아니라 여러 실제 이미지·합성 회귀 테스트로 검증한다. 사용할 수 있는 shape point를 만들지 못하면 `needs_clarification`, `missing_fields=["image"]`, `image_candle_extraction_failed`를 반환한다. 품질이 낮은 point도 `low_image_quality`와 같은 clarification 상태를 반환하며 후보 검색에 전달하지 않는다. normalized pixel에서 절대 OHLC candle을 조작하지 않는다. 운영 보강 항목은 추가 거래소 UI, 사용자별 색상 반전, light/monochrome theme과 volume 영역 정책이다.
 ```
 
 실제 DB 품질 테스트:

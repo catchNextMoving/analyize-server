@@ -60,9 +60,15 @@ class ChartMetadataExtractor:
         )
         warnings = _image_quality_warnings(image_bytes)
         return ExtractedChartMetadata(
-            symbol=request.symbol or (source_chart.symbol if source_chart else None) or _extract_symbol(text_context),
-            interval=request.interval or (source_chart.interval if source_chart else None) or _extract_interval(text_context),
-            date_range=request.date_range or (source_chart.date_range if source_chart else None) or _extract_date_range(text_context),
+            symbol=request.symbol
+            or (source_chart.symbol if source_chart else None)
+            or _extract_symbol(text_context),
+            interval=request.interval
+            or (source_chart.interval if source_chart else None)
+            or _extract_interval(text_context),
+            date_range=request.date_range
+            or (source_chart.date_range if source_chart else None)
+            or _extract_date_range(text_context),
             warnings=warnings,
             instrument_name=source_chart.instrument_name if source_chart else None,
             asset_class=source_chart.asset_class if source_chart else None,
@@ -71,9 +77,13 @@ class ChartMetadataExtractor:
             exchange=source_chart.exchange if source_chart else None,
             chart_type=source_chart.chart_type if source_chart else None,
             confidence=source_chart.confidence if source_chart else None,
-            visible_time_ticks=tuple(source_chart.visible_time_ticks) if source_chart else (),
+            visible_time_ticks=tuple(source_chart.visible_time_ticks)
+            if source_chart
+            else (),
             candle_count_hint=None,
-            date_range_is_inferred=source_chart.date_range_is_inferred if source_chart else False,
+            date_range_is_inferred=source_chart.date_range_is_inferred
+            if source_chart
+            else False,
         )
 
 

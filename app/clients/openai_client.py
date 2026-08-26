@@ -49,7 +49,9 @@ class OpenAIClient:
             configured_client = client.with_options(timeout=timeout)
             return configured_client.responses.create(**kwargs)
         except SearchDeadlineExceeded as exc:
-            raise ProviderTimeout("OpenAI call exceeded the search time budget") from exc
+            raise ProviderTimeout(
+                "OpenAI call exceeded the search time budget"
+            ) from exc
         except ProviderError:
             raise
         except Exception as exc:
@@ -63,7 +65,9 @@ def _openai_factory() -> Callable[..., Any]:
     try:
         from openai import OpenAI
     except ImportError as exc:
-        raise ProviderUnavailable("openai package is required for OpenAI providers") from exc
+        raise ProviderUnavailable(
+            "openai package is required for OpenAI providers"
+        ) from exc
     return OpenAI
 
 

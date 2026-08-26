@@ -32,9 +32,10 @@ from app.domain.models import (
     DEFAULT_RESULT_LIMIT,
     FEATURE_VERSION,
     PER_CANDLE_FEATURE_COUNT,
-    ResultLimit,
     SUPPORTED_WINDOW_SIZES,
+    ResultLimit,
 )
+
 
 class ContractModel(BaseModel):
     model_config = ConfigDict(
@@ -223,7 +224,9 @@ class PatternPoint(ContractModel):
 
 
 class InputPattern(ContractModel):
-    asset_class: str = Field(serialization_alias="assetClass", validation_alias="assetClass")
+    asset_class: str = Field(
+        serialization_alias="assetClass", validation_alias="assetClass"
+    )
     market: str
     symbol: str | None = None
     exchange: str | None = None
@@ -243,7 +246,9 @@ class InputPattern(ContractModel):
         serialization_alias="dataProvider",
         validation_alias="dataProvider",
     )
-    point_count: int = Field(serialization_alias="pointCount", validation_alias="pointCount", ge=0)
+    point_count: int = Field(
+        serialization_alias="pointCount", validation_alias="pointCount", ge=0
+    )
     extraction_confidence: float | None = Field(
         default=None,
         serialization_alias="extractionConfidence",
@@ -265,8 +270,14 @@ class InputPattern(ContractModel):
 
 
 class SourceChart(ContractModel):
-    source_type: str = Field(default="image", serialization_alias="sourceType", validation_alias="sourceType")
-    asset_class: str = Field(default="unknown", serialization_alias="assetClass", validation_alias="assetClass")
+    source_type: str = Field(
+        default="image", serialization_alias="sourceType", validation_alias="sourceType"
+    )
+    asset_class: str = Field(
+        default="unknown",
+        serialization_alias="assetClass",
+        validation_alias="assetClass",
+    )
     instrument_name: str | None = Field(
         default=None,
         serialization_alias="instrumentName",
@@ -328,13 +339,27 @@ class SearchContext(ContractModel):
         serialization_alias="productForm",
         validation_alias="productForm",
     )
-    range_start: datetime | None = Field(default=None, serialization_alias="rangeStart", validation_alias="rangeStart")
-    range_end: datetime | None = Field(default=None, serialization_alias="rangeEnd", validation_alias="rangeEnd")
-    query_source: QuerySourceType = Field(serialization_alias="querySource", validation_alias="querySource")
-    search_profile: SearchProfile = Field(serialization_alias="searchProfile", validation_alias="searchProfile")
-    window_size: int = Field(serialization_alias="windowSize", validation_alias="windowSize")
-    distance_metric: DistanceMetric = Field(serialization_alias="distanceMetric", validation_alias="distanceMetric")
-    feature_version: str = Field(serialization_alias="featureVersion", validation_alias="featureVersion")
+    range_start: datetime | None = Field(
+        default=None, serialization_alias="rangeStart", validation_alias="rangeStart"
+    )
+    range_end: datetime | None = Field(
+        default=None, serialization_alias="rangeEnd", validation_alias="rangeEnd"
+    )
+    query_source: QuerySourceType = Field(
+        serialization_alias="querySource", validation_alias="querySource"
+    )
+    search_profile: SearchProfile = Field(
+        serialization_alias="searchProfile", validation_alias="searchProfile"
+    )
+    window_size: int = Field(
+        serialization_alias="windowSize", validation_alias="windowSize"
+    )
+    distance_metric: DistanceMetric = Field(
+        serialization_alias="distanceMetric", validation_alias="distanceMetric"
+    )
+    feature_version: str = Field(
+        serialization_alias="featureVersion", validation_alias="featureVersion"
+    )
     context_schema_version: str | None = Field(
         default=None,
         serialization_alias="contextSchemaVersion",
@@ -345,7 +370,9 @@ class SearchContext(ContractModel):
         serialization_alias="effectiveSearchOptionsHash",
         validation_alias="effectiveSearchOptionsHash",
     )
-    feature_vector: list[float] = Field(serialization_alias="featureVector", validation_alias="featureVector")
+    feature_vector: list[float] = Field(
+        serialization_alias="featureVector", validation_alias="featureVector"
+    )
     source_chart: SourceChart | None = Field(
         default=None,
         serialization_alias="sourceChart",
@@ -375,10 +402,16 @@ class SearchContext(ContractModel):
 
 
 class CandidateListing(ContractModel):
-    listing_id: str = Field(serialization_alias="listingId", validation_alias="listingId")
+    listing_id: str = Field(
+        serialization_alias="listingId", validation_alias="listingId"
+    )
     symbol: str
-    display_name: str = Field(serialization_alias="displayName", validation_alias="displayName")
-    asset_class: str = Field(serialization_alias="assetClass", validation_alias="assetClass")
+    display_name: str = Field(
+        serialization_alias="displayName", validation_alias="displayName"
+    )
+    asset_class: str = Field(
+        serialization_alias="assetClass", validation_alias="assetClass"
+    )
     exchange: str | None = None
     market_type: str | None = Field(
         default=None,
@@ -403,9 +436,13 @@ class CandidateListing(ContractModel):
 
 
 class ChartTarget(ContractModel):
-    listing_id: str = Field(serialization_alias="listingId", validation_alias="listingId")
+    listing_id: str = Field(
+        serialization_alias="listingId", validation_alias="listingId"
+    )
     timeframe: str
-    start_time: int = Field(serialization_alias="startTime", validation_alias="startTime")
+    start_time: int = Field(
+        serialization_alias="startTime", validation_alias="startTime"
+    )
     end_time: int = Field(serialization_alias="endTime", validation_alias="endTime")
     highlight_start_time: int = Field(
         serialization_alias="highlightStartTime",
@@ -418,24 +455,35 @@ class ChartTarget(ContractModel):
 
 
 class ResultTimeWindow(ContractModel):
-    start_time: int = Field(serialization_alias="startTime", validation_alias="startTime")
+    start_time: int = Field(
+        serialization_alias="startTime", validation_alias="startTime"
+    )
     end_time: int = Field(serialization_alias="endTime", validation_alias="endTime")
 
 
 class ProgressiveSearchResult(ContractModel):
     rank: int = Field(ge=1)
-    similarity_score: float = Field(serialization_alias="similarityScore", validation_alias="similarityScore", ge=0, le=1)
+    similarity_score: float = Field(
+        serialization_alias="similarityScore",
+        validation_alias="similarityScore",
+        ge=0,
+        le=1,
+    )
     candidate_listing: CandidateListing = Field(
         serialization_alias="candidateListing",
         validation_alias="candidateListing",
     )
-    chart_target: ChartTarget = Field(serialization_alias="chartTarget", validation_alias="chartTarget")
+    chart_target: ChartTarget = Field(
+        serialization_alias="chartTarget", validation_alias="chartTarget"
+    )
     window: ResultTimeWindow
 
 
 class ResultSet(ContractModel):
     status: ResultSetStatus
-    result_count: int = Field(serialization_alias="resultCount", validation_alias="resultCount", ge=0)
+    result_count: int = Field(
+        serialization_alias="resultCount", validation_alias="resultCount", ge=0
+    )
     chart_preview_limit: int = Field(
         default=4,
         serialization_alias="chartPreviewLimit",

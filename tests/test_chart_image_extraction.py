@@ -4,16 +4,15 @@ from types import SimpleNamespace
 import pytest
 
 from app.domain.enums import CandleInterval
-from app.features.chart_image import ExtractedChartMetadata, ImageShapeExtractor
 from app.features import (
     candle_masks,
     chart_shape,
     image_candle_count,
     shape_sampling,
 )
+from app.features.chart_image import ExtractedChartMetadata, ImageShapeExtractor
 from app.features.chart_region import _price_volume_split_row, detect_chart_region
 from app.schemas.analysis import DateRange
-
 
 cv2 = pytest.importorskip("cv2")
 np = pytest.importorskip("numpy")
@@ -271,7 +270,7 @@ def test_physical_candle_count_prefers_repeated_center_spacing() -> None:
     )
 
     assert estimate is not None
-    assert estimate.source == "center_spacing"
+
     assert estimate.confidence >= 0.55
     assert 41 <= estimate.count <= 43
 
@@ -291,7 +290,7 @@ def test_sparse_body_runs_remain_low_confidence_width_fallback() -> None:
     )
 
     assert estimate is not None
-    assert estimate.source == "body_width_fallback"
+
     assert estimate.confidence < 0.5
     assert estimate.count == 129
 

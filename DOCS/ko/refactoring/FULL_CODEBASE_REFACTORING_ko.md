@@ -368,10 +368,11 @@
 
 - integrated 검색과 progressive `/input-pattern`은 metadata, intent, catalog 해석 직후이면서 market candle 조회와 이미지 feature 추출 전 필수 scope를 검증한다. 이미지·prompt·파일명·catalog가 필수 scope 값을 채울 수 있으므로 metadata 해석 자체는 이 검증보다 먼저 유지한다.
 - [SearchRequestResolver](../../../app/services/search_request_resolver.py)가 metadata 추출, intent 반영, 요청 검증과 market symbol 해석을 담당한다.
-- [QueryPreparationService](../../../app/services/query_preparation.py)가 DB/image query source 선택, coverage 판정, fallback과 tail patch 준비를 담당한다.
+- [QueryPreparationService](../../../app/services/query_preparation.py)는 source resolution과 feature assembly를 조정하는 façade다.
+- [QuerySourceResolver](../../../app/services/query_source_resolver.py)가 DB/image query source 선택, coverage 판정, fallback과 tail patch source 준비를 담당한다. [QueryFeatureAssembler](../../../app/services/query_feature_assembler.py)는 fixed-window feature 생성, hybrid tail 정렬, confidence 계산과 frontend price-level projection을 담당한다.
 - [SearchExecutionService](../../../app/services/search_execution.py)는 후보 조회와 reranking을 계속 담당하고, [SearchResponseMapper](../../../app/services/search_response_mapper.py)가 외부 응답 조립을 담당한다.
 - [search_options.py](../../../app/services/search_options.py)는 integrated/progressive가 하나의 `SearchOptions` builder와 scope 규칙을 공유하게 한다. [market_policy.py](../../../app/domain/market_policy.py)는 quote asset 및 market type 우선순위의 단일 출처이며 interval duration은 계속 `domain/intervals.py`에 중앙화되어 있다.
-- `AnalysisService`는 얇은 흐름 coordinator가 됐다. 이미지 fallback/tail 준비 테스트는 `QueryPreparationService`를 직접 대상으로 하며 임시 private 호환 위임 메서드는 제거했다.
+- `AnalysisService`는 얇은 흐름 coordinator가 됐다. Source resolution과 feature assembly 동작은 각 책임 component를 직접 테스트하고, `QueryPreparationService`에는 façade 조정에 집중한 테스트만 둔다. 임시 private 호환 위임 메서드는 제거했다.
 
 - 서비스 분리/정책/API 집중 검증: `97 passed`
 - 이번 묶음 이후 전체 suite: `275 passed, 1 skipped`
@@ -449,7 +450,7 @@
 
 - 완료: 불완전한 candle window를 제외한 뒤 유효한 `top_k * 10` 후보 목표값을 채우거나 소진될 때까지 결정적인 ranking feature page를 계속 조회한다.
 - 완료: 잘못된 source·candidate DB candle row를 typed `RepositoryInvalidResponse`로 변환해 예상 가능한 외부 데이터 결함이 raw HTTP 500이 되지 않게 한다.
-- 완료: `AnalysisService` private 호환 delegation 두 개를 제거하고 component 테스트가 `QueryPreparationService`를 직접 대상으로 하게 한다.
+- 완료: `AnalysisService` private 호환 delegation 두 개를 제거하고 source resolution과 feature assembly를 분리하며 각 책임 component를 집중 테스트 대상으로 삼는다.
 - 완료: backend integration, 구현 상태, handoff, API, pipeline, progressive, 운영, 환경변수 기준 문서를 리팩토링된 코드와 동기화한다.
 
 ### 4-A 낮은 우선순위 후속 완료

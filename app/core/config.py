@@ -8,7 +8,6 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from dotenv import dotenv_values
 
-
 SEARCH_OPERATION_SLA_SECONDS = 60
 MAX_SOURCE_CANDLES = 3000
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
@@ -77,8 +76,12 @@ class Settings:
         object.__setattr__(self, "app_env", _normalize_app_env(self.app_env))
         object.__setattr__(self, "api_prefix", self.api_prefix.strip())
         object.__setattr__(self, "database_url", _optional_text(self.database_url))
-        object.__setattr__(self, "database_username", _optional_text(self.database_username))
-        object.__setattr__(self, "database_password", _optional_text(self.database_password))
+        object.__setattr__(
+            self, "database_username", _optional_text(self.database_username)
+        )
+        object.__setattr__(
+            self, "database_password", _optional_text(self.database_password)
+        )
         object.__setattr__(
             self,
             "search_idempotency_redis_host",
@@ -90,8 +93,12 @@ class Settings:
             _optional_text(self.search_idempotency_redis_password),
         )
         object.__setattr__(self, "openai_api_key", _optional_text(self.openai_api_key))
-        object.__setattr__(self, "openai_metadata_model", self.openai_metadata_model.strip())
-        object.__setattr__(self, "openai_intent_model", self.openai_intent_model.strip())
+        object.__setattr__(
+            self, "openai_metadata_model", self.openai_metadata_model.strip()
+        )
+        object.__setattr__(
+            self, "openai_intent_model", self.openai_intent_model.strip()
+        )
         object.__setattr__(
             self,
             "search_idempotency_redis_key_prefix",
@@ -156,7 +163,10 @@ class Settings:
                 "SEARCH_DATABASE_URL or DATABASE_URL is required when "
                 "SEARCH_REPOSITORY_BACKEND=auto in production"
             )
-        if self.search_idempotency_redis_host and not self.search_idempotency_redis_key_prefix:
+        if (
+            self.search_idempotency_redis_host
+            and not self.search_idempotency_redis_key_prefix
+        ):
             raise ValueError(
                 "SEARCH_IDEMPOTENCY_REDIS_KEY_PREFIX must not be empty when Redis is configured"
             )
@@ -165,7 +175,9 @@ class Settings:
                 "SEARCH_IDEMPOTENCY_REDIS_HOST is required when SEARCH_IDEMPOTENCY_REQUIRED=true"
             )
         if self.metadata_extractor_backend == "openai" and not self.openai_api_key:
-            raise ValueError("OPENAI_API_KEY is required when METADATA_EXTRACTOR_BACKEND=openai")
+            raise ValueError(
+                "OPENAI_API_KEY is required when METADATA_EXTRACTOR_BACKEND=openai"
+            )
         if self.search_intent_resolver_backend == "openai" and not self.openai_api_key:
             raise ValueError(
                 "OPENAI_API_KEY is required when SEARCH_INTENT_RESOLVER_BACKEND=openai"
@@ -177,8 +189,13 @@ class Settings:
             raise ValueError(
                 "OPENAI_METADATA_MODEL must not be empty for the active metadata backend"
             )
-        if self.search_intent_resolver_backend == "openai" and not self.openai_intent_model.strip():
-            raise ValueError("OPENAI_INTENT_MODEL must not be empty for the active intent backend")
+        if (
+            self.search_intent_resolver_backend == "openai"
+            and not self.openai_intent_model.strip()
+        ):
+            raise ValueError(
+                "OPENAI_INTENT_MODEL must not be empty for the active intent backend"
+            )
 
         try:
             ZoneInfo(self.openai_metadata_timezone)
@@ -349,8 +366,9 @@ def _require_int_between(name: str, value: int, minimum: int, maximum: int) -> N
         raise ValueError(f"{name} must be between {minimum} and {maximum}")
 
 
-
-def _require_finite_range(name: str, value: float, minimum: float, maximum: float) -> None:
+def _require_finite_range(
+    name: str, value: float, minimum: float, maximum: float
+) -> None:
     if not isfinite(value):
         raise ValueError(f"{name} must be finite")
     if value < minimum:
@@ -437,7 +455,7 @@ def get_settings() -> Settings:
             "DATABASE_CONNECT_TIMEOUT_SECONDS",
             "5",
             min_value=1,
-            max_value=SEARCH_OPERATION_SLA_SECONDS - 1
+            max_value=SEARCH_OPERATION_SLA_SECONDS - 1,
         ),
         database_statement_timeout_seconds=_int_env(
             "DATABASE_STATEMENT_TIMEOUT_SECONDS",
@@ -466,7 +484,7 @@ def get_settings() -> Settings:
             "DATABASE_MAX_SOURCE_CANDLES",
             str(MAX_SOURCE_CANDLES),
             min_value=144,
-            max_value=MAX_SOURCE_CANDLES
+            max_value=MAX_SOURCE_CANDLES,
         ),
         search_max_image_bytes=_int_env(
             "SEARCH_MAX_IMAGE_BYTES",
@@ -493,7 +511,9 @@ def get_settings() -> Settings:
             min_value=1,
             max_value=65535,
         ),
-        search_idempotency_redis_password=_optional_env("SEARCH_IDEMPOTENCY_REDIS_PASSWORD"),
+        search_idempotency_redis_password=_optional_env(
+            "SEARCH_IDEMPOTENCY_REDIS_PASSWORD"
+        ),
         search_idempotency_redis_database=_int_env(
             "SEARCH_IDEMPOTENCY_REDIS_DATABASE", "0", min_value=0
         ),
@@ -522,11 +542,15 @@ def get_settings() -> Settings:
             "SEARCH_IDEMPOTENCY_RETRY_AFTER_SECONDS", "5", min_value=1
         ),
         search_idempotency_required=_bool_env("SEARCH_IDEMPOTENCY_REQUIRED", "false"),
-        progressive_response_v2_enabled=_bool_env("PROGRESSIVE_RESPONSE_V2_ENABLED", "false"),
+        progressive_response_v2_enabled=_bool_env(
+            "PROGRESSIVE_RESPONSE_V2_ENABLED", "false"
+        ),
         search_repository_backend=_env("SEARCH_REPOSITORY_BACKEND", "auto"),
         search_max_concurrency=search_max_concurrency,
         metadata_extractor_backend=_env("METADATA_EXTRACTOR_BACKEND", "local_ocr"),
-        search_intent_resolver_backend=_env("SEARCH_INTENT_RESOLVER_BACKEND", "heuristic"),
+        search_intent_resolver_backend=_env(
+            "SEARCH_INTENT_RESOLVER_BACKEND", "heuristic"
+        ),
         openai_api_key=_optional_env("OPENAI_API_KEY"),
         openai_metadata_model=metadata_model,
         openai_intent_model=_env("OPENAI_INTENT_MODEL", metadata_model),
@@ -540,7 +564,9 @@ def get_settings() -> Settings:
         db_min_coverage_ratio=_float_env(
             "DB_MIN_COVERAGE_RATIO", "0.7", min_value=0.0, max_value=1.0
         ),
-        db_start_tolerance_intervals=_int_env("DB_START_TOLERANCE_INTERVALS", "2", min_value=0),
+        db_start_tolerance_intervals=_int_env(
+            "DB_START_TOLERANCE_INTERVALS", "2", min_value=0
+        ),
     )
 
 
@@ -569,7 +595,12 @@ def _database_url(app_env: str) -> str | None:
 
 def _database_username(app_env: str) -> str | None:
     names = (
-        ("SEARCH_DATABASE_USERNAME", "DATABASE_USERNAME", "DB_PROD_USERNAME", "TEST_DB_USERNAME")
+        (
+            "SEARCH_DATABASE_USERNAME",
+            "DATABASE_USERNAME",
+            "DB_PROD_USERNAME",
+            "TEST_DB_USERNAME",
+        )
         if _is_deployment_env(app_env)
         else (
             "SEARCH_DATABASE_USERNAME",
@@ -583,7 +614,12 @@ def _database_username(app_env: str) -> str | None:
 
 def _database_password(app_env: str) -> str | None:
     names = (
-        ("SEARCH_DATABASE_PASSWORD", "DATABASE_PASSWORD", "DB_PROD_PASSWORD", "TEST_DB_PASSWORD")
+        (
+            "SEARCH_DATABASE_PASSWORD",
+            "DATABASE_PASSWORD",
+            "DB_PROD_PASSWORD",
+            "TEST_DB_PASSWORD",
+        )
         if _is_deployment_env(app_env)
         else (
             "SEARCH_DATABASE_PASSWORD",
@@ -630,9 +666,7 @@ def _read_env_file(path: Path) -> dict[str, str]:
     if not path.exists():
         return {}
     return {
-        key: value
-        for key, value in dotenv_values(path).items()
-        if value is not None
+        key: value for key, value in dotenv_values(path).items() if value is not None
     }
 
 

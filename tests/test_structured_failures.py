@@ -35,7 +35,9 @@ def test_provider_metadata_failure_returns_structured_failed_response() -> None:
     ]
 
 
-def test_metadata_failure_without_usable_fallback_returns_structured_failed_response() -> None:
+def test_metadata_failure_without_usable_fallback_returns_structured_failed_response() -> (
+    None
+):
     class FailedMetadataExtractor(ChartMetadataExtractor):
         def extract(self, request, image_bytes=None, image_filename=None):
             return ExtractedChartMetadata(

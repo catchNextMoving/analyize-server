@@ -19,7 +19,6 @@ from app.features.search_intent import (
 )
 from app.schemas.analysis import AnalysisSearchRequest, WarningMessage
 
-
 logger = logging.getLogger(__name__)
 
 
@@ -130,6 +129,7 @@ class OpenAISearchIntentResolver(SearchIntentResolver):
             metadata=resolved.metadata,
             warnings=[*fallback.warnings, *resolved.warnings],
         )
+
     def _request_intent(
         self,
         request: AnalysisSearchRequest,
@@ -147,9 +147,9 @@ class OpenAISearchIntentResolver(SearchIntentResolver):
                             "type": "input_text",
                             "text": json.dumps(
                                 {
-                                    "current_date": datetime.now(
-                                        self.default_timezone
-                                    ).date().isoformat(),
+                                    "current_date": datetime.now(self.default_timezone)
+                                    .date()
+                                    .isoformat(),
                                     "default_timezone": self.default_timezone.key,
                                     "prompt_text": request.prompt_text,
                                     "known_metadata": {
@@ -217,7 +217,17 @@ def _search_intent_schema() -> dict[str, Any]:
                     "symbol": nullable_string,
                     "interval": {
                         "type": ["string", "null"],
-                        "enum": ["5m", "15m", "30m", "1h", "4h", "1d", "3d", "1w", None],
+                        "enum": [
+                            "5m",
+                            "15m",
+                            "30m",
+                            "1h",
+                            "4h",
+                            "1d",
+                            "3d",
+                            "1w",
+                            None,
+                        ],
                     },
                     "date_range": {
                         "type": ["object", "null"],
@@ -235,7 +245,10 @@ def _search_intent_schema() -> dict[str, Any]:
                 "type": "object",
                 "additionalProperties": False,
                 "properties": {
-                    "search_profile": {"type": ["string", "null"], "enum": ["fixed_window", None]},
+                    "search_profile": {
+                        "type": ["string", "null"],
+                        "enum": ["fixed_window", None],
+                    },
                     "top_k": {"type": ["integer", "null"], "enum": [10, 20, 30, None]},
                 },
                 "required": ["search_profile", "top_k"],
@@ -274,7 +287,13 @@ def _search_intent_schema() -> dict[str, Any]:
                     "volume_pattern": nullable_number,
                     "volatility": nullable_number,
                 },
-                "required": ["price_shape", "candle_shape", "wick", "volume_pattern", "volatility"],
+                "required": [
+                    "price_shape",
+                    "candle_shape",
+                    "wick",
+                    "volume_pattern",
+                    "volatility",
+                ],
             },
             "unsupported_conditions": {"type": "array", "items": {"type": "string"}},
             "confidence": {"type": ["number", "null"], "minimum": 0, "maximum": 1},

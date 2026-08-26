@@ -19,7 +19,7 @@ POST /api/v1/searches
 - image: optional image/jpeg 또는 image/png file
 ```
 
-HTTP 입력 adapter는 Starlette의 표준 streaming multipart parser를 사용한다. 제한된 request stream이 `Content-Length`가 없어도 설정 image 한도와 overhead 1 MiB를 합친 전체 한도를 강제한다. file part는 parser가 spool하고 서버는 제한된 chunk로 읽는다. raw boundary split이나 과거 part-name 복구는 수행하지 않는다.
+HTTP 입력 adapter는 Starlette의 표준 streaming multipart parser를 사용한다. 제한된 request stream이 `Content-Length`가 없어도 설정 image 한도와 overhead 1 MiB를 합친 전체 한도를 강제한다. file part는 parser가 spool하고 서버는 제한된 chunk로 읽는다. raw boundary split이나 과거 part-name 복구는 수행하지 않는다. api/multipart_search.py가 multipart parsing과 image 입력 검증을 소유하고 api/analysis.py에는 endpoint orchestration만 남긴다.
 
 `request`는 정확히 하나, `image`는 최대 하나만 허용하며 unknown·duplicate part는 거절한다. `request`는 UTF-8 JSON이며 `AnalysisSearchRequest` validation을 통과해야 한다. `image` magic은 PNG 또는 JPEG여야 하고 명시된 MIME은 signature와 일치해야 하며 OCR/image feature 작업 전에 byte·pixel·한 변 제한을 확인한다.
 
@@ -29,7 +29,7 @@ FastAPI application은 startup에서 검증한 설정으로 `AnalysisService` �
 
 각 흐름이 query feature, query candle source와 effective options를 준비한 뒤에는 같은 `SearchExecutionService`가 후보 조회, feature table/저장소 실패 변환, 빈 후보 처리, lazy query candle 로딩, reranking과 최종 `top_k` 절단을 담당한다. 공통 결과는 내부적으로 `not_found`를 사용한다. integrated 응답은 top-level `not_found`를 유지하고 progressive 응답은 기존 계약인 top-level `ok`, `result_set.status=not_found` 표현을 유지한다.
 
-`AnalysisService`는 네 개의 집중된 컴포넌트로 이 흐름을 조정한다. `SearchRequestResolver`는 metadata/intent/catalog 해석, `QueryPreparationService`는 DB/image source 선택과 fallback, `SearchExecutionService`는 후보 검색과 reranking, `SearchResponseMapper`는 외부 응답 조립을 담당한다. integrated와 progressive 옵션은 같은 `search_options` 정책 builder를 사용한다. quote와 market type 순서는 `domain/market_policy.py` 한 곳에서 정의한다.
+`AnalysisService`는 네 개의 집중된 컴포넌트로 이 흐름을 조정한다. `SearchRequestResolver`는 metadata/intent/catalog 해석, `QueryPreparationService`는 DB/image source 선택과 fallback, `SearchExecutionService`는 후보 검색과 reranking, `SearchResponseMapper`는 외부 응답 조립을 담당한다. ProgressiveContractValidator는 HTTP 경계와 domain service가 함께 사용하는 typed 불변식 위반을 반환한다. API는 version/hash 위반을 HTTP 409로 변환하고 서비스는 domain 위반을 구조화 검색 응답으로 매핑한다. integrated와 progressive 옵션은 같은 `search_options` 정책 builder를 사용한다. quote와 market type 순서는 `domain/market_policy.py` 한 곳에서 정의한다.
 
 ## 2. Chart Metadata Extraction
 
@@ -200,7 +200,7 @@ warning = image_extracted_fallback
 
 
 local OCR 후처리 또는 OpenCV shape heuristic의 예상 밖 실패는 public extraction 경계에서 안전한 고정 warning으로 변환한다. 구조화 로그에는 request ID, failure stage, exception type과 elapsed time을 기록하고 raw exception 문구는 API 응답에 넣지 않는다.
-OpenCV는 optional dependency다. 설치되지 않은 환경에서는 extractor가 실패 warning을 반환하고, 서버는 기존 candle fallback adapter 또는 `not_found` 응답으로 내려간다.
+OpenCV는 optional dependency다. 설치되지 않은 환경에서는 normalized shape extractor가 고정 failure warning을 반환하고 query preparation은 `missing_fields=["image"]`와 함께 `needs_clarification`을 반환한다. 절대 OHLC image adapter는 시도하지 않는다.
 
 ## 5. Image Fallback Shape Extraction
 
@@ -287,7 +287,9 @@ endpoint smoke:
 
 이 smoke는 OpenAI 호출 없이 `query.symbol=GUAUSDT`, `query.interval=1d`, `query.range_start=2026-04-12T09:00:00+09:00`, `query.range_end=2026-06-21T09:00:00+09:00`로 파이프라인에 진입하는지 확인한다.
 
-로컬 OCR의 종합 confidence는 symbol, interval, 시간 tick, date range를 합친 진단용 요약값으로 유지한다. 필드 채택은 독립적으로 판단한다. 직접 읽은 interval은 일치하는 OCR/visual 후보의 confidence를 사용한다. 날짜 범위 길이와 candle 수로 interval을 추론한 경우 로컬 결과에 `interval_source=inferred`와 기간 오차·시간 tick confidence로 계산한 적합도 confidence를 기록하며, adapter는 존재하지 않는 OCR interval 후보를 찾는 대신 이 confidence를 평가한다. 추정 date range는 여전히 충분히 신뢰할 수 있는 시간 tick이 최소 두 개 있어야 한다. 종합 점수가 낮으면 `low_metadata_confidence` warning을 추가하지만 자체 근거가 임계값을 넘은 다른 필드까지 폐기하지 않는다. hybrid mode는 여전히 누락된 필드만 OpenAI backend로 보낸다.
+로컬 OCR의 종합 confidence는 symbol, interval, 시간 tick, date range를 합친 진단용 요약값으로 유지한다. 필드 채택은 독립적으로 판단한다. 직접 읽은 interval은 일치하는 OCR/visual 후보의 confidence를 사용한다. 날짜 범위 길이와 candle 수로 interval을 추론한 경우 기간 오차·시간 tick confidence로 계산한 적합도 confidence를 로컬 결과에 기록하며, adapter는 존재하지 않는 OCR interval 후보를 찾는 대신 이 명시적 confidence를 평가한다. 추정 date range는 여전히 충분히 신뢰할 수 있는 시간 tick이 최소 두 개 있어야 한다. 종합 점수가 낮으면 `low_metadata_confidence` warning을 추가하지만 자체 근거가 임계값을 넘은 다른 필드까지 폐기하지 않는다. hybrid mode는 여전히 누락된 필드만 OpenAI backend로 보낸다.
+
+로컬 OCR 서브시스템은 `chart_metadata_ocr.py`에 orchestration만 두고 공용 OCR 타입, 후보 파싱, 모바일 layout 인식, 시간축 추론, confidence 계산, debug 이미지 출력을 각각 전용 feature 모듈로 분리한다. 모듈 간 seam은 각 소유 모듈이 __all__로 선언한 public 이름을 사용하며 테스트도 facade의 우연한 재노출이 아니라 실제 소유 모듈을 직접 import한다. Debug artifact는 best-effort이므로 디렉터리나 이미지 쓰기 실패를 로그로 남기되 metadata 추출 결과에는 영향을 주지 않는다. 모듈 사이에서 규칙을 이동할 때 parser와 실제 이미지 회귀 fixture의 동작을 유지해야 한다.
 
 ## 7. OpenAI Metadata Smoke Test
 
@@ -373,7 +375,7 @@ DB candle이 아예 없음
 
 접합 과정에서는 DB에서 만든 모든 feature point를 변경하지 않고 그대로 유지한다. 누락 tail이 `N`개면 이미지 추출 결과에는 누락 구간 직전 point 1개와 누락된 `N`개 point가 있어야 한다. 직전 image point를 마지막 DB point에 맞춘 뒤, image 가격 범위를 DB 가격 범위로 scale하여 각 누락 image point가 직전 point에서 움직인 가격 차이를 보존한다. DB 뒤에는 누락된 `N`개 point만 추가한다. 따라서 DB 구간은 authoritative data로 그대로 남고 첫 누락 구간의 상승·하락과 이후 image tail 움직임도 유지된다. 두 가격 범위 중 하나가 flat이면 추가 point의 가격은 마지막 DB 가격에 고정하되 추출된 body, wick, volume ratio는 보존한다.
 
-Query preparation은 DB 조회·coverage 선택, image fallback, 최종 표시 projection을 서로 다른 책임으로 분리한다. 확정한 projection은 prepared query에 저장한다. 순수 DB와 hybrid의 DB 구간은 실제 OHLC의 절대 꼬리 확장을 사용한다. 보이는 몸통 가격 범위가 평평하면 전부 `0.5`인 선을 반환하지 않고 전체 OHLC high/low 범위를 정규화 span으로 사용한다. 비율만으로 꼬리를 승격하는 정책은 hybrid의 image tail 또는 전체 image fallback에만 적용한다. `extractionConfidence`도 이 단계에서 확정한다. 순수 DB는 `1.0`, hybrid는 DB candle 수와 image tail 품질의 가중값, image fallback은 image shape 품질을 사용한다. Response mapper는 이 값들을 외부 schema로 변환만 한다.
+`QueryPreparationService`는 얇은 coordinator다. `QuerySourceResolver`가 DB 조회, coverage, source 선택과 image shape 획득을 담당하고 `QueryFeatureAssembler`가 tail 정렬, feature 생성, 표시 projection과 extraction confidence를 담당한다. 두 계층은 내부 preparation data 또는 `PreparationFailure`만 반환하고 외부 API 응답은 `SearchResponseMapper`만 생성한다. 확정한 projection은 prepared query에 저장한다. 순수 DB와 hybrid의 DB 구간은 실제 OHLC의 절대 꼬리 확장을 사용한다. 보이는 몸통 가격 범위가 평평하면 전부 `0.5`인 선을 반환하지 않고 전체 OHLC high/low 범위를 정규화 span으로 사용한다. 비율만으로 꼬리를 승격하는 정책은 hybrid의 image tail 또는 전체 image fallback에만 적용한다. `extractionConfidence`도 이 단계에서 확정한다. 순수 DB는 `1.0`, hybrid는 DB candle 수와 image tail 품질의 가중값, image fallback은 image shape 품질을 사용한다. Response mapper는 이 값들을 외부 schema로 변환만 한다. Resolver와 assembler 동작은 공개 resolve()와 assemble() 계약으로 테스트하고 coordinator는 두 dependency를 private 상태로 유지한다.
 
 이 보강은 거래소 API 즉시 호출로 처리하지 않는다. 요청량이 커지면 외부 API rate limit과 비용 문제가 커지기 때문이다. 거래소 API 기반 backfill은 별도 배치/수집 계층에서 다루고, 검색엔진 요청 경로에서는 이미지 기반 꼬리 보강을 우선한다.
 

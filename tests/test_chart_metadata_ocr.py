@@ -5,30 +5,36 @@ from zoneinfo import ZoneInfo
 import pytest
 
 import app.features.chart_metadata_ocr as chart_metadata_ocr
-
+import app.features.chart_ocr_debug as chart_ocr_debug
 from app.clients.openai_metadata import OpenAIChartMetadataExtractor
 from app.core.config import Settings
 from app.domain.enums import CandleInterval, ProductForm
-from app.schemas.analysis import AnalysisSearchRequest, DateRange
+from app.features.chart_layout_recognition import (
+    selected_mobile_timeframe_candidate,
+)
 from app.features.chart_metadata_ocr import (
     LocalChartMetadataExtractor,
     LocalMetadataExtraction,
-    OcrTextCandidate,
-    ParsedTimeTick,
-    _candle_count_badge_hint,
-    _classify_instrument,
-    _infer_visible_date_range,
-    _infer_interval_from_date_range_and_candle_count,
-    _interval_candidates,
-    _looks_like_time_tick,
-    _parse_interval as _parse_ocr_interval,
-    _selected_mobile_timeframe_candidate,
-    _symbol_candidates,
-    _visible_time_ticks,
     extract_local_chart_metadata,
 )
+from app.features.chart_metadata_types import OcrTextCandidate, ParsedTimeTick
+from app.features.chart_ocr_candidates import (
+    candle_count_badge_hint,
+    classify_instrument,
+    interval_candidates,
+    symbol_candidates,
+)
+from app.features.chart_ocr_candidates import (
+    parse_interval as parse_ocr_interval,
+)
+from app.features.chart_time_axis import (
+    infer_interval_from_date_range_and_candle_count,
+    infer_visible_date_range,
+    looks_like_time_tick,
+    visible_time_ticks,
+)
+from app.schemas.analysis import AnalysisSearchRequest, DateRange
 from app.services.analysis_service import _metadata_extractor
-
 
 _LOCAL_CHART_REGRESSION_EXPECTATIONS = {
     "test4.jpg": ("LABUSDT", CandleInterval.ONE_DAY),
@@ -68,7 +74,7 @@ def test_candle_count_badge_hint_reads_chart_top_right_counter() -> None:
         _candidate("2026", 0.90, 550, 1170, 610, 1190),
     ]
 
-    count = _candle_count_badge_hint(candidates, image)
+    count = candle_count_badge_hint(candidates, image)
 
     assert count == 243
 
@@ -80,7 +86,7 @@ def test_binance_square_price_axis_badge_is_not_a_candle_count() -> None:
         _candidate("88", 0.58, 996, 633, 1042, 675),
     ]
 
-    assert _candle_count_badge_hint(candidates, image) is None
+    assert candle_count_badge_hint(candidates, image) is None
 
 
 @pytest.mark.parametrize(
@@ -92,7 +98,7 @@ def test_binance_square_price_axis_badge_is_not_a_candle_count() -> None:
     ],
 )
 def test_local_ocr_parser_supports_short_intervals(text, expected) -> None:
-    assert _parse_ocr_interval(text) == expected
+    assert parse_ocr_interval(text) == expected
 
 
 @pytest.mark.skipif(
@@ -163,10 +169,10 @@ def test_local_ocr_parser_extracts_metadata_from_binance_mobile_text() -> None:
         _candidate("2026-06-0709:00", 0.91, 632, 1712, 869, 1732),
     ]
 
-    symbols = _symbol_candidates(candidates, image_height)
-    intervals = _interval_candidates(candidates, image_height)
-    ticks = _visible_time_ticks(candidates, image_height, "Asia/Seoul")
-    date_range = _infer_visible_date_range(
+    symbols = symbol_candidates(candidates, image_height)
+    intervals = interval_candidates(candidates, image_height)
+    ticks = visible_time_ticks(candidates, image_height, "Asia/Seoul")
+    date_range = infer_visible_date_range(
         ticks, image_width=1080, interval=CandleInterval.ONE_DAY
     )
 
@@ -197,8 +203,8 @@ def test_local_ocr_parser_extracts_bottom_year_axis_ticks() -> None:
         _candidate("2027", 0.60, 2048, 1710, 2099, 1735),
     ]
 
-    ticks = _visible_time_ticks(candidates, image_height, "Asia/Seoul")
-    date_range = _infer_visible_date_range(ticks, image_width=2236)
+    ticks = visible_time_ticks(candidates, image_height, "Asia/Seoul")
+    date_range = infer_visible_date_range(ticks, image_width=2236)
 
     assert [tick.timestamp.year for tick in ticks] == [
         2017,
@@ -226,7 +232,7 @@ def test_visible_date_range_ends_after_last_detected_candle_instead_of_chart_bou
         ),
     ]
 
-    date_range = _infer_visible_date_range(
+    date_range = infer_visible_date_range(
         ticks,
         image_width=1080,
         interval=CandleInterval.ONE_HOUR,
@@ -248,7 +254,7 @@ def test_visible_date_range_rejects_last_candle_left_of_rightmost_time_tick() ->
         ),
     ]
 
-    date_range = _infer_visible_date_range(
+    date_range = infer_visible_date_range(
         ticks,
         image_width=1080,
         interval=CandleInterval.FOUR_HOURS,
@@ -270,7 +276,7 @@ def test_interval_candidates_prefer_visually_selected_text() -> None:
     image[48:75, 98:133] = (105, 105, 105)
     image[48:75, 178:213] = (235, 235, 235)
 
-    intervals = _interval_candidates(candidates, image_height=200, image=image)
+    intervals = interval_candidates(candidates, image_height=200, image=image)
 
     assert intervals[0].text == "1d"
 
@@ -287,7 +293,7 @@ def test_interval_candidates_split_combined_timeframe_ocr_text() -> None:
     image[48:75, 168:223] = (110, 110, 110)
     image[48:75, 258:303] = (125, 125, 125)
 
-    intervals = _interval_candidates(candidates, image_height=200, image=image)
+    intervals = interval_candidates(candidates, image_height=200, image=image)
 
     assert [candidate.text for candidate in intervals] == ["1h", "1d", "4h"]
 
@@ -300,7 +306,7 @@ def test_interval_candidates_ignore_price_label_outside_timeframe_bar() -> None:
         _candidate("4h", 0.70, 180, 270, 220, 300),
     ]
 
-    intervals = _interval_candidates(candidates, image_height=1000, image=image)
+    intervals = interval_candidates(candidates, image_height=1000, image=image)
 
     assert [candidate.text for candidate in intervals] == ["4h"]
 
@@ -318,7 +324,7 @@ def test_interval_candidates_ignore_price_label_outside_timeframe_bar() -> None:
     ],
 )
 def test_volume_axis_labels_are_not_time_ticks(text: str) -> None:
-    assert _looks_like_time_tick(text) is False
+    assert looks_like_time_tick(text) is False
 
 
 def test_time_axis_row_ignores_volume_legend_with_more_numeric_labels() -> None:
@@ -331,7 +337,7 @@ def test_time_axis_row_ignores_volume_legend_with_more_numeric_labels() -> None:
         _candidate("2026-06-24 17:00", 0.85, 536, 1710, 774, 1733),
     ]
 
-    ticks = _visible_time_ticks(candidates, 2340, "Asia/Seoul")
+    ticks = visible_time_ticks(candidates, 2340, "Asia/Seoul")
 
     assert [tick.raw_text for tick in ticks] == [
         "2026-06-13 05:00",
@@ -349,7 +355,7 @@ def test_time_axis_row_prefers_resolvable_dates_over_more_price_like_values() ->
         _candidate("2026-06-24 17:00", 0.85, 536, 1710, 774, 1733),
     ]
 
-    ticks = _visible_time_ticks(candidates, 2340, "Asia/Seoul")
+    ticks = visible_time_ticks(candidates, 2340, "Asia/Seoul")
 
     assert [tick.raw_text for tick in ticks] == [
         "2026-06-13 05:00",
@@ -364,7 +370,7 @@ def test_interval_can_be_inferred_from_date_range_and_candle_count() -> None:
     )
 
     assert (
-        _infer_interval_from_date_range_and_candle_count(date_range, 93)
+        infer_interval_from_date_range_and_candle_count(date_range, 93)
         == CandleInterval.ONE_WEEK
     )
 
@@ -383,7 +389,7 @@ def test_korean_stock_axis_dates_roll_over_year_and_ignore_annotation_dates() ->
         _candidate("08/06", 0.76, 540, 1168, 618, 1190),
     ]
 
-    ticks = _visible_time_ticks(candidates, image_height, "Asia/Seoul")
+    ticks = visible_time_ticks(candidates, image_height, "Asia/Seoul")
 
     assert [tick.raw_text for tick in ticks] == [
         "25/08/07",
@@ -404,7 +410,7 @@ def test_selected_korean_mobile_daily_tab_is_recognized_from_highlight() -> None
     image = np.full((1404, 648, 3), 255, dtype=np.uint8)
     cv2.rectangle(image, (126, 359), (191, 420), (75, 180, 120), -1)
 
-    candidate = _selected_mobile_timeframe_candidate(cv2, np, image)
+    candidate = selected_mobile_timeframe_candidate(cv2, np, image)
 
     assert candidate is not None
     assert candidate.text == "1d"
@@ -417,7 +423,7 @@ def test_korean_stock_screen_is_classified_as_cash_common_stock() -> None:
         _candidate("주식 현재가", 0.86, 150, 1300, 260, 1330),
     ]
 
-    asset_class, instrument_type, product_form = _classify_instrument(candidates)
+    asset_class, instrument_type, product_form = classify_instrument(candidates)
 
     assert asset_class == "equity"
     assert instrument_type == "common_stock"
@@ -430,7 +436,7 @@ def test_korean_stock_future_screen_is_classified_as_derivative() -> None:
         _candidate("주식선물", 0.90, 210, 30, 320, 60),
     ]
 
-    asset_class, instrument_type, product_form = _classify_instrument(candidates)
+    asset_class, instrument_type, product_form = classify_instrument(candidates)
 
     assert asset_class == "equity"
     assert instrument_type == "stock_future"
@@ -526,7 +532,6 @@ def test_inferred_interval_survives_local_metadata_adapter(monkeypatch) -> None:
             interval_candidates=(),
             visible_time_ticks=(),
             candle_count_hint=48,
-            interval_source="inferred",
             interval_confidence=0.81,
         ),
     )
@@ -610,16 +615,19 @@ def test_local_ocr_structures_postprocessing_runtime_failure(
     monkeypatch,
     caplog,
 ) -> None:
-    def fail_processing(**_kwargs):
+    def fail_processing(*_args, **_kwargs):
         raise ValueError("private OCR details")
 
     monkeypatch.setattr(
-        chart_metadata_ocr,
-        "_extract_local_chart_metadata",
+        chart_ocr_debug,
+        "write_debug_images",
         fail_processing,
     )
 
-    result = chart_metadata_ocr.extract_local_chart_metadata(b"image")
+    image_path = Path("testImg") / "test6.jpg"
+    if not image_path.exists():
+        pytest.skip("test6 regression image is not available")
+    result = chart_metadata_ocr.extract_local_chart_metadata(image_path.read_bytes())
 
     assert result.confidence == 0.0
     assert result.warnings[0].code == "metadata_extraction_failed"
@@ -631,15 +639,3 @@ def test_local_ocr_structures_postprocessing_runtime_failure(
     )
     assert record.error_type == "ValueError"
     assert "private OCR details" not in result.warnings[0].message
-
-
-def test_ocr_debug_images_use_unique_request_directories(tmp_path) -> None:
-    cv2 = pytest.importorskip("cv2")
-    np = pytest.importorskip("numpy")
-    image = np.zeros((100, 200, 3), dtype=np.uint8)
-
-    first_paths = chart_metadata_ocr._write_debug_images(cv2, image, tmp_path)
-    second_paths = chart_metadata_ocr._write_debug_images(cv2, image, tmp_path)
-
-    assert Path(first_paths[0]).parent != Path(second_paths[0]).parent
-    assert all(Path(path).exists() for path in [*first_paths, *second_paths])

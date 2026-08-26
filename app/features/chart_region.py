@@ -9,7 +9,6 @@ from app.features.candle_masks import (
     remove_horizontal_overlay_lines,
 )
 
-
 _MIN_PANEL_GAP_HEIGHT_RATIO = 0.03
 _PANEL_GAP_SEARCH_START_RATIO = 0.45
 _PANEL_GAP_SEARCH_END_RATIO = 0.90
@@ -46,7 +45,9 @@ class ChartRegionDetection:
         return self.method == "layout_fallback"
 
 
-def detect_chart_region(cv2, np, image, target_window_size: int) -> ChartRegionDetection:
+def detect_chart_region(
+    cv2, np, image, target_window_size: int
+) -> ChartRegionDetection:
     height, width = image.shape[:2]
     grid_region = _detect_grid_price_panel(cv2, np, image)
     if grid_region is not None:
@@ -194,9 +195,13 @@ def _detect_grid_price_panel(cv2, np, image) -> ChartRegionDetection | None:
     gray = cv2.cvtColor(search_crop, cv2.COLOR_BGR2GRAY)
     edges = cv2.Canny(gray, 30, 100)
     vertical_kernel_height = max(24, int(height * 0.18))
-    vertical_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (1, vertical_kernel_height))
+    vertical_kernel = cv2.getStructuringElement(
+        cv2.MORPH_RECT, (1, vertical_kernel_height)
+    )
     vertical_segments = cv2.morphologyEx(edges, cv2.MORPH_OPEN, vertical_kernel)
-    component_count, _labels, stats, _ = cv2.connectedComponentsWithStats(vertical_segments, connectivity=8)
+    component_count, _labels, stats, _ = cv2.connectedComponentsWithStats(
+        vertical_segments, connectivity=8
+    )
 
     minimum_line_height = max(20, int(height * 0.15))
     maximum_line_width = max(6, int(width * 0.018))
@@ -205,7 +210,9 @@ def _detect_grid_price_panel(cv2, np, image) -> ChartRegionDetection | None:
         x, y, line_width, line_height, _area = stats[label]
         if line_height < minimum_line_height or line_width > maximum_line_width:
             continue
-        lines.append((int(x), int(y + search_y_start), int(line_width), int(line_height)))
+        lines.append(
+            (int(x), int(y + search_y_start), int(line_width), int(line_height))
+        )
 
     clustered_lines = _cluster_vertical_lines(lines, width)
     if len(clustered_lines) < 3:
@@ -254,7 +261,9 @@ def _cluster_vertical_lines(
         if not clusters:
             clusters.append([line])
             continue
-        previous_center = sum(item[0] + (item[2] / 2) for item in clusters[-1]) / len(clusters[-1])
+        previous_center = sum(item[0] + (item[2] / 2) for item in clusters[-1]) / len(
+            clusters[-1]
+        )
         if center_x - previous_center <= merge_distance:
             clusters[-1].append(line)
         else:
@@ -266,7 +275,9 @@ def _cluster_vertical_lines(
     return representatives
 
 
-def _detect_colored_content_region(cv2, np, image, target_window_size: int) -> ChartRegionDetection | None:
+def _detect_colored_content_region(
+    cv2, np, image, target_window_size: int
+) -> ChartRegionDetection | None:
     height, width = image.shape[:2]
     hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
     candle_mask = cv2.inRange(
@@ -307,7 +318,9 @@ def _detect_colored_content_region(cv2, np, image, target_window_size: int) -> C
 
 
 def _clean_region_components(cv2, np, mask, target_window_size: int):
-    component_count, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    component_count, labels, stats, _ = cv2.connectedComponentsWithStats(
+        mask, connectivity=8
+    )
     cleaned = np.zeros_like(mask)
     max_component_width = max(8, mask.shape[1] // max(8, target_window_size // 2))
     for label in range(1, component_count):
@@ -317,11 +330,18 @@ def _clean_region_components(cv2, np, mask, target_window_size: int):
         density = area / max(1, component_width * component_height)
         if component_width > max_component_width and density < 0.22:
             continue
-        if component_width > max_component_width * 2 and density < 0.30 and component_width > component_height:
+        if (
+            component_width > max_component_width * 2
+            and density < 0.30
+            and component_width > component_height
+        ):
             continue
         if component_height <= 3 and component_width > component_height * 2:
             continue
-        if component_width > max_component_width and component_width > component_height * 2:
+        if (
+            component_width > max_component_width
+            and component_width > component_height * 2
+        ):
             continue
         if x == 0 and component_width > max_component_width:
             continue
@@ -335,11 +355,15 @@ def _remove_horizontal_lines(cv2, np, mask):
         return mask
     cleaned = mask.copy()
     height, width = mask.shape[:2]
-    horizontal_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (max(16, int(width * 0.08)), 1))
+    horizontal_kernel = cv2.getStructuringElement(
+        cv2.MORPH_RECT, (max(16, int(width * 0.08)), 1)
+    )
     horizontal_segments = cv2.morphologyEx(mask, cv2.MORPH_OPEN, horizontal_kernel)
     if cv2.countNonZero(horizontal_segments) > 0:
         removal_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (3, 3))
-        horizontal_segments = cv2.dilate(horizontal_segments, removal_kernel, iterations=1)
+        horizontal_segments = cv2.dilate(
+            horizontal_segments, removal_kernel, iterations=1
+        )
         cleaned[horizontal_segments > 0] = 0
 
     row_counts = np.sum(mask > 0, axis=1)
@@ -366,12 +390,12 @@ def _fallback_chart_region(height: int, width: int) -> ChartRegion:
     )
 
 
-def _is_unreasonable_chart_region(height: int, width: int, y_min: int, y_max: int) -> bool:
+def _is_unreasonable_chart_region(
+    height: int, width: int, y_min: int, y_max: int
+) -> bool:
     if height / max(1, width) < 1.4:
         return False
     region_height = y_max - y_min
     return (
-        region_height > height * 0.48
-        or y_min < height * 0.25
-        or y_max > height * 0.76
+        region_height > height * 0.48 or y_min < height * 0.25 or y_max > height * 0.76
     )

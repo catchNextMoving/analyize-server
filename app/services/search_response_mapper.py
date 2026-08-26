@@ -8,7 +8,7 @@ from app.domain.enums import (
     ResultSetStatus,
     SearchStatus,
 )
-from app.domain.listings import listing_id_for_market, product_form_for_instrument_type
+from app.domain.listings import product_form_for_instrument_type
 from app.domain.models import CONTEXT_SCHEMA_VERSION
 from app.features.chart_metadata import ExtractedChartMetadata
 from app.schemas.analysis import (
@@ -20,6 +20,7 @@ from app.schemas.analysis import (
     InputPatternResponse,
     PatternPoint,
     ProgressiveSearchResult,
+    QuerySummary,
     ResultSet,
     ResultTimeWindow,
     SearchContext,
@@ -29,7 +30,8 @@ from app.schemas.analysis import (
     WarningMessage,
 )
 from app.services.market_symbol_resolver import ResolvedMarketSymbol
-from app.services.query_preparation import PreparedQuery
+from app.services.progressive_contract import ProgressiveContractViolation
+from app.services.query_preparation_models import PreparationFailure, PreparedQuery
 from app.services.search_execution import SearchExecutionResult
 from app.services.search_options import (
     normalize_asset_class,
@@ -59,6 +61,7 @@ class SearchResponseMapper:
         *,
         request: AnalysisSearchRequest,
         prepared: PreparedQuery,
+        metadata: ExtractedChartMetadata,
         execution: SearchExecutionResult,
         input_pattern: InputPattern,
         search_context: SearchContext,
@@ -69,8 +72,15 @@ class SearchResponseMapper:
             request_id=request.request_id,
             search_profile=request.search_options.search_profile,
             query_source=prepared.source,
-            query=prepared.summary,
-            search_options=_effective_search_options(request, prepared.feature.window_size),
+            query=_query_summary(
+                request=request,
+                metadata=metadata,
+                detected_candle_count=prepared.detected_candle_count,
+                window_size=prepared.feature.window_size,
+            ),
+            search_options=_effective_search_options(
+                request, prepared.feature.window_size
+            ),
             results=execution.results,
             input_pattern=input_pattern,
             search_context=search_context,
@@ -84,6 +94,35 @@ class SearchResponseMapper:
                 *execution.warnings,
                 *backend_warnings,
             ],
+        )
+
+    def preparation_failure(
+        self,
+        *,
+        request: AnalysisSearchRequest,
+        metadata: ExtractedChartMetadata,
+        failure: PreparationFailure,
+    ) -> AnalysisSearchResponse:
+        query = (
+            _query_summary(
+                request=request,
+                metadata=metadata,
+                detected_candle_count=failure.detected_candle_count,
+                window_size=failure.window_size,
+            )
+            if failure.detected_candle_count is not None
+            and failure.window_size is not None
+            else None
+        )
+        return AnalysisSearchResponse(
+            status=failure.status,
+            request_id=request.request_id,
+            search_profile=request.search_options.search_profile,
+            query_source=failure.query_source,
+            query=query,
+            search_options=request.search_options,
+            missing_fields=list(failure.missing_fields),
+            warnings=list(failure.warnings),
         )
 
     def input_pattern_failure(
@@ -113,7 +152,9 @@ class SearchResponseMapper:
             metadata=metadata,
             market_symbol=market_symbol,
         )
-        effective_options = _effective_search_options(request, prepared.feature.window_size)
+        effective_options = _effective_search_options(
+            request, prepared.feature.window_size
+        )
         effective_options_hash = canonical_json_hash(
             effective_options.model_dump(mode="json", by_alias=True)
         )
@@ -131,6 +172,23 @@ class SearchResponseMapper:
             input_pattern=input_pattern,
             search_context=search_context,
             warnings=prepared.warnings,
+        )
+
+    def progressive_contract_failure(
+        self,
+        *,
+        request_id: str,
+        violation: ProgressiveContractViolation,
+    ) -> SearchResultsResponse:
+        return SearchResultsResponse(
+            status=violation.status,
+            request_id=request_id,
+            warnings=[
+                WarningMessage(
+                    code=violation.warning_code,
+                    message=violation.message,
+                )
+            ],
         )
 
     def progressive_results_response(
@@ -193,7 +251,6 @@ def _input_pattern_from_prepared(
         and metadata.symbol
     ):
         legacy_identity = _market_identity(
-            symbol=metadata.symbol,
             market_type=_query_market_type(request, market_symbol),
             exchange=metadata.exchange,
             market_symbol=market_symbol,
@@ -248,16 +305,14 @@ def _search_context_from_prepared(
     assert request.search_options.search_profile is not None
     return SearchContext(
         request_id=request.request_id,
-        symbol=prepared.summary.symbol,
-        timeframe=(
-            prepared.summary.interval.value if prepared.summary.interval else None
-        ),
+        symbol=metadata.symbol,
+        timeframe=metadata.interval.value if metadata.interval else None,
         market_type=_query_market_type(request, market_symbol),
         asset_class=query_asset_class(metadata),
         instrument_type=metadata.instrument_type,
         product_form=query_product_form(metadata),
-        range_start=prepared.summary.range_start,
-        range_end=prepared.summary.range_end,
+        range_start=metadata.date_range.start_time if metadata.date_range else None,
+        range_end=metadata.date_range.end_time if metadata.date_range else None,
         query_source=prepared.source,
         search_profile=request.search_options.search_profile,
         window_size=prepared.feature.window_size,
@@ -323,12 +378,14 @@ def _source_chart(
     metadata: ExtractedChartMetadata,
     market_symbol: ResolvedMarketSymbol | None,
 ) -> SourceChart:
-    asset_class = normalize_asset_class(
-        metadata.asset_class or (market_symbol.asset_class if market_symbol else None)
-    ) or "unknown"
-    exchange = metadata.exchange or (
-        market_symbol.exchange if market_symbol else None
+    asset_class = (
+        normalize_asset_class(
+            metadata.asset_class
+            or (market_symbol.asset_class if market_symbol else None)
+        )
+        or "unknown"
     )
+    exchange = metadata.exchange or (market_symbol.exchange if market_symbol else None)
     instrument_type = metadata.instrument_type or (
         market_symbol.instrument_type if market_symbol else None
     )
@@ -358,7 +415,6 @@ def _source_chart(
 
 
 def _market_identity(
-    symbol: str,
     market_type: str | None,
     exchange: str | None,
     market_symbol: ResolvedMarketSymbol,
@@ -375,15 +431,7 @@ def _market_identity(
         ),
         "exchange": resolved_exchange.upper(),
         "instrument_type": market_symbol.instrument_type,
-        "data_provider": (
-            market_symbol.data_provider or resolved_exchange
-        ).lower(),
-        "listing_id": market_symbol.listing_id
-        or listing_id_for_market(
-            exchange=resolved_exchange,
-            market_type=normalized_market_type,
-            symbol=symbol,
-        ),
+        "data_provider": (market_symbol.data_provider or resolved_exchange).lower(),
     }
 
 
@@ -393,3 +441,23 @@ def _market_type_slug(market_type: str) -> str:
         "COIN_M_FUTURES": "coin_futures",
         "SPOT": "spot",
     }.get(market_type.upper(), market_type.lower())
+
+
+def _query_summary(
+    *,
+    request: AnalysisSearchRequest,
+    metadata: ExtractedChartMetadata,
+    detected_candle_count: int,
+    window_size: int,
+) -> QuerySummary:
+    assert request.search_options.search_profile is not None
+    return QuerySummary(
+        symbol=metadata.symbol,
+        interval=metadata.interval,
+        range_start=metadata.date_range.start_time if metadata.date_range else None,
+        range_end=metadata.date_range.end_time if metadata.date_range else None,
+        detected_candle_count=detected_candle_count,
+        search_profile=request.search_options.search_profile,
+        window_size=window_size,
+        distance_metric=request.search_options.distance_metric,
+    )

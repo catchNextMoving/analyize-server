@@ -1,9 +1,9 @@
 import asyncio
-from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
 import json
 import multiprocessing
 import os
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from threading import Event, Lock
 
 import pytest
@@ -35,12 +35,8 @@ from app.services.progressive_search import (
     validate_progressive_response_json,
 )
 
-
 _VALID_PNG = (
-    b"\x89PNG\r\n\x1a\n"
-    + b"\x00" * 8
-    + (1).to_bytes(4, "big")
-    + (1).to_bytes(4, "big")
+    b"\x89PNG\r\n\x1a\n" + b"\x00" * 8 + (1).to_bytes(4, "big") + (1).to_bytes(4, "big")
 )
 
 
@@ -82,7 +78,11 @@ class FakeRedisClient:
                 record = json.loads(self.values[key])
                 if record["execution_token"] != token:
                     return "TOKEN_MISMATCH"
-                record.update(status="COMPLETED", completed_at=completed_at, response_json=response_json)
+                record.update(
+                    status="COMPLETED",
+                    completed_at=completed_at,
+                    response_json=response_json,
+                )
                 self.values[key] = json.dumps(record)
                 return "COMPLETED"
             if script == RELEASE_SCRIPT:
@@ -91,7 +91,10 @@ class FakeRedisClient:
                 if raw is None:
                     return "MISSING"
                 record = json.loads(raw)
-                if record["status"] == "IN_PROGRESS" and record["execution_token"] == token:
+                if (
+                    record["status"] == "IN_PROGRESS"
+                    and record["execution_token"] == token
+                ):
                     del self.values[key]
                     return "RELEASED"
                 return "NOT_OWNER"
@@ -99,7 +102,6 @@ class FakeRedisClient:
 
     def close(self) -> None:
         pass
-
 
 
 def _store(client: FakeRedisClient | None = None) -> RedisIdempotencyStore:
@@ -149,7 +151,9 @@ def test_two_coordinators_share_completed_response_and_execute_once() -> None:
     assert repeated.reused is True
 
 
-def test_concurrent_coordinators_return_in_progress_without_duplicate_execution() -> None:
+def test_concurrent_coordinators_return_in_progress_without_duplicate_execution() -> (
+    None
+):
     client = FakeRedisClient()
     first = IdempotencyCoordinator(_store(client))
     second = IdempotencyCoordinator(_store(client))
@@ -212,7 +216,9 @@ class CountingInputPatternService:
     started: Event | None = None
     release: Event | None = None
 
-    def extract_input_pattern(self, request, image_bytes=None, image_filename=None) -> InputPatternResponse:
+    def extract_input_pattern(
+        self, request, image_bytes=None, image_filename=None
+    ) -> InputPatternResponse:
         self.calls += 1
         if self.started is not None:
             self.started.set()
@@ -221,7 +227,9 @@ class CountingInputPatternService:
         return InputPatternResponse(status=self.status, request_id=request.request_id)
 
 
-def _idempotent_client(monkeypatch, service: CountingInputPatternService, redis_client=None) -> TestClient:
+def _idempotent_client(
+    monkeypatch, service: CountingInputPatternService, redis_client=None
+) -> TestClient:
     monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
     monkeypatch.setenv("SEARCH_IDEMPOTENCY_REQUIRED", "true")
     monkeypatch.setenv("SEARCH_IDEMPOTENCY_REDIS_HOST", "redis.test")
@@ -237,7 +245,9 @@ def _idempotent_client(monkeypatch, service: CountingInputPatternService, redis_
     return TestClient(app)
 
 
-def _input_pattern_call(client: TestClient, request_id: str = "req-idempotent", prompt: str | None = None):
+def _input_pattern_call(
+    client: TestClient, request_id: str = "req-idempotent", prompt: str | None = None
+):
     request = {
         "request_id": request_id,
         "prompt_text": prompt,
@@ -247,11 +257,15 @@ def _input_pattern_call(client: TestClient, request_id: str = "req-idempotent", 
         "/api/v1/searches/input-pattern",
         headers={"Idempotency-Key": f"chart-search:{request_id}:input-pattern"},
         data={"request": json.dumps(request)},
-        files={"image": ("BTCUSDT_1h_2024-01-01_2024-01-03.png", _VALID_PNG, "image/png")},
+        files={
+            "image": ("BTCUSDT_1h_2024-01-01_2024-01-03.png", _VALID_PNG, "image/png")
+        },
     )
 
 
-def test_endpoint_reuses_completed_response_without_duplicate_openai_path(monkeypatch) -> None:
+def test_endpoint_reuses_completed_response_without_duplicate_openai_path(
+    monkeypatch,
+) -> None:
     service = CountingInputPatternService()
     client = _idempotent_client(monkeypatch, service)
 
@@ -307,18 +321,29 @@ def test_cancelled_caller_finishes_claim_and_reuses_completed_response() -> None
     assert repeated.response_json == "completed-after-disconnect"
 
 
-def test_deterministic_invalid_response_is_cached_but_failed_response_is_retryable(monkeypatch) -> None:
+def test_deterministic_invalid_response_is_cached_but_failed_response_is_retryable(
+    monkeypatch,
+) -> None:
     invalid_service = CountingInputPatternService(status=SearchStatus.INVALID_REQUEST)
     invalid_client = _idempotent_client(monkeypatch, invalid_service)
-    assert _input_pattern_call(invalid_client, request_id="req-invalid").status_code == 200
-    assert _input_pattern_call(invalid_client, request_id="req-invalid").status_code == 200
+    assert (
+        _input_pattern_call(invalid_client, request_id="req-invalid").status_code == 200
+    )
+    assert (
+        _input_pattern_call(invalid_client, request_id="req-invalid").status_code == 200
+    )
     assert invalid_service.calls == 1
 
     failed_service = CountingInputPatternService(status=SearchStatus.FAILED)
     failed_client = _idempotent_client(monkeypatch, failed_service)
-    assert _input_pattern_call(failed_client, request_id="req-failed").status_code == 200
-    assert _input_pattern_call(failed_client, request_id="req-failed").status_code == 200
+    assert (
+        _input_pattern_call(failed_client, request_id="req-failed").status_code == 200
+    )
+    assert (
+        _input_pattern_call(failed_client, request_id="req-failed").status_code == 200
+    )
     assert failed_service.calls == 2
+
 
 def test_endpoint_returns_in_progress_and_retry_after(monkeypatch) -> None:
     service = CountingInputPatternService(started=Event(), release=Event())
@@ -404,7 +429,9 @@ def test_required_and_invalid_idempotency_key_contract(monkeypatch) -> None:
     assert service.calls == 0
 
 
-def test_legacy_response_flag_hides_additive_fields_from_strict_spring_dto(monkeypatch) -> None:
+def test_legacy_response_flag_hides_additive_fields_from_strict_spring_dto(
+    monkeypatch,
+) -> None:
     monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
     monkeypatch.setenv("SEARCH_IDEMPOTENCY_REQUIRED", "false")
     monkeypatch.setenv("PROGRESSIVE_RESPONSE_V2_ENABLED", "false")
@@ -420,7 +447,9 @@ def test_legacy_response_flag_hides_additive_fields_from_strict_spring_dto(monke
                 }
             )
         },
-        files={"image": ("BTCUSDT_1h_2024-01-01_2024-01-03.png", _VALID_PNG, "image/png")},
+        files={
+            "image": ("BTCUSDT_1h_2024-01-01_2024-01-03.png", _VALID_PNG, "image/png")
+        },
     )
     body = response.json()
 
@@ -430,7 +459,10 @@ def test_legacy_response_flag_hides_additive_fields_from_strict_spring_dto(monke
     assert "contextSchemaVersion" not in body["search_context"]
     assert "effectiveSearchOptionsHash" not in body["search_context"]
 
-def test_v2_input_returns_effective_options_hash_and_results_reject_changes(monkeypatch) -> None:
+
+def test_v2_input_returns_effective_options_hash_and_results_reject_changes(
+    monkeypatch,
+) -> None:
     monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
     monkeypatch.setenv("SEARCH_IDEMPOTENCY_REQUIRED", "false")
     monkeypatch.setenv("PROGRESSIVE_RESPONSE_V2_ENABLED", "true")
@@ -451,7 +483,9 @@ def test_v2_input_returns_effective_options_hash_and_results_reject_changes(monk
                 }
             )
         },
-        files={"image": ("BTCUSDT_1h_2024-01-01_2024-01-03.png", _VALID_PNG, "image/png")},
+        files={
+            "image": ("BTCUSDT_1h_2024-01-01_2024-01-03.png", _VALID_PNG, "image/png")
+        },
     )
     assert prepared.status_code == 200
     body = prepared.json()
@@ -459,10 +493,15 @@ def test_v2_input_returns_effective_options_hash_and_results_reject_changes(monk
         body["effective_search_options"]["window_size"]
         == body["search_context"]["windowSize"]
     )
-    assert body["effective_search_options"]["filters"]["market_types"] == ["USD_M_FUTURES"]
+    assert body["effective_search_options"]["filters"]["market_types"] == [
+        "USD_M_FUTURES"
+    ]
     assert body["search_context"]["contextSchemaVersion"] == CONTEXT_SCHEMA_VERSION
     assert body["search_context"]["featureVersion"] == FEATURE_VERSION
-    assert body["search_context"]["effectiveSearchOptionsHash"] == body["effective_search_options_hash"]
+    assert (
+        body["search_context"]["effectiveSearchOptionsHash"]
+        == body["effective_search_options_hash"]
+    )
 
     changed_options = dict(body["effective_search_options"])
     changed_options["top_k"] = 20
@@ -479,7 +518,9 @@ def test_v2_input_returns_effective_options_hash_and_results_reject_changes(monk
     assert mismatched.json()["error"]["code"] == "SEARCH_OPTIONS_MISMATCH"
 
 
-def test_v2_results_distinguishes_feature_and_context_version_mismatch(monkeypatch) -> None:
+def test_v2_results_distinguishes_feature_and_context_version_mismatch(
+    monkeypatch,
+) -> None:
     monkeypatch.setenv("PROGRESSIVE_RESPONSE_V2_ENABLED", "true")
     monkeypatch.setenv("SEARCH_IDEMPOTENCY_REQUIRED", "false")
     get_settings.cache_clear()
@@ -499,7 +540,11 @@ def test_v2_results_distinguishes_feature_and_context_version_mismatch(monkeypat
         "request_id": "req-version",
         "input_pattern": {"assetClass": "crypto", "market": "BINANCE", "pointCount": 0},
         "search_context": base_context,
-        "search_options": {"search_profile": "fixed_window", "window_size": 48, "top_k": 10},
+        "search_options": {
+            "search_profile": "fixed_window",
+            "window_size": 48,
+            "top_k": 10,
+        },
     }
     feature = client.post("/api/v1/searches/results", json=payload)
     assert feature.status_code == 409
@@ -511,13 +556,16 @@ def test_v2_results_distinguishes_feature_and_context_version_mismatch(monkeypat
     assert context.status_code == 409
     assert context.json()["error"]["code"] == "CONTEXT_SCHEMA_VERSION_MISMATCH"
 
+
 @dataclass
 class CountingResultsService:
     calls: int = 0
 
     def search_results(self, request) -> SearchResultsResponse:
         self.calls += 1
-        return SearchResultsResponse(status=SearchStatus.OK, request_id=request.request_id)
+        return SearchResultsResponse(
+            status=SearchStatus.OK, request_id=request.request_id
+        )
 
 
 def test_results_endpoint_reuses_completed_search_response(monkeypatch) -> None:
@@ -547,7 +595,11 @@ def test_results_endpoint_reuses_completed_search_response(monkeypatch) -> None:
             "featureVersion": FEATURE_VERSION,
             "featureVector": [0.0] * 192,
         },
-        "search_options": {"search_profile": "fixed_window", "window_size": 48, "top_k": 10},
+        "search_options": {
+            "search_profile": "fixed_window",
+            "window_size": 48,
+            "top_k": 10,
+        },
     }
     headers = {"Idempotency-Key": "chart-search:req-results-idempotent:results"}
 
@@ -602,7 +654,9 @@ def test_v2_results_never_exceed_effective_result_limit(monkeypatch) -> None:
         assert response.json()["result_set"]["resultCount"] <= result_limit
 
 
-def _real_redis_claim_worker(settings_payload: dict, idempotency_key: str, result_queue) -> None:
+def _real_redis_claim_worker(
+    settings_payload: dict, idempotency_key: str, result_queue
+) -> None:
     settings = Settings(**settings_payload)
     redis_client = RedisClient(settings)
     store = RedisIdempotencyStore(
@@ -626,12 +680,20 @@ def _real_redis_claim_worker(settings_payload: dict, idempotency_key: str, resul
 def test_real_redis_atomic_claim_is_safe_across_processes() -> None:
     host = os.getenv("SEARCH_IDEMPOTENCY_REDIS_TEST_HOST")
     if not host:
-        pytest.skip("set SEARCH_IDEMPOTENCY_REDIS_TEST_HOST to run the real Redis multi-process test")
+        pytest.skip(
+            "set SEARCH_IDEMPOTENCY_REDIS_TEST_HOST to run the real Redis multi-process test"
+        )
     settings = Settings(
         search_idempotency_redis_host=host,
-        search_idempotency_redis_port=int(os.getenv("SEARCH_IDEMPOTENCY_REDIS_TEST_PORT", "6380")),
-        search_idempotency_redis_password=os.getenv("SEARCH_IDEMPOTENCY_REDIS_TEST_PASSWORD"),
-        search_idempotency_redis_database=int(os.getenv("SEARCH_IDEMPOTENCY_REDIS_TEST_DATABASE", "0")),
+        search_idempotency_redis_port=int(
+            os.getenv("SEARCH_IDEMPOTENCY_REDIS_TEST_PORT", "6380")
+        ),
+        search_idempotency_redis_password=os.getenv(
+            "SEARCH_IDEMPOTENCY_REDIS_TEST_PASSWORD"
+        ),
+        search_idempotency_redis_database=int(
+            os.getenv("SEARCH_IDEMPOTENCY_REDIS_TEST_DATABASE", "0")
+        ),
         search_idempotency_redis_key_prefix=f"test:chart-search:process:{os.getpid()}",
     )
     settings_payload = {
@@ -645,7 +707,10 @@ def test_real_redis_atomic_claim_is_safe_across_processes() -> None:
     context = multiprocessing.get_context("spawn")
     queue = context.Queue()
     processes = [
-        context.Process(target=_real_redis_claim_worker, args=(settings_payload, idempotency_key, queue))
+        context.Process(
+            target=_real_redis_claim_worker,
+            args=(settings_payload, idempotency_key, queue),
+        )
         for _ in range(2)
     ]
     for process in processes:
@@ -654,7 +719,10 @@ def test_real_redis_atomic_claim_is_safe_across_processes() -> None:
         process.join(timeout=10)
         assert process.exitcode == 0
 
-    assert sorted(queue.get(timeout=2) for _ in processes) == ["ACQUIRED", "IN_PROGRESS"]
+    assert sorted(queue.get(timeout=2) for _ in processes) == [
+        "ACQUIRED",
+        "IN_PROGRESS",
+    ]
 
     redis_client = RedisClient(settings)
     store = RedisIdempotencyStore(

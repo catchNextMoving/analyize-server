@@ -1,6 +1,5 @@
 from dataclasses import dataclass
 
-
 _HORIZONTAL_OVERLAY_KERNEL_WIDTH_RATIO = 0.08
 _HORIZONTAL_OVERLAY_MIN_KERNEL_WIDTH = 16
 _HORIZONTAL_OVERLAY_DENSE_ROW_RATIO = 0.18
@@ -33,13 +32,20 @@ class _RawDetectedCandlePoint:
     body_ys: object
     vertical_span: float
 
+
 def _detect_candle_color_masks(cv2, np, hsv, target_window_size: int):
     saturation_floor = 55
     value_floor = 45
-    legacy_green_mask, legacy_red_mask = _legacy_candle_color_masks(cv2, np, hsv, 25, 25)
+    legacy_green_mask, legacy_red_mask = _legacy_candle_color_masks(
+        cv2, np, hsv, 25, 25
+    )
     legacy_polarity_hints = _legacy_color_polarity_hints(np, hsv, legacy_green_mask)
-    legacy_score = _score_candle_color_mask(cv2, np, legacy_green_mask, target_window_size)
-    legacy_score += _score_candle_color_mask(cv2, np, legacy_red_mask, target_window_size)
+    legacy_score = _score_candle_color_mask(
+        cv2, np, legacy_green_mask, target_window_size
+    )
+    legacy_score += _score_candle_color_mask(
+        cv2, np, legacy_red_mask, target_window_size
+    )
     if legacy_score > max(2000, hsv.shape[0] * 2):
         return _ColorMaskSelection(
             masks=[legacy_green_mask, legacy_red_mask],
@@ -54,15 +60,27 @@ def _detect_candle_color_masks(cv2, np, hsv, target_window_size: int):
     peaks = _dominant_hue_peaks(np, hsv, foreground_mask, max_peaks=8)
     candidates: list[_ColorMaskCandidate] = []
     for hue in peaks:
-        mask = _hue_band_mask(cv2, np, hsv, hue, radius=9, saturation_floor=saturation_floor, value_floor=value_floor)
+        mask = _hue_band_mask(
+            cv2,
+            np,
+            hsv,
+            hue,
+            radius=9,
+            saturation_floor=saturation_floor,
+            value_floor=value_floor,
+        )
         score = _score_candle_color_mask(cv2, np, mask, target_window_size)
         if score > 0:
-            candidates.append(_ColorMaskCandidate(mask=mask, hue=float(hue), score=float(score)))
+            candidates.append(
+                _ColorMaskCandidate(mask=mask, hue=float(hue), score=float(score))
+            )
 
     candidates = sorted(candidates, key=lambda candidate: candidate.score, reverse=True)
     selected: list[_ColorMaskCandidate] = []
     for candidate in candidates:
-        if any(_hue_distance(candidate.hue, existing.hue) < 12 for existing in selected):
+        if any(
+            _hue_distance(candidate.hue, existing.hue) < 12 for existing in selected
+        ):
             continue
         selected.append(candidate)
         if len(selected) >= 2:
@@ -108,7 +126,9 @@ def _dominant_hue_peaks(np, hsv, foreground_mask, *, max_peaks: int) -> list[int
     return peaks
 
 
-def _hue_band_mask(cv2, np, hsv, hue: int, *, radius: int, saturation_floor: int, value_floor: int):
+def _hue_band_mask(
+    cv2, np, hsv, hue: int, *, radius: int, saturation_floor: int, value_floor: int
+):
     lower = (hue - radius) % 180
     upper = (hue + radius) % 180
     if lower <= upper:
@@ -131,7 +151,9 @@ def _hue_band_mask(cv2, np, hsv, hue: int, *, radius: int, saturation_floor: int
 
 
 def _score_candle_color_mask(cv2, np, mask, target_window_size: int) -> float:
-    component_count, _labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    component_count, _labels, stats, _ = cv2.connectedComponentsWithStats(
+        mask, connectivity=8
+    )
     max_component_width = max(8, mask.shape[1] // max(8, target_window_size // 2))
     min_component_height = max(4, int(mask.shape[0] * 0.012))
     score = 0.0
@@ -148,9 +170,15 @@ def _score_candle_color_mask(cv2, np, mask, target_window_size: int) -> float:
 
 
 def _legacy_candle_color_masks(cv2, np, hsv, saturation_floor: int, value_floor: int):
-    green_mask = cv2.inRange(hsv, np.array([55, saturation_floor, value_floor]), np.array([95, 255, 255]))
-    red_mask_low = cv2.inRange(hsv, np.array([0, saturation_floor, value_floor]), np.array([15, 255, 255]))
-    red_mask_high = cv2.inRange(hsv, np.array([155, saturation_floor, value_floor]), np.array([179, 255, 255]))
+    green_mask = cv2.inRange(
+        hsv, np.array([55, saturation_floor, value_floor]), np.array([95, 255, 255])
+    )
+    red_mask_low = cv2.inRange(
+        hsv, np.array([0, saturation_floor, value_floor]), np.array([15, 255, 255])
+    )
+    red_mask_high = cv2.inRange(
+        hsv, np.array([155, saturation_floor, value_floor]), np.array([179, 255, 255])
+    )
     red_mask = cv2.bitwise_or(red_mask_low, red_mask_high)
     return green_mask, red_mask
 
@@ -183,7 +211,9 @@ def _infer_color_polarities(
             for index, color_index in enumerate(color_indices)
         }
         prices = [
-            _raw_point_price_level(point, crop_height, mapping.get(point.color_index, True))
+            _raw_point_price_level(
+                point, crop_height, mapping.get(point.color_index, True)
+            )
             for point in raw_points
         ]
         score = _price_series_roughness(prices)
@@ -193,7 +223,9 @@ def _infer_color_polarities(
     return best_mapping
 
 
-def _raw_point_price_level(point: _RawDetectedCandlePoint, crop_height: int, is_bullish: bool) -> float:
+def _raw_point_price_level(
+    point: _RawDetectedCandlePoint, crop_height: int, is_bullish: bool
+) -> float:
     close_y = point.body_top if is_bullish else point.body_bottom
     return 1.0 - (close_y / max(1, crop_height - 1))
 
@@ -202,8 +234,7 @@ def _price_series_roughness(prices: list[float]) -> float:
     if len(prices) < 2:
         return 0.0
     first_difference = sum(
-        abs(prices[index] - prices[index - 1])
-        for index in range(1, len(prices))
+        abs(prices[index] - prices[index - 1]) for index in range(1, len(prices))
     )
     second_difference = sum(
         abs(prices[index + 1] - (2 * prices[index]) + prices[index - 1])
@@ -240,7 +271,9 @@ def _clean_monochrome_component_mask(cv2, np, mask, target_window_size: int):
 
 
 def _remove_floating_ui_components(cv2, np, candle_mask, dark_mask):
-    component_count, _labels, stats, _ = cv2.connectedComponentsWithStats(dark_mask, connectivity=8)
+    component_count, _labels, stats, _ = cv2.connectedComponentsWithStats(
+        dark_mask, connectivity=8
+    )
     height, width = dark_mask.shape[:2]
     candidates: list[tuple[int, int, int, int]] = []
     for label in range(1, component_count):
@@ -263,10 +296,13 @@ def _remove_floating_ui_components(cv2, np, candle_mask, dark_mask):
                 continue
             other_center_x = other[0] + (other[2] / 2)
             horizontal_gap = abs(candidate_center_x - other_center_x)
-            vertical_gap = abs((candidate[1] + candidate[3] / 2) - (other[1] + other[3] / 2))
-            if horizontal_gap <= max(candidate[2], other[2]) * 0.55 and vertical_gap <= max(
-                candidate[3], other[3]
-            ) * 2.2:
+            vertical_gap = abs(
+                (candidate[1] + candidate[3] / 2) - (other[1] + other[3] / 2)
+            )
+            if (
+                horizontal_gap <= max(candidate[2], other[2]) * 0.55
+                and vertical_gap <= max(candidate[3], other[3]) * 2.2
+            ):
                 grouped_indices.update({index, other_index})
 
     if not grouped_indices:
@@ -292,7 +328,9 @@ def _remove_overlay_components(
     trim_right_axis: bool,
     min_area: int,
 ):
-    component_count, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    component_count, labels, stats, _ = cv2.connectedComponentsWithStats(
+        mask, connectivity=8
+    )
     cleaned = np.zeros_like(mask)
     max_component_width = max(8, mask.shape[1] // max(8, target_window_size // 2))
     for label in range(1, component_count):
@@ -304,11 +342,19 @@ def _remove_overlay_components(
         component_density = area / max(1, width * height)
         if width > max_component_width and component_density < 0.22:
             continue
-        if width > max_component_width * 2 and component_density < 0.30 and width > height:
+        if (
+            width > max_component_width * 2
+            and component_density < 0.30
+            and width > height
+        ):
             continue
         if height <= 3 and width > height * 2:
             continue
-        if height <= 10 and width >= max(12, max_component_width // 2) and width > height * 3:
+        if (
+            height <= 10
+            and width >= max(12, max_component_width // 2)
+            and width > height * 3
+        ):
             continue
         if width > max_component_width and width > height * 2:
             continue
@@ -328,11 +374,15 @@ def _remove_horizontal_overlay_lines(cv2, np, mask):
         _HORIZONTAL_OVERLAY_MIN_KERNEL_WIDTH,
         int(width * _HORIZONTAL_OVERLAY_KERNEL_WIDTH_RATIO),
     )
-    horizontal_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (horizontal_kernel_width, 1))
+    horizontal_kernel = cv2.getStructuringElement(
+        cv2.MORPH_RECT, (horizontal_kernel_width, 1)
+    )
     horizontal_segments = cv2.morphologyEx(mask, cv2.MORPH_OPEN, horizontal_kernel)
     if cv2.countNonZero(horizontal_segments) > 0:
         removal_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (3, 3))
-        horizontal_segments = cv2.dilate(horizontal_segments, removal_kernel, iterations=1)
+        horizontal_segments = cv2.dilate(
+            horizontal_segments, removal_kernel, iterations=1
+        )
         cleaned[horizontal_segments > 0] = 0
 
     row_counts = np.sum(mask > 0, axis=1)
@@ -356,12 +406,7 @@ def _dominant_body_bounds(np, dominant_mask, fallback_ys) -> tuple[int, int]:
     dense_threshold = max(
         2,
         int(np.ceil(float(np.percentile(positive_counts, 65)))),
-        int(
-            np.ceil(
-                float(np.max(positive_counts))
-                * _BODY_ROW_PEAK_DENSITY_RATIO
-            )
-        ),
+        int(np.ceil(float(np.max(positive_counts)) * _BODY_ROW_PEAK_DENSITY_RATIO)),
     )
     dense_rows = np.where(row_counts >= dense_threshold)[0]
     if len(dense_rows) < 2:
@@ -380,7 +425,10 @@ def _dominant_body_bounds(np, dominant_mask, fallback_ys) -> tuple[int, int]:
 
     best_segment = max(
         segments,
-        key=lambda segment: (sum(int(row_counts[row]) for row in segment), len(segment)),
+        key=lambda segment: (
+            sum(int(row_counts[row]) for row in segment),
+            len(segment),
+        ),
     )
     if len(best_segment) < 2:
         return int(np.percentile(fallback_ys, 10)), int(np.percentile(fallback_ys, 90))

@@ -13,7 +13,6 @@ from app.features.candle_masks import (
 )
 from app.features.chart_region import ChartRegionDetection, detect_chart_region
 
-
 _PROBE_WINDOW_SIZE = 48
 _X_PROFILE_SMOOTHING_WIDTHS = (3, 5, 7, 9)
 _X_PROFILE_THRESHOLD_RATIOS = (0.12, 0.15, 0.18, 0.20, 0.22, 0.25)
@@ -30,9 +29,7 @@ _BODY_WIDTH_FALLBACK_CONFIDENCE = 0.30
 @dataclass(frozen=True)
 class PhysicalCandleCountEstimate:
     count: int
-    pitch: float
     confidence: float
-    source: str
 
 
 class ImageCandlePreprocessing:
@@ -354,7 +351,9 @@ def _physical_candle_count_estimate(
         return None
 
     centers = [(left + right) / 2.0 for left, right in narrow_runs]
-    center_gaps = [right - left for left, right in zip(centers, centers[1:])]
+    center_gaps = [
+        right - left for left, right in zip(centers, centers[1:], strict=False)
+    ]
     if len(narrow_runs) >= _CENTER_PITCH_MIN_RUN_COUNT and center_gaps:
         center_pitch = float(median(center_gaps))
         coverage_ratio = (centers[-1] - centers[0]) / visible_width
@@ -379,9 +378,7 @@ def _physical_candle_count_estimate(
             )
             return PhysicalCandleCountEstimate(
                 count=max(1, round(visible_width / center_pitch) + 1),
-                pitch=center_pitch,
                 confidence=confidence,
-                source="center_spacing",
             )
 
     typical_body_width = float(median(right - left + 1 for left, right in narrow_runs))
@@ -389,9 +386,7 @@ def _physical_candle_count_estimate(
         return None
     return PhysicalCandleCountEstimate(
         count=max(1, round(visible_width / typical_body_width) + 1),
-        pitch=typical_body_width,
         confidence=_BODY_WIDTH_FALLBACK_CONFIDENCE,
-        source="body_width_fallback",
     )
 
 

@@ -11,13 +11,9 @@ def linear_slope(values: list[float]) -> float:
     x_mean = (len(values) - 1) / 2
     y_mean = mean(values)
     numerator = sum(
-        (index - x_mean) * (value - y_mean)
-        for index, value in enumerate(values)
+        (index - x_mean) * (value - y_mean) for index, value in enumerate(values)
     )
-    denominator = sum(
-        (index - x_mean) ** 2
-        for index in range(len(values))
-    )
+    denominator = sum((index - x_mean) ** 2 for index in range(len(values)))
     return numerator / denominator if denominator else 0.0
 
 

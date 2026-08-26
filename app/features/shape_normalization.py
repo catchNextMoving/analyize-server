@@ -1,7 +1,6 @@
 from app.domain.models import CandleFeaturePoint
 from app.domain.numeric import clamp
 
-
 _IMAGE_PRICE_CURVE_EXPONENT = 0.58
 
 
@@ -54,7 +53,9 @@ def fill_missing_feature_points(
         next_point = points[next_valid_index]
         assert previous_point is not None
         assert next_point is not None
-        ratio = (index - previous_valid_index) / (next_valid_index - previous_valid_index)
+        ratio = (index - previous_valid_index) / (
+            next_valid_index - previous_valid_index
+        )
         filled.append(_interpolate_feature_point(previous_point, next_point, ratio))
     return filled
 

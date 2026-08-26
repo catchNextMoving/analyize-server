@@ -65,8 +65,7 @@ def validate_image_input(
         raise ImageInputViolation(
             code="IMAGE_DIMENSIONS_TOO_LARGE",
             message=(
-                "image dimensions exceed the search server limit: "
-                f"{width}x{height}"
+                f"image dimensions exceed the search server limit: {width}x{height}"
             ),
         )
 
@@ -101,7 +100,7 @@ def _jpeg_dimensions(image_bytes: bytes) -> tuple[int, int] | None:
             continue
         if index + 2 > len(image_bytes):
             return None
-        segment_length = int.from_bytes(image_bytes[index:index + 2], "big")
+        segment_length = int.from_bytes(image_bytes[index : index + 2], "big")
         if segment_length < 2:
             return None
         if marker in {
@@ -121,8 +120,8 @@ def _jpeg_dimensions(image_bytes: bytes) -> tuple[int, int] | None:
         }:
             if index + 7 > len(image_bytes):
                 return None
-            height = int.from_bytes(image_bytes[index + 3:index + 5], "big")
-            width = int.from_bytes(image_bytes[index + 5:index + 7], "big")
+            height = int.from_bytes(image_bytes[index + 3 : index + 5], "big")
+            width = int.from_bytes(image_bytes[index + 5 : index + 7], "big")
             return width, height
         index += segment_length
     return None

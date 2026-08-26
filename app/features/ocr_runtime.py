@@ -46,7 +46,9 @@ class RapidOcrEngine:
         try:
             lock_timeout = remaining_timeout_seconds(59.0)
         except SearchDeadlineExceeded as exc:
-            raise OcrExecutionFailed("local OCR exceeded the search time budget") from exc
+            raise OcrExecutionFailed(
+                "local OCR exceeded the search time budget"
+            ) from exc
         if not self._inference_lock.acquire(timeout=lock_timeout):
             raise OcrExecutionFailed("local OCR exceeded the search time budget")
         try:

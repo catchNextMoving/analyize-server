@@ -53,7 +53,9 @@ class InMemoryMarketDataRepository:
         )
 
 
-def _fixture_candle_count(start_time: datetime, end_time: datetime, step: timedelta) -> int:
+def _fixture_candle_count(
+    start_time: datetime, end_time: datetime, step: timedelta
+) -> int:
     total_seconds = (end_time - start_time).total_seconds()
     step_seconds = step.total_seconds()
     if total_seconds <= 0 or step_seconds <= 0:

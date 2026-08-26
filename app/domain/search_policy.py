@@ -1,5 +1,4 @@
-from app.domain.enums import CandleInterval, MINUTE_CANDLE_INTERVALS
-
+from app.domain.enums import MINUTE_CANDLE_INTERVALS, CandleInterval
 
 SUPPORTED_SHORT_INTERVALS = tuple(
     interval for interval in CandleInterval if interval in MINUTE_CANDLE_INTERVALS
