@@ -456,6 +456,7 @@ def test_mobile_stock_chart_keeps_low_left_edge_and_excludes_floating_controls()
     assert result.quality.body_detection_ratio >= 0.7
 
 
+@pytest.mark.local_regression
 @pytest.mark.parametrize("image_name", ["test4.jpg", "test6.jpg"])
 def test_binance_price_region_excludes_volume_panel(image_name) -> None:
     image_path = Path("testImg") / image_name
@@ -469,6 +470,7 @@ def test_binance_price_region_excludes_volume_panel(image_name) -> None:
     assert region.region.y_end <= image.shape[0] * 0.65
 
 
+@pytest.mark.local_regression
 def test_test4_shape_preserves_breakout_after_volume_panel_split() -> None:
     image_path = Path("testImg/test4.jpg")
     if not image_path.exists():
@@ -488,6 +490,7 @@ def test_test4_shape_preserves_breakout_after_volume_panel_split() -> None:
     assert np.mean(prices[-12:]) > np.mean(prices[:20]) + 0.35
 
 
+@pytest.mark.local_regression
 def test_test6_shape_preserves_rising_structure_without_volume_artifacts() -> None:
     image_path = Path("testImg/test6.jpg")
     if not image_path.exists():
@@ -513,6 +516,7 @@ def test_test6_shape_preserves_rising_structure_without_volume_artifacts() -> No
     assert 118 <= prominent_wick_index <= 122
 
 
+@pytest.mark.local_regression
 @pytest.mark.skipif(
     not Path("testImg/stock_test1.jpg").exists(),
     reason="local stock chart regression image is not available",
@@ -536,6 +540,7 @@ def test_local_stock_test1_starts_from_low_price_region() -> None:
     )
 
 
+@pytest.mark.local_regression
 @pytest.mark.skipif(
     not Path("testImg/stock_test1.jpg").exists(),
     reason="local stock chart regression image is not available",
@@ -567,6 +572,7 @@ def test_local_stock_test1_is_stable_after_analysis_jpeg_reencoding() -> None:
     assert np.max(np.abs(original_prices - reencoded_prices)) < 0.2
 
 
+@pytest.mark.local_regression
 @pytest.mark.skipif(
     not Path("testImg/stock_test1.jpg").exists(),
     reason="local stock chart regression image is not available",
