@@ -23,12 +23,9 @@ feature/* or fix/*
 
 ## Pull request tests
 
-`.github/workflows/pull-request-test.yml` applies the same policy to pull requests targeting `develop` and `main`. Two jobs run independently:
+`.github/workflows/develop-pull-request-test.yml` runs one `개발 브랜치 일반 자동 테스트` check for pull requests targeting `develop`. `.github/workflows/pull-request-test.yml` runs one `운영 브랜치 일반 자동 테스트` check for pull requests targeting `main`. Both install the required test extras, run Ruff lint and format checks, and run `python -m pytest -q -m "not integration and not local_regression"`. PostgreSQL, Redis, and OpenAI are represented by fakes or mocks.
 
-1. General automated checks install the required test extras, run Ruff lint and format checks, and run `python -m pytest -q -m "not integration and not local_regression"`. PostgreSQL, Redis, and OpenAI are represented by fakes or mocks.
-2. The container job validates that the production Dockerfile builds without publishing an image. This is an artifact build check, not a service integration test.
-
-The aggregate result is recorded on the pull-request head commit as `ci/pull-request-test/<base branch>`. A release cannot start unless the latest `ci/pull-request-test/main` state is `success`.
+Pull requests targeting `develop` therefore show only the automated-test check. Pull requests targeting `main` additionally run `.github/workflows/release-metadata-validation.yml`, whose check is `배포용 릴리즈 정보 검증`, so main release PRs show exactly two checks. After a main release PR is merged, the release workflow confirms that both check runs succeeded before tagging or deployment.
 
 Automated tests never call paid OpenAI providers. Tests that require the ignored local `testImg` directory use the `local_regression` marker and are explicitly excluded from pull-request automation. Developers run those search and OCR regression checks only when needed with `python -m pytest -q -m local_regression`. Synthetic in-memory image unit tests remain part of the general automated suite because they require no repository image assets or external services.
 
@@ -56,7 +53,7 @@ The title version must equal `app.__version__`. The release workflow rejects an 
 
 After the user merges the main release pull request, `.github/workflows/publish-and-deploy.yml`:
 
-1. verifies the successful main PR test status;
+1. verifies that the main PR automated tests and release metadata validation both succeeded;
 2. verifies that the PR came from the same repository's `develop` branch;
 3. validates the exact PR title, application version, merge commit, and `main` ancestry;
 4. fails before tagging when the central deployment GitHub App configuration is missing;

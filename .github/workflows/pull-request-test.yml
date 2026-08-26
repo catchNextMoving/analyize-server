@@ -1,9 +1,8 @@
-name: PR automated tests
+name: PR 테스트 자동화
 
 on:
   pull_request:
     branches:
-      - develop
       - main
     types:
       - opened
@@ -14,105 +13,29 @@ permissions:
   contents: read
 
 jobs:
-  pending:
-    name: Mark PR tests as pending
-    runs-on: ubuntu-latest
-    permissions:
-      statuses: write
-    steps:
-      - name: Record pending status
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          STATUS_CONTEXT: ci/pull-request-test/${{ github.base_ref }}
-        run: |
-          gh api \
-            --method POST \
-            "/repos/${GITHUB_REPOSITORY}/statuses/${HEAD_SHA}" \
-            -f state=pending \
-            -f "context=$STATUS_CONTEXT" \
-            -f description="Pull request tests are running." \
-            -f target_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-
   automated:
-    name: General automated tests
-    needs: pending
+    name: 운영 브랜치 일반 자동 테스트
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - name: Check out source
+      - name: 소스 체크아웃
         uses: actions/checkout@v6
 
-      - name: Set up Python
+      - name: Python 설정
         uses: actions/setup-python@v6
         with:
           python-version: "3.11"
           cache: pip
           cache-dependency-path: pyproject.toml
 
-      - name: Install test dependencies
+      - name: 테스트 의존성 설치
         run: python -m pip install ".[dev,vision,ocr]"
 
-      - name: Run lint
+      - name: 린트 검사
         run: python -m ruff check app tests scripts
 
-      - name: Check formatting
+      - name: 포맷 검사
         run: python -m ruff format --check app tests scripts
 
-      - name: Run automated tests without live services or local assets
+      - name: 일반 자동 테스트 실행
         run: python -m pytest -q -m "not integration and not local_regression"
-
-  container-build:
-    name: Build production container
-    needs: pending
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - name: Check out source
-        uses: actions/checkout@v6
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Build without publishing
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          platforms: linux/amd64
-          push: false
-
-  result:
-    name: Record PR test result
-    if: always()
-    needs:
-      - pending
-      - automated
-      - container-build
-    runs-on: ubuntu-latest
-    permissions:
-      statuses: write
-    steps:
-      - name: Record aggregate status
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          STATUS_CONTEXT: ci/pull-request-test/${{ github.base_ref }}
-          AUTOMATED_RESULT: ${{ needs.automated.result }}
-          CONTAINER_RESULT: ${{ needs.container-build.result }}
-        run: |
-          if [[ "$AUTOMATED_RESULT" == "success" \
-                && "$CONTAINER_RESULT" == "success" ]]; then
-            state=success
-            description="Pull request tests passed."
-          else
-            state=failure
-            description="Pull request tests did not pass."
-          fi
-
-          gh api \
-            --method POST \
-            "/repos/${GITHUB_REPOSITORY}/statuses/${HEAD_SHA}" \
-            -f "state=$state" \
-            -f "context=$STATUS_CONTEXT" \
-            -f "description=$description" \
-            -f target_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"

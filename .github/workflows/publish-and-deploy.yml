@@ -25,8 +25,8 @@ jobs:
     if: github.event.pull_request.merged == true
     runs-on: ubuntu-latest
     permissions:
+      checks: read
       contents: write
-      statuses: read
     outputs:
       release-tag: ${{ steps.release.outputs.release-tag }}
       release-version: ${{ steps.release.outputs.release-version }}
@@ -43,20 +43,26 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Require successful PR tests
+      - name: Require successful main PR checks
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          test_state="$(gh api \
-            "/repos/${GITHUB_REPOSITORY}/commits/${PR_HEAD_SHA}/statuses?per_page=100" \
-            --jq '[.[] | select(.context == "ci/pull-request-test/main")][0].state // "missing"')"
+          check_runs="$(gh api \
+            -H "Accept: application/vnd.github+json" \
+            "/repos/${GITHUB_REPOSITORY}/commits/${PR_HEAD_SHA}/check-runs?per_page=100")"
+          test_conclusion="$(jq -r \
+            '[.check_runs[] | select(.name == "운영 브랜치 일반 자동 테스트")][0].conclusion // "missing"' \
+            <<< "$check_runs")"
+          release_conclusion="$(jq -r \
+            '[.check_runs[] | select(.name == "배포용 릴리즈 정보 검증")][0].conclusion // "missing"' \
+            <<< "$check_runs")"
 
-          if [[ "$test_state" != "success" ]]; then
-            echo "Release requires successful PR tests for ${PR_HEAD_SHA}; current state: ${test_state}." >&2
+          if [[ "$test_conclusion" != "success" || "$release_conclusion" != "success" ]]; then
+            echo "Release requires successful main PR checks for ${PR_HEAD_SHA}." >&2
+            echo "PR tests: ${test_conclusion}; release validation: ${release_conclusion}." >&2
             exit 1
           fi
-
       - name: Validate release version and main ancestry
         id: release
         shell: bash

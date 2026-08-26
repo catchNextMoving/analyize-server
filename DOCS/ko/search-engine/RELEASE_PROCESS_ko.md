@@ -23,12 +23,9 @@ feature/* 또는 fix/*
 
 ## PR 자동 테스트
 
-`.github/workflows/pull-request-test.yml`은 `develop`과 `main` 대상 PR에 동일한 정책을 적용한다. 두 Job이 독립적으로 실행된다.
+`.github/workflows/develop-pull-request-test.yml`은 `develop` 대상 PR에서 `개발 브랜치 일반 자동 테스트` check 하나를 실행한다. `.github/workflows/pull-request-test.yml`은 `main` 대상 PR에서 `운영 브랜치 일반 자동 테스트` check 하나를 실행한다. 두 Workflow 모두 필요한 test extra를 설치하고 Ruff lint·format 검사와 `python -m pytest -q -m "not integration and not local_regression"`을 실행하며 PostgreSQL, Redis, OpenAI는 fake 또는 mock으로 대체한다.
 
-1. 일반 자동 검사는 필요한 test extra를 설치하고 Ruff lint·format 검사와 `python -m pytest -q -m "not integration and not local_regression"`을 실행한다. PostgreSQL, Redis, OpenAI는 fake 또는 mock으로 대체한다.
-2. Container Job은 이미지를 게시하지 않고 운영 Dockerfile 빌드 가능 여부를 검증한다. 이는 산출물 빌드 검사이며 service integration 테스트가 아니다.
-
-통합 결과는 PR head commit에 `ci/pull-request-test/<base branch>` 상태로 기록한다. 최신 `ci/pull-request-test/main` 상태가 `success`가 아니면 릴리스를 시작하지 않는다.
+따라서 `develop` 대상 PR에는 자동 테스트 하나만 표시된다. `main` 대상 PR에는 `.github/workflows/release-metadata-validation.yml`의 `배포용 릴리즈 정보 검증`이 추가되어 정확히 두 항목만 표시된다. main 릴리스 PR이 머지되면 릴리스 Workflow가 두 check run의 성공을 다시 확인한 뒤 tag 생성과 배포를 진행한다.
 
 자동 테스트에서는 유료 OpenAI provider를 호출하지 않는다. Git에서 제외한 로컬 `testImg` 디렉터리가 필요한 테스트에는 `local_regression` marker를 사용하고 PR 자동화에서 명시적으로 제외한다. 개발자는 검색·OCR 회귀 확인이 필요할 때만 `python -m pytest -q -m local_regression`으로 실행한다. 저장소 이미지 자산이나 외부 서비스가 필요 없는 in-memory 합성 이미지 단위 테스트는 일반 자동 테스트에 계속 포함한다.
 
@@ -56,7 +53,7 @@ release: vMAJOR.MINOR.PATCH-beta.N
 
 사용자가 main 릴리스 PR을 머지하면 `.github/workflows/publish-and-deploy.yml`이 다음을 수행한다.
 
-1. main PR 자동 테스트 성공 상태를 검증한다.
+1. main PR 자동 테스트와 릴리스 메타데이터 검증이 모두 성공했는지 확인한다.
 2. PR이 같은 저장소의 `develop`에서 시작됐는지 검증한다.
 3. 정확한 PR 제목, 애플리케이션 버전, merge commit과 `main` ancestry를 검증한다.
 4. 중앙 배포 GitHub App 설정이 없으면 tag 생성 전에 실패한다.

@@ -1,4 +1,4 @@
-name: PR release validation
+name: PR 릴리즈 검증
 
 on:
   pull_request:
@@ -15,20 +15,20 @@ permissions:
 
 jobs:
   validate-release:
-    name: Validate production release metadata
+    name: 배포용 릴리즈 정보 검증
     runs-on: ubuntu-latest
     steps:
-      - name: Check out source and tags
+      - name: 소스와 태그 체크아웃
         uses: actions/checkout@v6
         with:
           fetch-depth: 0
 
-      - name: Set up Python
+      - name: Python 설정
         uses: actions/setup-python@v6
         with:
           python-version: "3.11"
 
-      - name: Validate release title, application version, and tag availability
+      - name: 릴리즈 정보 검증
         shell: bash
         env:
           PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
