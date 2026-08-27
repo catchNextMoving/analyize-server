@@ -15,7 +15,7 @@
 
 다음 repository 설정이 모두 있을 때만 중앙 호출을 활성화한다.
 
-- Actions variable `CNT_DEPLOY_APP_ID`
+- GitHub App Client ID를 담은 Actions variable `CNT_DEPLOY_CLIENT_ID`
 - Actions secret `CNT_DEPLOY_APP_PRIVATE_KEY`
 
 두 설정은 모두 필수다. 하나라도 없으면 release tag를 만들거나 image를 게시하기 전에 운영 릴리스가 실패한다. GitHub App은 deployment 저장소에만 설치하고 Actions write 권한을 부여한다.

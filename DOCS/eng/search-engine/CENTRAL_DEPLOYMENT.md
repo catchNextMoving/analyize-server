@@ -15,7 +15,7 @@ After an approved main release pull request is merged, the source workflow dispa
 
 The dispatch is enabled only when both repository settings exist:
 
-- Actions variable `CNT_DEPLOY_APP_ID`
+- Actions variable `CNT_DEPLOY_CLIENT_ID` containing the GitHub App Client ID
 - Actions secret `CNT_DEPLOY_APP_PRIVATE_KEY`
 
 Both settings are mandatory. If either is absent, the production release fails before creating the release tag or publishing the image. The GitHub App is installed only on the deployment repository with Actions write permission.
