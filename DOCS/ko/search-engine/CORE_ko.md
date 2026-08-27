@@ -49,12 +49,17 @@ MULTI_SCALE
 MVP에서 우선 지원하는 `interval`
 
 ```text
+5m
+15m
+30m
 1h
 4h
 1d
 3d
 1w
 ```
+
+단기봉 `5m`, `15m`, `30m`은 Binance의 `BTCUSDT`, `ETHUSDT`만 대상으로 하며 `SPOT`, `USD_M_FUTURES` 상품을 모두 포함한다.
 
 `FIXED_WINDOW` profile에서 우선 지원하는 `window_size`
 
@@ -80,7 +85,7 @@ window_size 120 -> stride 12
 window_size 144 -> stride 12
 ```
 
-`FIXED_WINDOW` 리샘플링 규칙 : 사용자 이미지에서 인식된, 또는 찾고자 하는 캔들 수를 기준으로 가장 가까운 `window_size`를 선택한다.
+`FIXED_WINDOW` 리샘플링 규칙: 첨부 차트에서 인식하거나 해석된 DB 범위에서 조회한 candle 수를 기준으로 가장 가까운 `window_size`를 선택한다.
 
 `MULTI_SCALE` profile은 이 `window_size`를 그대로 쓰지 않는다. 원본 구간 길이인 `raw_window_size`와 embedding 길이인 `embedding_resolution`을 분리해서 사용한다.
 
@@ -420,8 +425,10 @@ chart_window_feature_multiscale_er48_1h   -> HNSW index
 
 ```text
 내부 후보 풀:
-top_k * 5
+top_k * 10
 ```
+
+여기서 `pool`은 재랭킹을 위해 준비한 후보 캔들 구간 모음을 뜻하며 thread pool이나 worker pool과는 무관하다. 완전한 DB OHLCV 윈도우가 있는 후보만 목표 개수에 포함한다. 불완전한 윈도우를 제외하면 목표 개수를 채우거나 더 이상 후보가 없을 때까지 다음 순위 feature row를 계속 조회한다.
 
 ## 9. Metadata Filter
 
@@ -588,11 +595,13 @@ MVP 현재 구현에서는 거래량/거래대금 hard filter를 `min_avg_quote_
 }
 ```
 
-검색 로직은 자연어를 직접 처리하지 않는다. 항상 변환된 `SearchOption` 기준으로 동작한다.
+요청 해석 단계는 설정된 heuristic 또는 OpenAI resolver로 `prompt_text`를 해석할 수 있다. 후보 검색과 ranking은 raw 자연어를 직접 사용하지 않고 해석된 metadata와 effective `SearchOptions`만 사용한다.
 
 ## 11. 2차 Reranking
 
 1차 후보의 원본 OHLCV를 조회해서 정밀 비교한다.
+
+후보는 원본 캔들 수가 `window_size`와 정확히 같고 open time이 후보 interval 기준으로 연속일 때만 reranking 대상이 된다. 불완전하거나 불연속인 window는 제외하고 구조화 로그에 기록한다. 1차 동점은 요청 interval을 우선한 뒤 안정적인 후보 key로 정렬하며, 최종 점수와 vector distance가 모두 같은 완전 동점은 repository 순서를 유지한다.
 
 reranking 요소:
 
@@ -608,6 +617,8 @@ reranking 요소:
 ```
 
 거래량은 이 단계에서 반영한다.
+
+`quote_volume`은 누락과 실제 0을 구분하며 단위가 다른 base-asset `volume`으로 대체하지 않는다. 비교 양쪽 중 하나라도 quote volume이 누락되면 해당 비교의 `volume_pattern` component를 비활성화한다.
 
 `MULTI_SCALE` profile의 reranking은 시간축 비율을 추가로 고려한다.
 
@@ -656,7 +667,7 @@ query_source:
   image_extracted
 ```
 
-progressive 응답의 `input_pattern.extractionMethod`는 프론트 표시용 출처 필드다. `query_source` 순서에 대응해 `database`, `database_with_image_tail`, `image_fallback`을 반환한다.
+progressive 응답의 `input_pattern.extractionMethod`는 프론트 표시용 출처 필드다. `query_source` 순서에 대응해 `database`, `database_with_image_tail`, `image_fallback`을 반환한다. `input_pattern.extractionConfidence`는 준비된 패턴 자체의 신뢰도다. 순수 DB는 `1.0`, hybrid는 DB candle 수와 image tail 품질의 가중값, image fallback은 image shape 품질을 사용한다. 원본 OCR 신뢰도는 `input_pattern.sourceChart.confidence`에 별도로 남는다. 표시 projection도 source별로 구분하여 DB가 담당하는 point에는 실제 OHLC의 절대 꼬리 확장을 사용하고, 몸통 가격 span이 평평하면 전체 OHLC 범위를 fallback으로 사용하며, 비율 기반 꼬리 승격은 이미지에서 만든 point에만 적용한다.
 
 `missing_fields`는 `needs_clarification`일 때만 사용한다.
 
@@ -680,6 +691,7 @@ search_intent_interpretation_failed
 low_search_intent_confidence
 unsupported_search_intent
 market_data_lookup_failed
+market_symbol_lookup_failed
 db_ohlcv_not_found
 db_ohlcv_partial_coverage
 db_ohlcv_recent_lag
@@ -690,6 +702,7 @@ image_candle_extraction_failed
 unsupported_symbol
 feature_table_not_found
 candidate_search_failed
+ranking_failed
 low_candidate_count
 development_adapter
 ```
@@ -714,6 +727,9 @@ feature_version
 
 ```text
 interval:
+  5m
+  15m
+  30m
   1h
   4h
   1d

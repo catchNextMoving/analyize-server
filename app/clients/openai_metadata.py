@@ -1,22 +1,34 @@
 import base64
 import json
-from datetime import datetime, timezone
+import logging
+from datetime import datetime
+from time import perf_counter
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from app.clients.openai_client import OpenAIClient
 from app.domain.enums import CandleInterval, WarningCode
+from app.domain.listings import normalize_product_form
+from app.external_io import ProviderError, ProviderInvalidResponse
 from app.features.chart_metadata import ChartMetadataExtractor, ExtractedChartMetadata
 from app.schemas.analysis import AnalysisSearchRequest, DateRange, WarningMessage
 
+logger = logging.getLogger(__name__)
+
 
 CHART_METADATA_PROMPT = """\
-This image is a cryptocurrency chart screenshot.
-Extract chart metadata for a crypto chart search pipeline.
+This image is a financial chart screenshot. It may show a cryptocurrency,
+stock, ETF, index, commodity, or another instrument.
+Extract source-chart metadata for a chart-shape similarity search pipeline.
 
 Fields:
-- symbol: trading pair, e.g. BTCUSDT
-- exchange: exchange or app source, e.g. Binance
-- interval: one of 1h, 4h, 1d, 3d, 1w
+- instrument_name: displayed instrument or company name, e.g. 온코닉테라퓨틱스
+- symbol: displayed ticker, market code, or trading pair when present; null when only a name is shown
+- asset_class: one of crypto, stock, etf, index, commodity, forex, or unknown
+- instrument_type: e.g. spot, perpetual, futures, common_stock, or null
+- product_form: cash, derivative, or null
+- exchange: exchange or app source, e.g. Binance, KRX, Kiwoom; null when unknown
+- interval: one of 5m, 15m, 30m, 1h, 4h, 1d, 3d, 1w
 - visible_start_time: ISO 8601 timestamp for the left edge of the visible chart range
 - visible_end_time: ISO 8601 timestamp for the right edge of the visible chart range
 - visible_time_ticks: date/time tick labels visible on the x-axis
@@ -26,7 +38,9 @@ Fields:
 - confidence: 0.0 to 1.0
 - uncertain_fields
 
-Do not guess symbol or interval when unknown.
+Do not convert a stock name into a cryptocurrency pair. Do not guess symbol or interval when unknown.
+Recognize localized timeframe labels. In Korean chart UIs, 5분/15분/30분 mean
+5m/15m/30m, 일 means 1d, and 주 means 1w.
 For visible_start_time and visible_end_time, infer an approximate range when:
 - at least one full x-axis date/time tick is visible, and
 - the interval is visible, and
@@ -49,6 +63,7 @@ class OpenAIChartMetadataExtractor(ChartMetadataExtractor):
         confidence_threshold: float = 0.65,
         default_timezone: str = "Asia/Seoul",
         fallback_extractor: ChartMetadataExtractor | None = None,
+        client: OpenAIClient | None = None,
     ) -> None:
         self.api_key = api_key
         self.model = model
@@ -56,6 +71,7 @@ class OpenAIChartMetadataExtractor(ChartMetadataExtractor):
         self.confidence_threshold = confidence_threshold
         self.default_timezone = _zoneinfo(default_timezone)
         self.fallback_extractor = fallback_extractor or ChartMetadataExtractor()
+        self.client = client or OpenAIClient(api_key, timeout_seconds)
 
     def extract(
         self,
@@ -71,9 +87,19 @@ class OpenAIChartMetadataExtractor(ChartMetadataExtractor):
         if not image_bytes or not fallback.missing_fields:
             return fallback
 
+        started_at = perf_counter()
         try:
             payload = self._request_metadata(image_bytes, image_filename)
-        except Exception:
+        except ProviderError as exc:
+            logger.warning(
+                "OpenAI chart metadata extraction failed",
+                extra={
+                    "request_id": request.request_id,
+                    "failure_stage": "openai_metadata",
+                    "error_type": type(exc).__name__,
+                    "elapsed_ms": round((perf_counter() - started_at) * 1000),
+                },
+            )
             return ExtractedChartMetadata(
                 symbol=fallback.symbol,
                 interval=fallback.interval,
@@ -85,6 +111,10 @@ class OpenAIChartMetadataExtractor(ChartMetadataExtractor):
                         message="OpenAI chart metadata extraction failed",
                     ),
                 ],
+                instrument_name=fallback.instrument_name,
+                asset_class=fallback.asset_class,
+                instrument_type=fallback.instrument_type,
+                product_form=fallback.product_form,
                 exchange=fallback.exchange,
                 chart_type=fallback.chart_type,
                 confidence=fallback.confidence,
@@ -96,7 +126,10 @@ class OpenAIChartMetadataExtractor(ChartMetadataExtractor):
 
         parsed = _metadata_from_payload(payload, default_timezone=self.default_timezone)
         warnings = [*fallback.warnings, *parsed.warnings]
-        low_confidence = parsed.confidence is not None and parsed.confidence < self.confidence_threshold
+        low_confidence = (
+            parsed.confidence is not None
+            and parsed.confidence < self.confidence_threshold
+        )
         if low_confidence:
             warnings.append(
                 WarningMessage(
@@ -113,8 +146,14 @@ class OpenAIChartMetadataExtractor(ChartMetadataExtractor):
             )
         uncertain_fields = _normalize_uncertain_fields(parsed.uncertain_fields)
         warnings.extend(_uncertain_field_warnings(uncertain_fields))
-        parsed_symbol = None if low_confidence or "symbol" in uncertain_fields else parsed.symbol
-        parsed_interval = None if low_confidence or "interval" in uncertain_fields else parsed.interval
+        parsed_symbol = (
+            None if low_confidence or "symbol" in uncertain_fields else parsed.symbol
+        )
+        parsed_interval = (
+            None
+            if low_confidence or "interval" in uncertain_fields
+            else parsed.interval
+        )
         parsed_date_range = (
             None
             if low_confidence or _date_range_is_uncertain(uncertain_fields)
@@ -126,6 +165,10 @@ class OpenAIChartMetadataExtractor(ChartMetadataExtractor):
             interval=request.interval or fallback.interval or parsed_interval,
             date_range=request.date_range or fallback.date_range or parsed_date_range,
             warnings=warnings,
+            instrument_name=parsed.instrument_name or fallback.instrument_name,
+            asset_class=parsed.asset_class or fallback.asset_class,
+            instrument_type=parsed.instrument_type or fallback.instrument_type,
+            product_form=parsed.product_form or fallback.product_form,
             exchange=parsed.exchange or fallback.exchange,
             chart_type=parsed.chart_type or fallback.chart_type,
             confidence=parsed.confidence,
@@ -135,11 +178,11 @@ class OpenAIChartMetadataExtractor(ChartMetadataExtractor):
             date_range_inference_reason=parsed.date_range_inference_reason,
         )
 
-    def _request_metadata(self, image_bytes: bytes, image_filename: str | None) -> dict[str, Any]:
-        from openai import OpenAI
-
-        client = OpenAI(api_key=self.api_key, timeout=self.timeout_seconds)
-        response = client.responses.create(
+    def _request_metadata(
+        self, image_bytes: bytes, image_filename: str | None
+    ) -> dict[str, Any]:
+        response = self.client.create_response(
+            timeout_seconds=self.timeout_seconds,
             model=self.model,
             input=[
                 {
@@ -172,8 +215,14 @@ class OpenAIChartMetadataExtractor(ChartMetadataExtractor):
         )
         output_text = getattr(response, "output_text", None)
         if not output_text:
-            raise ValueError("OpenAI response did not include output_text")
-        return json.loads(output_text)
+            raise ProviderInvalidResponse("OpenAI response did not include output_text")
+        try:
+            payload = json.loads(output_text)
+        except json.JSONDecodeError as exc:
+            raise ProviderInvalidResponse("OpenAI response was not valid JSON") from exc
+        if not isinstance(payload, dict):
+            raise ProviderInvalidResponse("OpenAI response must be a JSON object")
+        return payload
 
 
 def _metadata_from_payload(
@@ -199,13 +248,21 @@ def _metadata_from_payload(
         interval=interval,
         date_range=date_range,
         warnings=[],
+        instrument_name=_normalize_optional_string(payload.get("instrument_name")),
+        asset_class=_normalize_optional_string(payload.get("asset_class")),
+        instrument_type=_normalize_optional_string(payload.get("instrument_type")),
+        product_form=normalize_product_form(
+            _normalize_optional_string(payload.get("product_form"))
+        ),
         exchange=_normalize_optional_string(payload.get("exchange")),
         chart_type=_normalize_optional_string(payload.get("chart_type")),
         confidence=_normalize_confidence(payload.get("confidence")),
         uncertain_fields=tuple(str(field) for field in uncertain_fields),
         visible_time_ticks=tuple(str(tick) for tick in visible_time_ticks),
         date_range_is_inferred=bool(payload.get("date_range_is_inferred")),
-        date_range_inference_reason=_normalize_optional_string(payload.get("date_range_inference_reason")),
+        date_range_inference_reason=_normalize_optional_string(
+            payload.get("date_range_inference_reason")
+        ),
     )
 
 
@@ -220,7 +277,10 @@ def _normalize_uncertain_fields(fields: tuple[str, ...]) -> set[str]:
 
 
 def _date_range_is_uncertain(fields: set[str]) -> bool:
-    return any(field in fields for field in ("date_range", "visible_start_time", "visible_end_time"))
+    return any(
+        field in fields
+        for field in ("date_range", "visible_start_time", "visible_end_time")
+    )
 
 
 def _uncertain_field_warnings(fields: set[str]) -> list[WarningMessage]:
@@ -229,7 +289,8 @@ def _uncertain_field_warnings(fields: set[str]) -> list[WarningMessage]:
     return [
         WarningMessage(
             code=WarningCode.MISSING_CHART_METADATA,
-            message="metadata extractor marked fields as uncertain: " + ", ".join(sorted(fields)),
+            message="metadata extractor marked fields as uncertain: "
+            + ", ".join(sorted(fields)),
         )
     ]
 
@@ -239,9 +300,31 @@ def _metadata_schema() -> dict[str, Any]:
         "type": "object",
         "additionalProperties": False,
         "properties": {
+            "instrument_name": {"type": ["string", "null"]},
             "symbol": {"type": ["string", "null"]},
+            "asset_class": {
+                "type": ["string", "null"],
+                "enum": [
+                    "crypto",
+                    "stock",
+                    "etf",
+                    "index",
+                    "commodity",
+                    "forex",
+                    "unknown",
+                    None,
+                ],
+            },
+            "instrument_type": {"type": ["string", "null"]},
+            "product_form": {
+                "type": ["string", "null"],
+                "enum": ["cash", "derivative", None],
+            },
             "exchange": {"type": ["string", "null"]},
-            "interval": {"type": ["string", "null"], "enum": ["1h", "4h", "1d", "3d", "1w", None]},
+            "interval": {
+                "type": ["string", "null"],
+                "enum": ["5m", "15m", "30m", "1h", "4h", "1d", "3d", "1w", None],
+            },
             "visible_start_time": {"type": ["string", "null"]},
             "visible_end_time": {"type": ["string", "null"]},
             "visible_time_ticks": {
@@ -258,7 +341,11 @@ def _metadata_schema() -> dict[str, Any]:
             },
         },
         "required": [
+            "instrument_name",
             "symbol",
+            "asset_class",
+            "instrument_type",
+            "product_form",
             "exchange",
             "interval",
             "visible_start_time",
@@ -339,7 +426,11 @@ def _data_url(image_bytes: bytes, image_filename: str | None) -> str:
 
 def _mime_type(image_bytes: bytes, image_filename: str | None) -> str:
     filename = (image_filename or "").lower()
-    if filename.endswith(".jpg") or filename.endswith(".jpeg") or image_bytes.startswith(b"\xff\xd8"):
+    if (
+        filename.endswith(".jpg")
+        or filename.endswith(".jpeg")
+        or image_bytes.startswith(b"\xff\xd8")
+    ):
         return "image/jpeg"
     if filename.endswith(".webp"):
         return "image/webp"

@@ -19,13 +19,17 @@ POST /api/v1/searches
 - image: optional image/jpeg or image/png file
 ```
 
-For backward compatibility, the server also accepts `request` as a plain form text field containing a JSON string.
+The HTTP input adapter uses Starlette's standard streaming multipart parser. A bounded request stream enforces the configured image limit plus 1 MiB overhead even when `Content-Length` is absent. File parts are spooled by the parser and read in bounded chunks. The server never performs raw boundary splitting or legacy part-name recovery. api/multipart_search.py owns multipart parsing and image-input validation; api/analysis.py retains only endpoint orchestration.
 
-The HTTP input adapter first reads `request` and `image` through FastAPI/Starlette's multipart form parser. If `request` is not available as a normal form key, the adapter scans the raw multipart body by boundary and recovers either the `name=request` part or an `application/json` part. This fallback is a compatibility layer for differences between Spring `RestClient` `application/json` multipart parts and python-multipart parsing. The recovered JSON must still pass the existing `AnalysisSearchRequest` Pydantic validation.
-
-If the `request` part is still missing, the server returns `400` with `missing_request_part` detail. The detail includes a summary of part names, filenames, and content types recognized by the form parser and raw parser for E2E debugging.
+Only one `request` and at most one `image` part are accepted; unknown or duplicate parts are rejected. `request` must be UTF-8 JSON and pass `AnalysisSearchRequest` validation. `image` magic must identify PNG or JPEG, an explicit MIME must agree with that signature, and byte/pixel/side limits are checked before OCR or image feature work.
 
 Search execution logic does not use natural language directly. Natural language first goes through search-intent interpretation and is normalized into `SearchOption`, metadata supplements, filters, and reranking weights. Search then runs from those structured settings.
+
+The FastAPI application constructs one `AnalysisService` object graph from validated startup settings and stores it on application state. Integrated and progressive routes reuse that instance, including repository/provider objects and their internal caches, instead of rebuilding it per request. Invalid backend/provider configuration therefore fails during application creation.
+
+After each flow prepares its query feature, query-candle source, and effective options, both use the same `SearchExecutionService` for candidate lookup, feature-table/repository failure conversion, empty-candidate handling, lazy query-candle loading, reranking, and final `top_k` truncation. The common result uses `not_found` internally. The integrated response preserves top-level `not_found`, while the progressive response preserves its established top-level `ok` with `result_set.status=not_found` representation.
+
+`AnalysisService` coordinates this flow through four focused components: `SearchRequestResolver` for metadata/intent/catalog interpretation, `QueryPreparationService` for DB/image source selection and fallback, `SearchExecutionService` for candidate search and reranking, and `SearchResponseMapper` for external response construction. ProgressiveContractValidator returns typed invariant violations for both the HTTP boundary and domain service; the API converts version/hash violations to HTTP 409 while the service maps domain violations to structured search responses. Integrated and progressive options use the same `search_options` policy builder. Quote and market-type ordering is defined once in `domain/market_policy.py`.
 
 ## 2. Chart Metadata Extraction
 
@@ -42,7 +46,7 @@ confidence
 uncertain_fields
 ```
 
-The current search pipeline always uses `local_ocr` for metadata extraction. Runtime backend selection by environment variable is disabled for metadata extraction.
+The metadata extractor is selected with `METADATA_EXTRACTOR_BACKEND`. The safe default is `local_ocr`.
 
 ```text
 local_ocr
@@ -50,16 +54,25 @@ local_ocr
   - decodes images and writes debug crops with OpenCV
   - reads symbol, interval, and x-axis tick text with RapidOCR ONNX runtime
   - estimates date_range with a rule parser
+
+hybrid
+  - calls OpenAI vision only when local_ocr still has missing fields
+  - safely falls back to local_ocr when OPENAI_API_KEY is absent
+  - enable only after product policy and user consent allow external image transfer
+
+openai
+  - uses local_ocr as the fallback and fills missing source metadata with OpenAI vision
+  - requires OPENAI_API_KEY
 ```
 
-The OpenAI vision metadata extractor implementation remains in the codebase, but the runtime does not select it. `METADATA_EXTRACTOR_BACKEND` is kept only for backward-compatible local env files and does not affect metadata extractor selection.
+The OpenAI vision prompt supports stock, ETF, index, commodity, forex, and cryptocurrency source charts and does not convert a source instrument name into a cryptocurrency symbol.
 
 Local OCR principles:
 
 ```text
 Trust structured request/UI values and prompt/filename hints first.
 Use local OCR only for missing image-derived fields.
-When required metadata is still missing, return needs_clarification without running search.
+When metadata remains incomplete but image-shape extraction is usable, continue with image_extracted search.
 ```
 
 Server implementation:
@@ -70,15 +83,15 @@ ChartMetadataExtractor
   - request field > filename/prompt hint precedence
 
 OpenAIChartMetadataExtractor
-  - not used by the current runtime
+  - fills source instrument name, asset class, interval, and date range in hybrid/openai modes
 
 LocalChartMetadataExtractor
-  - always used by the current runtime
+  - local-first stage used by every metadata backend
   - fills metadata with request field > filename/prompt hint > OCR result precedence
   - estimates the visible date range by linearly interpolating x-axis tick positions
 ```
 
-When required metadata is still missing, the server returns `needs_clarification`.
+The server returns `needs_clarification` only when no image is usable or the selected search scope truly requires missing metadata.
 
 ```text
 missing_fields:
@@ -114,6 +127,7 @@ filters
   symbol_mode
   asset_scope
   instrument_type_scope
+  product_form_scope
   exclude_symbols
   start_time_from
   end_time_to
@@ -161,10 +175,10 @@ When confidence is low, the server does not apply the interpreted values and ret
 
 ## 4. Query Source Resolution
 
-Once metadata is complete, the server first reads source OHLCV from the database.
+Once metadata is complete, the server first reads source OHLCV from the database. The lookup requires the catalog-resolved `symbol + exchange + market_type`; it never substitutes another market by symbol-only priority.
 
 ```text
-symbol + interval + visible_start_time + visible_end_time
+symbol + exchange + market_type + interval + visible_start_time + visible_end_time
 -> MarketDataRepository.get_candles()
 ```
 
@@ -185,7 +199,9 @@ warning = image_extracted_fallback
 
 Then the OpenCV-based image shape extractor runs. The fallback must create normalized structural features, not fabricated absolute OHLC prices.
 
-OpenCV is an optional dependency. When it is not installed, the extractor returns a failure warning and the server falls back to the legacy candle adapter or a structured `not_found` response.
+
+Unexpected local-OCR postprocessing or OpenCV shape-heuristic failures are converted at the public extraction boundary into safe fixed warnings. Structured logs record the request ID, failure stage, exception type, and elapsed time without putting raw exception text in the API response.
+OpenCV is an optional dependency. When it is not installed, normalized shape extraction returns a fixed failure warning and query preparation returns `needs_clarification` with `missing_fields=["image"]`; no absolute-OHLC image adapter is attempted.
 
 ## 5. Image Fallback Shape Extraction
 
@@ -204,6 +220,9 @@ CandleFeaturePoint
 
 Quality fields:
 
+- chart_region_method
+- chart_region_confidence
+- chart_region_fallback_used
 ```text
 ImageExtractionQuality
 - chart_region_detected
@@ -213,13 +232,24 @@ ImageExtractionQuality
 - quality_score
 ```
 
-If no points are detected, the server stops with `image_candle_extraction_failed`. If quality is low but some points exist, the extractor returns them with a warning, and the search pipeline decides whether to use them for tail patching or full fallback based on the query source situation.
+If shape points cannot be produced, full image fallback stops before candidate search and returns `needs_clarification`, `missing_fields=["image"]`, and `image_candle_extraction_failed` with `이미지로부터 차트 특징을 추출하지 못했습니다. 이미지를 다시 첨부해 주세요.` A fully populated target vector can still be low quality when direct detection coverage is poor and interpolation supplied most points. A shape `quality_score` below `0.35` is never used for a full search or a recent-tail patch. This low-quality case returns the same clarification state with `low_image_quality` and `이미지 품질이 저조합니다. 다른 이미지를 선택해 주세요.` A low-quality tail patch is skipped and the usable DB source remains unchanged.
 
-The current first-pass implementation crops the chart region for mobile dark charts, splits green/red candle color masks into target window bins, and creates normalized structure points. Empty bins are interpolated from nearby feature points. Contour-based candle separation remains as a secondary fallback.
+`ChartRegionDetector` resolves the price-panel boundary before candle extraction. On portrait mobile screenshots it first uses repeated long vertical grid lines; colored foreground is the second initial detection method, and `layout_fallback` supplies an initial candidate only when both fail. Within that candidate, cleaned candle-color row activity is checked for a sustained inactive gap with price evidence above and volume evidence below. When found, the boundary is trimmed at the gap and reported as `price_volume_split`; otherwise the initial boundary is retained. `chart_region_detected` is true only for evidence-backed detection, while `chart_region_fallback_used` records an unrefined layout estimate separately. A fallback can still be usable when direct candle evidence passes the same quality threshold. Separating the volume panel at this stage prevents volume bars from becoming false low-price candles.
 
-When `search_options.window_size` is explicitly provided, image fallback uses that window size. When the request omits window size, the extractor first estimates the visible candle candidate count, then resamples to the nearest supported window size among `12, 24, 48, 72, 96, 120, 144`. Image fallback is therefore no longer fixed to 48 points by default.
+`ImageShapeExtractor` splits candle color masks inside the detected price panel into target-window bins and creates normalized structure points. It removes the indicator legend band, horizontal overlays, and the right price axis. Body-row detection requires width near the candle's peak row density, so a long thinner wick is not absorbed into the body and its normalized wick ratio remains available to search. On price/volume-split mobile charts, a chart-height major vertical candidate may switch from a long narrow overlay color to a wider body-supported candle color. A major vertical candle is retained instead of averaged away inside its target bin. The body-classification neighborhood spans enough of the inferred candle slot to distinguish a thin full-height line from the nearby body even at the 144-point output resolution. If an adjacent sample interprets the same upper or lower wick as a full body, duplicate suppression applies the same directional test symmetrically and retains the neighboring dominant wick evidence. In the monochrome fallback, vertically repeated dense square components at the same x position are treated as floating controls and excluded. Empty bins are interpolated from nearby feature points, but quality is based on directly detected bin coverage, wick evidence, chart-region confidence, and output coverage rather than final point count alone. Contour-based candle separation remains as a secondary fallback.
 
-Production quality still requires theme-specific color threshold calibration, automatic chart-region detection, indicator/overlay removal, and monochrome candle support.
+Initial requests do not accept `search_options.window_size`. Image fallback always resolves candle count from the following chart evidence before choosing an internal fixed-window size:
+
+1. OCR of a standalone candle-count badge near the chart's upper-right corner; compact near-square price-axis or current-candle markers are excluded
+2. Repeating x-axis pitch derived from vertical edge energy in the price panel
+3. Calendar or weekday candle count derived from interval and date range
+4. Pixel candidates from colored and monochrome connected components
+
+A badge value wins when it is consistent with the recognized time range. Without a badge, the x-axis periodic estimate is combined with the temporal estimate. When temporal evidence is absent on a price/volume-split mobile chart, the median distance between detected candle centers is the primary physical pitch only when enough runs cover a material fraction of the visible chart and their gaps are consistent. Body width is not treated as candle pitch; it is retained only as a low-confidence fallback when center spacing cannot be established. Spectral and paired-edge candidates are scored against this physical estimate with its confidence, so weak width evidence cannot overrule stronger periodic evidence. This prevents merged connected components from imposing an artificial ceiling while avoiding a fixture-specific count constant. If the physical estimate is unavailable or has no nearby periodic support, the connected-component count remains a lower bound for the bounded periodic fallback. A connected-component estimate is discarded when dense candles have merged and it is materially smaller than the other evidence. The resolved count maps to the nearest supported fixed-window size among `12, 24, 48, 72, 96, 120, 144`. Plain image enlargement is not part of the default path because it does not add source information.
+
+If all count evidence is absent or unreliable, the extractor does not probe or default to a 48-candle window. It stops before running shape strategies or candidate search and returns the image-extraction clarification contract above.
+
+The remaining production hardening work is to expand regression fixtures for brokerage-specific panel layouts and candle color thresholds.
 
 ## 6. Local OCR Metadata Smoke Test
 
@@ -248,6 +278,8 @@ visible_time_ticks:
   - 2026-06-0709:00
 ```
 
+Automated local-image regressions additionally cover Binance mobile `1h`, `4h`, and `1d` selections, compressed JPEG variants, a Korean stock chart, and an unlabeled light-theme desktop chart. Time-axis parsing first restricts candidates to numeric date/time syntax and calendar-valid month/day/time values, then ranks rows by the number of timestamps that can actually be resolved. Consequently embedded indicator labels and a larger row of price-like decimals cannot outvote a smaller real date-tick row.
+
 Endpoint smoke:
 
 ```powershell
@@ -256,7 +288,9 @@ Endpoint smoke:
 
 This smoke verifies that the pipeline starts with `query.symbol=GUAUSDT`, `query.interval=1d`, `query.range_start=2026-04-12T09:00:00+09:00`, and `query.range_end=2026-06-21T09:00:00+09:00` without an OpenAI call.
 
-Keep the fallback policy: if OCR confidence is low or any required field among symbol, interval, and date_range is missing, route to the OpenAI backend or ask the user for clarification.
+The aggregate local OCR confidence remains a diagnostic summary across symbol, interval, time ticks, and date range. Field acceptance is evaluated independently. A directly read interval uses the confidence of its matching OCR/visual candidate. When the interval is inferred from date-range duration and candle count, the local extraction records a fit confidence derived from duration error and time-tick confidence; the adapter evaluates that explicit confidence instead of looking for a nonexistent OCR interval candidate. An inferred date range still requires at least two sufficiently confident time ticks. A low aggregate score adds `low_metadata_confidence` but does not discard another field whose own evidence passes the threshold. Hybrid mode routes only the still-missing fields to the OpenAI backend. Local-only mode continues with accepted fields and independently usable image-shape evidence or asks the user for clarification.
+
+The local OCR subsystem keeps orchestration in `chart_metadata_ocr.py` and separates shared OCR types, candidate parsing, mobile-layout recognition, time-axis inference, confidence calculation, and debug-image output into dedicated feature modules. Cross-module seams use public names declared by each owning module; tests import those owners directly instead of relying on accidental facade re-exports. Debug artifacts are best-effort: directory or image-write failure is logged and never changes the metadata extraction result. Moving a rule between these modules must preserve the parser and real-image regression fixtures.
 
 ## 7. OpenAI Metadata Smoke Test
 
@@ -292,9 +326,13 @@ missing_fields
 warnings
 ```
 
-If `missing_fields` is empty, the search pipeline can proceed to DB OHLCV lookup. Warnings such as `low_metadata_confidence`, `partial_date_range`, or `missing_chart_metadata` mean the user should clarify the request or provide a better image/prompt.
+When `symbol + interval + date_range` are all present and the source instrument is a supported cryptocurrency, the pipeline proceeds to DB OHLCV lookup. If metadata is incomplete or the source is an external asset such as a stock, successful image-shape extraction continues with `query_source=image_extracted`. Nullable external-catalog `exchange` and `market_type` values remain unresolved rather than being coerced to Binance; Binance fallback is used only for a recognized cryptocurrency symbol identity. The server returns `needs_clarification` only when there is no usable image or when an explicit scope such as `SAME_SYMBOL_ONLY`, `EXACT_TIMEFRAME`, or `SAME_TIME_UNIT` truly requires the missing field.
 
 Date ranges are the one field where approximate inference is allowed. If the chart interval and at least one x-axis date tick are visible, and candle spacing/count makes the visible range reasonably recoverable, the extractor may estimate `visible_start_time` and `visible_end_time`. In that case it returns `date_range_is_inferred=true` and includes `date_range_inference_reason`.
+
+For Korean mobile stock charts, selected `일` and `주` tabs map to `1d` and `1w`. The x-axis parser accepts `YY/MM/DD` and `MM/DD`, increments the year when the month order rolls from December to January, and selects the dominant bottom tick row so annotation dates on highs or lows are not mixed into the time axis.
+
+Source-chart metadata is preserved in both `input_pattern.sourceChart` and `search_context.sourceChart`. `sourceChart` includes `assetClass`, `instrumentName`, `symbol`, `exchange`, `interval`, `dateRange`, `instrumentType`, `chartType`, `confidence`, `visibleTimeTicks`, and `dateRangeIsInferred`. The source chart symbol and candidate search symbols are different concepts; a missing source symbol does not block the default `ANY_SYMBOL` search.
 
 When the chart image does not explicitly show a timezone, the default timezone is `OPENAI_METADATA_TIMEZONE`. The default is `Asia/Seoul`. Daily candles shown as `09:00` in mobile Binance-style screenshots are interpreted with this default timezone.
 
@@ -335,6 +373,10 @@ No DB candles exist
 ```
 
 In production, market collection may lag behind the submitted chart. When DB coverage remains at or above the configured minimum, the search server extracts the missing tail structure from the submitted image and appends it to the DB-based query feature without applying a separate tail-length limit.
+
+The splice preserves every DB-derived feature point unchanged. For `N` missing tail intervals, image extraction must provide the point immediately before the missing tail plus the `N` missing points. The predecessor image point is aligned to the last DB point, and each missing image point keeps its price delta from that predecessor after scaling the image price range to the DB price range. Only the `N` missing points are appended. This keeps DB data authoritative while retaining the first missing interval's movement and the rest of the image tail. If either price range is flat, appended price levels remain anchored to the last DB price while the extracted body, wick, and volume ratios are preserved.
+
+`QueryPreparationService` is a thin coordinator. `QuerySourceResolver` owns DB lookup, coverage, source selection, and image-shape acquisition; `QueryFeatureAssembler` owns tail alignment, feature construction, display projection, and extraction confidence. Both return internal preparation data or `PreparationFailure`, and only `SearchResponseMapper` creates external API responses. The finalized projection is stored with the prepared query. Pure DB and the DB-covered hybrid prefix use absolute OHLC wick extensions; if the visible body-price span is flat, the projection normalizes those extensions against the full OHLC high/low span instead of returning an all-`0.5` line. Ratio-only wick promotion is limited to the image-derived hybrid tail or a full image fallback. `extractionConfidence` is also finalized there: pure DB is `1.0`, hybrid confidence is weighted by DB candle count and image-tail quality, and image fallback uses image-shape quality. The response mapper only converts these prepared values into the external schema. Resolver and assembler behavior is tested through their public resolve() and assemble() contracts; the coordinator keeps both dependencies private.
 
 This patch is not handled by immediate exchange API calls on the request path. High request volume would quickly create rate-limit and cost pressure. Exchange API backfill belongs in a separate batch/collection layer; the search-engine request path first uses image-based tail patching.
 
@@ -378,6 +420,8 @@ Supported window sizes:
 144
 ```
 
+The short-interval `5m`, `15m`, and `30m` candidate corpus is limited to Binance `BTCUSDT` and `ETHUSDT` listings for both `SPOT` and `USD_M_FUTURES`.
+
 ## 10. Primary Candidate Search
 
 `fixed_window` uses separate tables per window size.
@@ -400,6 +444,8 @@ embedding <-> query_embedding
 
 If feature tables are not available yet, the server returns `not_found` with a `feature_table_not_found` warning instead of crashing.
 
+Feature rows are read in deterministic ranked pages. Only candidates backed by the exact `window_size` of contiguous DB candles count toward the `top_k * 10` valid-candidate target. When an incomplete window is excluded, the repository continues with the next page until the target is filled or the ranked feature rows are exhausted.
+
 Currently supported metadata filters:
 
 ```text
@@ -409,6 +455,7 @@ timeframe_mode
 symbol_mode
 asset_scope
 instrument_type_scope
+product_form_scope
 start_time_from
 end_time_to
 min_avg_quote_volume
@@ -435,10 +482,15 @@ asset_scope = SAME_ASSET_CLASS
 -> search only candidates in the query asset class
 
 instrument_type_scope = SAME_INSTRUMENT_TYPE
--> search only candidates in the same market_type family as the query instrument type
+-> search only candidates with the same exact type, such as common_stock or spot_pair
+
+product_form_scope = SAME_PRODUCT_FORM
+-> search only candidates in the same cash/derivative family
 ```
 
-If required query metadata is missing, the server does not widen to an unrestricted search. It returns `needs_clarification`. The current `SAME_INSTRUMENT_TYPE` implementation applies only when the query instrument type can be derived from `market_types`.
+If metadata required by the selected scope is missing, the server does not widen to an unrestricted search and returns `needs_clarification`. This rule does not apply to the default `ANY_*` scopes. Asset class, exact instrument type, and cash/derivative product form are independent filters.
+
+For integrated search and progressive `/input-pattern`, this required-scope check runs immediately after metadata, intent, and catalog resolution and before DB candle reads or image-feature extraction. Metadata interpretation remains first because image, prompt, filename, and catalog evidence can supply the required values. Progressive `/results` validates persisted scope before reconstructing the feature or executing search.
 
 ## 11. Second-Stage Reranking
 

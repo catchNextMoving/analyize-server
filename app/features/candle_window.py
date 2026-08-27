@@ -8,12 +8,15 @@ from app.domain.models import (
     CandleFeaturePoint,
     WindowFeature,
 )
+from app.domain.numeric import clamp
 
 
 def choose_window_size(candle_count: int) -> int:
     if candle_count <= 0:
         raise ValueError("candle_count must be greater than zero")
-    return min(SUPPORTED_WINDOW_SIZES, key=lambda size: (abs(size - candle_count), size))
+    return min(
+        SUPPORTED_WINDOW_SIZES, key=lambda size: (abs(size - candle_count), size)
+    )
 
 
 def embedding_dimension(window_size: int) -> int:
@@ -54,10 +57,10 @@ def build_feature_point_window_feature(
     lower_wicks = [point.lower_wick_ratio for point in points]
 
     resampled_columns = [
-        _resample(price_levels, target_window_size),
-        _resample(signed_bodies, target_window_size),
-        _resample(upper_wicks, target_window_size),
-        _resample(lower_wicks, target_window_size),
+        resample_series(price_levels, target_window_size),
+        resample_series(signed_bodies, target_window_size),
+        resample_series(upper_wicks, target_window_size),
+        resample_series(lower_wicks, target_window_size),
     ]
 
     vector: list[float] = []
@@ -93,9 +96,9 @@ def _extract_per_candle_feature(candle: Candle) -> CandleFeaturePoint:
 
     return CandleFeaturePoint(
         price_level=price_level,
-        signed_body_ratio=_clamp(signed_body_ratio, -1.0, 1.0),
-        upper_wick_ratio=_clamp(upper_wick_ratio, 0.0, 1.0),
-        lower_wick_ratio=_clamp(lower_wick_ratio, 0.0, 1.0),
+        signed_body_ratio=clamp(signed_body_ratio, -1.0, 1.0),
+        upper_wick_ratio=clamp(upper_wick_ratio, 0.0, 1.0),
+        lower_wick_ratio=clamp(lower_wick_ratio, 0.0, 1.0),
         volume_ratio=None,
     )
 
@@ -108,7 +111,7 @@ def _normalize_minmax(values: list[float]) -> list[float]:
     return [(value - min_value) / (max_value - min_value) for value in values]
 
 
-def _resample(values: list[float], target_length: int) -> list[float]:
+def resample_series(values: list[float], target_length: int) -> list[float]:
     if len(values) == target_length:
         return list(values)
     if len(values) == 1:
@@ -125,7 +128,3 @@ def _resample(values: list[float], target_length: int) -> list[float]:
         ratio = source_position - left_index
         result.append(values[left_index] * (1 - ratio) + values[right_index] * ratio)
     return result
-
-
-def _clamp(value: float, lower: float, upper: float) -> float:
-    return max(lower, min(upper, value))

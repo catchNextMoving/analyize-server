@@ -17,9 +17,11 @@ parts:
 
 일반 이미지 검색 요청에서는 이 endpoint를 사용한다.
 
-하위 호환을 위해 `request`를 일반 form text field에 JSON string으로 담아 보내는 방식도 허용한다. 신규 Spring 연동은 구조화된 `application/json` part를 기본 계약으로 사용한다. 검색엔진 서버는 Spring `RestClient` 등 multipart 구현 차이를 흡수하기 위해 `request`가 filename 없는 JSON part, filename 있는 JSON file part, 일반 text field 중 어떤 형태로 들어와도 동일하게 `AnalysisSearchRequest`로 검증한다.
+`image` part는 8 MiB(8,388,608 bytes), decode 후 12,000,000 pixels, 가로·세로 각 4,096 pixels를 초과할 수 없다. 전체 multipart 요청은 설정된 image 최대값에 multipart overhead 1 MiB를 더한 한도 안에서 streaming하며 raw body 전체를 한 번에 복사하지 않는다. body, image byte 또는 해상도 상한을 초과하면 HTTP `413`과 `MULTIPART_BODY_TOO_LARGE`, `IMAGE_TOO_LARGE` 또는 `IMAGE_DIMENSIONS_TOO_LARGE`를 반환한다.
 
-`request` part를 찾지 못하면 `400`을 반환한다. 이때 detail에는 `code=missing_request_part`와 서버가 인식한 multipart part 요약이 포함되어, Spring/FastAPI 사이의 multipart 호환성 문제를 추적할 수 있어야 한다.
+이미지 magic bytes가 authoritative 기준이다. PNG와 JPEG signature만 허용한다. signature가 유효하면 MIME 누락이나 `application/octet-stream`은 허용하지만, 명시된 MIME이 signature와 충돌하면 `400 IMAGE_CONTENT_TYPE_MISMATCH`를 반환한다. 지원하지 않거나 손상된 image header는 `400 UNSUPPORTED_IMAGE_FORMAT` 또는 `INVALID_IMAGE`로 거절한다.
+
+서버는 Starlette의 표준 RFC-aware multipart parser만 사용한다. `request`는 UTF-8 일반 form field 또는 `application/json` file part일 수 있으며 반드시 `AnalysisSearchRequest` validation을 통과해야 한다. raw boundary scan과 과거 part-name 복구 경로는 지원하지 않는다. 누락, 중복, unknown, malformed, oversized 또는 잘못된 type의 part는 `missing_request_part`, `duplicate_image_part`, `unknown_multipart_part`, `malformed_multipart`, `unsupported_media_type` 같은 구조화된 `400`/`413`/`415` detail로 반환한다.
 
 Progressive chart search 연동에서는 아래 단계별 endpoint를 우선 사용한다.
 
@@ -32,7 +34,7 @@ parts:
 - image: optional chart image file, image/jpeg 또는 image/png
 ```
 
-입력 이미지와 요청에서 표시용 `input_pattern`과 검색 재개용 `search_context`를 먼저 만든다. Spring은 `input_pattern`을 ASSISTANT 메시지 `contentJson.inputPattern`으로 저장하고 SSE/polling snapshot에 사용한다. `search_context`는 프론트 표시용이 아니라 `/searches/results` 호출을 위해 저장하는 내부 payload다.
+입력 이미지와 요청에서 표시용 `input_pattern`, 검색 재개용 `search_context`, 실제 적용된 `effective_search_options`와 hash를 먼저 만든다. Spring은 `input_pattern`을 ASSISTANT 메시지 `contentJson.inputPattern`으로 저장하고 SSE/polling snapshot에 사용한다. `search_context`는 프론트 표시용이 아니라 `/searches/results` 호출을 위해 저장하는 내부 payload다.
 
 ```text
 POST /api/v1/searches/results
@@ -54,6 +56,8 @@ body:
 
 차트 metadata가 이미 구조화된 내부 테스트 또는 서버 간 호출에서만 사용한다.
 
+`GET /api/v1/health`는 liveness endpoint이며 typed service, environment, application version을 반환한다. `GET /api/v1/health/readiness`는 설정된 PostgreSQL과 idempotency Redis 의존성을 모두 실제 확인한다. 설정된 모든 의존성이 응답할 때만 `200`이며, 하나라도 실패하면 `database=unreachable` 또는 `redis=unreachable`와 함께 `503`을 반환한다. 브라우저 client가 이 내부 서비스를 직접 호출하지 않으므로 application은 CORS middleware를 설치하지 않는다.
+
 ## 2. Request JSON
 
 최소 이미지 요청:
@@ -67,7 +71,6 @@ body:
   "prompt_text": "Find historically similar chart windows.",
   "search_options": {
     "search_profile": "fixed_window",
-    "window_size": 48,
     "distance_metric": "l2",
     "top_k": 20,
     "filters": {
@@ -76,6 +79,7 @@ body:
       "symbol_mode": "ANY_SYMBOL",
       "asset_scope": "ANY_ASSET_CLASS",
       "instrument_type_scope": "ANY",
+      "product_form_scope": "ANY",
       "start_time_from": null,
       "end_time_to": null,
       "exclude_symbols": [],
@@ -108,9 +112,8 @@ Spring이 이미 알고 있는 metadata는 명시해서 보낼 수 있다.
   },
   "search_options": {
     "search_profile": "fixed_window",
-    "window_size": 48,
     "distance_metric": "l2",
-    "top_k": 5
+    "top_k": 10
   }
 }
 ```
@@ -118,15 +121,19 @@ Spring이 이미 알고 있는 metadata는 명시해서 보낼 수 있다.
 Request field 규칙:
 
 ```text
-request_id       필수
+request_id       필수, 앞뒤 공백 제거 후 비어 있지 않은 문자열
 search_profile   검색 시 필수; MVP는 fixed_window만 지원
 distance_metric  MVP는 l2만 지원; cosine은 invalid_request 반환
-window_size      선택값; 지원 값은 12, 24, 48, 72, 96, 120, 144
-top_k            최종 반환 결과 수, 1..3000; 내부 1차 후보 풀은 top_k * 5
+window_size      최초 AnalysisSearchRequest(/analysis/search, /searches, /input-pattern)에서는 거절; 차트에서 파생한 뒤 query, search_context, effective_search_options로 반환
+top_k            최종 반환 결과 수, 10·20·30 중 하나; 유효한 내부 1차 후보 목표값은 top_k * 10(100·200·300)
 symbol           이미지 metadata extraction으로 찾을 수 있으면 생략 가능
-interval         이미지 metadata extraction으로 찾을 수 있으면 생략 가능
+interval         이미지 metadata extraction으로 찾을 수 있으면 생략 가능; 지원 값은 5m, 15m, 30m, 1h, 4h, 1d, 3d, 1w
 date_range       이미지 tick에서 추정할 수 있으면 생략 가능
 ```
+
+요청의 모든 중첩 단계에서 알 수 없는 필드를 거절한다. JSON endpoint는 FastAPI validation으로 HTTP 422를 반환하고, multipart endpoint는 잘못된 `request` part를 HTTP 400 `invalid_request_json`으로 감싼다. datetime에는 timezone offset이 있어야 하며 내부에서는 UTC로 정규화하고 종료 시각은 시작 시각보다 뒤여야 한다. 검색 수치에는 NaN/Inf를 허용하지 않으며 rerank weight는 음수가 아니고 적어도 하나는 0보다 커야 한다.
+
+`5m`, `15m`, `30m`은 Binance `BTCUSDT`, `ETHUSDT`의 `SPOT`, `USD_M_FUTURES`만 지원한다.
 
 ## 3. 검색 필터
 
@@ -138,6 +145,7 @@ timeframe_mode          ANY_TIMEFRAME, EXACT_TIMEFRAME, SAME_TIME_UNIT
 symbol_mode             ANY_SYMBOL, SAME_SYMBOL_ONLY
 asset_scope             ANY_ASSET_CLASS, SAME_ASSET_CLASS
 instrument_type_scope   ANY, SAME_INSTRUMENT_TYPE
+product_form_scope      ANY, SAME_PRODUCT_FORM
 start_time_from         candidate window_start_time이 이 timestamp 이상이어야 함
 end_time_to             candidate window_end_time이 이 timestamp 이하여야 함
 exclude_symbols         candidate에서 제외할 대문자 symbol 목록
@@ -161,7 +169,7 @@ timeframe_mode = EXACT_TIMEFRAME
   query 차트와 동일한 interval 후보만 검색한다.
 
 timeframe_mode = SAME_TIME_UNIT
-  query 차트와 같은 시간 단위 후보만 검색한다. 1h/4h는 hour, 1d/3d는 day, 1w는 week 단위로 묶는다.
+  query 차트와 같은 시간 단위 후보만 검색한다. 5m/15m/30m는 minute, 1h/4h는 hour, 1d/3d는 day, 1w는 week 단위로 묶는다.
 
 symbol_mode = SAME_SYMBOL_ONLY
   query 차트에서 식별한 symbol과 같은 symbol 후보만 검색한다.
@@ -170,10 +178,15 @@ asset_scope = SAME_ASSET_CLASS
   query 차트와 같은 자산군 후보만 검색한다. 현재 검색엔진 corpus는 crypto 기준이므로 crypto query에서는 추가 축소 없이 같은 자산군으로 취급한다.
 
 instrument_type_scope = SAME_INSTRUMENT_TYPE
-  query 차트와 같은 상품 유형 후보만 검색한다. 현재는 market_types에서 SPOT 또는 futures 계열(USD_M_FUTURES, COIN_M_FUTURES)을 식별해 적용한다.
+  common_stock, spot_pair, perpetual_future 같은 정확한 상품 유형이 같은 후보만 검색한다.
+
+product_form_scope = SAME_PRODUCT_FORM
+  현물성(cash)/파생(derivative) 상위 분류가 같은 후보를 검색한다. asset_scope가 ANY_ASSET_CLASS이면 보통주와 가상화폐 현물쌍은 둘 다 cash이므로 함께 검색할 수 있고, 무기한선물은 derivative이므로 제외된다.
 ```
 
-위 제한 조건에 필요한 query metadata를 식별하지 못하면 조용히 전체 검색으로 넓히지 않는다. 서버는 `needs_clarification`과 `missing_fields`를 반환한다. 예를 들어 `SAME_SYMBOL_ONLY`인데 symbol을 모르면 `symbol`, `SAME_INSTRUMENT_TYPE`인데 상품 유형을 모르면 `instrument_type`을 요청한다.
+`assetClass`, `instrumentType`, `productForm`은 서로 독립된 분류축이다. 대표 조합은 `equity/common_stock/cash`, `crypto/spot_pair/cash`, `crypto/perpetual_future/derivative`다.
+
+위 제한 조건에 필요한 query metadata를 식별하지 못하면 조용히 전체 검색으로 넓히지 않는다. 서버는 `needs_clarification`과 `missing_fields`를 반환한다. 예를 들어 `SAME_SYMBOL_ONLY`인데 symbol을 모르면 `symbol`, `SAME_INSTRUMENT_TYPE`인데 정확한 상품 유형을 모르면 `instrument_type`, `SAME_PRODUCT_FORM`인데 현물·파생 구분을 모르면 `product_form`을 요청한다.
 
 Spring과 프론트엔드는 MVP 연동에서 위 필드명과 의미를 고정 계약으로 취급한다.
 
@@ -198,7 +211,12 @@ Spring과 프론트엔드는 MVP 연동에서 위 필드명과 의미를 고정 
     "distance_metric": "l2",
     "feature_version": "chart-window-v1"
   },
-  "search_options": {},
+  "search_options": {
+    "search_profile": "fixed_window",
+    "window_size": 48,
+    "distance_metric": "l2",
+    "top_k": 10
+  },
   "warnings": [],
   "missing_fields": [],
   "results": [],
@@ -222,7 +240,8 @@ Spring과 프론트엔드는 MVP 연동에서 위 필드명과 의미를 고정 
     "symbol": "BTCUSDT",
     "exchange": "BINANCE",
     "timeframe": "1h",
-    "instrumentType": "perpetual",
+    "instrumentType": "perpetual_future",
+    "productForm": "derivative",
     "dataProvider": "binance",
     "pointCount": 48,
     "extractionConfidence": 1.0,
@@ -244,18 +263,51 @@ Spring과 프론트엔드는 MVP 연동에서 위 필드명과 의미를 고정 
     "windowSize": 48,
     "distanceMetric": "l2",
     "featureVersion": "chart-window-v1",
+    "contextSchemaVersion": "chart-search-context-v1",
+    "effectiveSearchOptionsHash": "sha256...",
     "featureVector": [0.0, 0.12, 0.04, 0.05]
   },
+  "effective_search_options": {
+    "search_profile": "fixed_window",
+    "window_size": 48,
+    "distance_metric": "l2",
+    "top_k": 20,
+    "filters": {
+      "market_types": ["USD_M_FUTURES"],
+      "timeframe_mode": "any_timeframe",
+      "symbol_mode": "any_symbol",
+      "asset_scope": "any_asset_class",
+      "instrument_type_scope": "any",
+      "product_form_scope": "any",
+      "start_time_from": null,
+      "end_time_to": null,
+      "exclude_symbols": [],
+      "min_avg_quote_volume": null,
+      "min_max_quote_volume": null,
+      "min_total_quote_volume": null,
+      "min_volume_spike_ratio": null
+    },
+    "rerank_weights": {
+      "price_shape": 0.3,
+      "candle_shape": 0.3,
+      "wick": 0.2,
+      "volume_pattern": 0.15,
+      "volatility": 0.05
+    }
+  },
+  "effective_search_options_hash": "sha256...",
   "warnings": [],
   "missing_fields": []
 }
 ```
 
-`input_pattern.points`는 프론트 표시용이다. `/searches/results`에서 `search_context`는 필수이며, 검색엔진 서버는 `search_context.featureVector`를 사용한다. `input_pattern.points`만으로 검색 feature를 재구성하지 않는다. `request_id`, `searchProfile`, `distanceMetric`, `windowSize`는 `search_context`와 요청 `search_options`가 서로 일치해야 한다.
+이 예시의 `featureVector` 배열은 축약했다. 실제 길이는 정확히 `windowSize * 4`이며 window size 48이면 192개 값이다. Request/response validation이 이 차원을 강제한다.
 
-`input_pattern.extractionMethod`는 프론트 표시용 데이터 출처다. 새 클라이언트는 이 값을 사용해 사용자에게 DB 원본 데이터 기반인지 이미지 fallback 기반인지 표시한다. 기존 내부 검색 계약인 `search_context.querySource`는 그대로 유지한다.
+`input_pattern.points`는 검색과 동일한 query source에서 만든 프론트 표시용 데이터다. 순수 DB source는 authoritative OHLCV의 log close를 resample하고, 꼬리의 절대 log-price 확장이 보이는 몸통 가격 범위에서 충분히 클 때만 표시 선에 포함한다. 몸통 가격 범위가 0이면 실제 꼬리가 모두 `0.5`로 사라지지 않도록 전체 OHLC high/low 범위를 정규화 span으로 사용한다. 여러 원본 candle이 같은 표시 bin으로 축소되면 순회 순서가 아니라 정규화한 절대 확장이 가장 큰 꼬리를 선택한다. Hybrid source는 DB가 담당하는 앞 구간에는 이 authoritative 정책을 적용하고 이미지에서 보강한 tail 구간에만 비율 기반 꼬리 승격을 허용한다. 이미지 fallback source는 4채널 candle feature를 투영한다. 비율 기반 image point에서는 지배적인 윗꼬리나 아랫꼬리가 있으면 위쪽 또는 아래쪽 여백을 확보하고 그 극값을 `1.0` 또는 `0.0`으로 포함한다. 약한 비율 후보는 승격하지 않고 같은 실제 꼬리가 인접 bin에 걸쳐 검출되면 가장 강한 bin 하나로 합친다. `/searches/results`에서 `search_context`는 필수이며, 검색엔진 서버는 body와 wick 채널을 포함한 전체 `featureVector`를 사용한다. Spring은 `/input-pattern`이 반환한 `effective_search_options`를 `search_options`로 그대로 전달한다. 하나의 typed progressive-contract validator가 request/context 불변식을 모두 판정하고 HTTP와 domain 계층은 그 결과를 각 응답 형식으로 변환만 한다. V2 계약은 canonical options hash 불일치를 HTTP 409 `SEARCH_OPTIONS_MISMATCH`, feature/context version 불일치를 각각 HTTP 409 `FEATURE_VERSION_MISMATCH`, `CONTEXT_SCHEMA_VERSION_MISMATCH`로 반환한다.
 
-`assetClass`, `market`, `exchange`, `instrumentType`, `listingId`는 가능한 경우 `market_symbol` catalog 기준으로 결정한다. 예를 들어 이미지 source가 TradingView여도 `BTCUSDT`가 catalog에서 Binance crypto market으로 확인되면 `assetClass=crypto`, `exchange=BINANCE`로 반환한다. `BTC`처럼 quote asset이 없는 base symbol은 catalog 후보를 조회해 보정하며, 명시 힌트가 없으면 기본 quote 우선순위는 `USDT > USDC > USD > FDUSD > BUSD > BTC > ETH`다.
+`input_pattern.extractionMethod`는 프론트 표시용 데이터 출처다. 새 클라이언트는 이 값을 사용해 DB 원본, DB 원본과 image tail의 혼합, 이미지 fallback 중 어느 경로인지 표시한다. `input_pattern.extractionConfidence`는 최종 패턴 자체의 신뢰도다. 순수 authoritative DB 패턴은 `1.0`, hybrid 패턴은 DB 구간과 이미지 품질을 candle 수로 가중한 값, 일반 image fallback은 image shape 품질 점수를 사용한다. Metadata OCR 신뢰도는 `input_pattern.sourceChart.confidence`에 별도로 남으며 DB에서 성공적으로 복원한 패턴 신뢰도를 낮추지 않는다. 기존 내부 검색 계약인 `search_context.querySource`는 그대로 유지한다.
+
+`assetClass`, `market`, `exchange`, `instrumentType`, `listingId`는 가능한 경우 `market_symbol` catalog 기준으로 결정한다. 예를 들어 이미지 source가 TradingView여도 `BTCUSDT`가 catalog에서 Binance crypto market으로 확인되면 `assetClass=crypto`, `exchange=BINANCE`로 반환한다. `BTC`처럼 quote asset이 없는 base symbol은 catalog 후보를 조회해 보정하며, 명시 힌트가 없으면 기본 quote 우선순위는 `USDT > USDC > USD > FDUSD > BUSD > BTC > ETH`다. 외부 종목의 catalog `exchange`, `market_type`은 nullable이다. 해석할 수 없는 값은 nullable 상태로 유지하며 임의의 Binance identity를 만들지 않는다. 심볼 자체에서 지원되는 가상화폐 market identity를 확인할 수 있을 때만 Binance fallback을 적용한다.
 
 검색 결과 응답:
 
@@ -271,11 +323,17 @@ Spring과 프론트엔드는 MVP 연동에서 위 필드명과 의미를 고정 
       {
         "rank": 1,
         "similarityScore": 0.38,
-        "market": {
+        "candidateListing": {
           "listingId": "binance-perp-btcusdt",
           "symbol": "BTCUSDT",
           "displayName": "BTCUSDT",
-          "timeframe": "1h"
+          "assetClass": "crypto",
+          "exchange": "BINANCE",
+          "marketType": "USD_M_FUTURES",
+          "instrumentType": "perpetual_future",
+          "productForm": "derivative",
+          "dataProvider": "binance",
+          "currency": null
         },
         "chartTarget": {
           "listingId": "binance-perp-btcusdt",
@@ -315,12 +373,21 @@ Spring과 프론트엔드는 MVP 연동에서 위 필드명과 의미를 고정 
 }
 ```
 
-`feature_version`은 DB feature table의 version과 반드시 일치해야 한다. 현재 version은 아래와 같다.
+`feature_version`은 DB feature table의 version과 반드시 일치해야 한다. V2 progressive 요청의 오래되거나 호환되지 않는 `search_context.featureVersion`은 후보 검색 전에 HTTP 409 `FEATURE_VERSION_MISMATCH`로 거절한다. 현재 version은 아래와 같다.
 
 ```text
 chart-window-v1
 ```
 
+## Progressive V2 멱등성 계약
+
+두 단계는 각각 `chart-search:{requestId}:input-pattern`, `chart-search:{requestId}:results` 형식의 `Idempotency-Key`를 사용한다. Redis는 실행 전 `IN_PROGRESS`를 원자적으로 획득하며 완료 HTTP 200 JSON을 1시간 저장한다. 실행 중 중복은 HTTP 409 `REQUEST_IN_PROGRESS`, key/payload 충돌은 HTTP 409 `IDEMPOTENCY_KEY_REUSED`, Redis 장애는 HTTP 503 `IDEMPOTENCY_STORE_UNAVAILABLE`이다. 실행 TTL은 60초이고 `REQUEST_IN_PROGRESS`와 503에는 `Retry-After`가 포함된다. 상세 key 구조, cache 정책, rollout flag는 `PROGRESSIVE_ENDPOINTS_FOR_SPRING_ko.md`를 따른다.
+Progressive HTTP 계약·인프라 오류는 아래 typed JSON body를 사용하며 생성된 OpenAPI 문서의 HTTP 400, 409, 503 응답으로 선언한다. 이 오류는 `status`가 `ok`, `needs_clarification`, `invalid_request`, `not_found`, `failed`인 정상 HTTP 200 도메인 응답과 구분한다.
+
+`{"status":"error","error":{"code":"MACHINE_READABLE_CODE","message":"사람이 읽을 수 있는 상세 설명"}}`
+
+
+`PROGRESSIVE_RESPONSE_V2_ENABLED=false`에서는 strict Spring DTO 호환을 위해 새 필드를 숨긴다. `SEARCH_IDEMPOTENCY_REQUIRED=false`에서는 header 없는 기존 호출을 허용하되, 유효한 header가 오면 Redis 멱등성을 적용한다.
 ## 5. Status 처리
 
 ```text
@@ -380,6 +447,7 @@ unsupported_symbol
 partial_date_range
 invalid_search_option
 market_data_lookup_failed
+market_symbol_lookup_failed
 db_ohlcv_not_found
 db_ohlcv_partial_coverage
 db_ohlcv_recent_lag
@@ -389,6 +457,7 @@ image_tail_patch_failed
 image_candle_extraction_failed
 feature_table_not_found
 candidate_search_failed
+ranking_failed
 low_candidate_count
 development_adapter
 ```
@@ -398,6 +467,16 @@ development_adapter
 ```text
 needs_clarification + missing_fields
   사용자 또는 Spring 쪽 context에서 symbol, interval, date_range를 보완한다.
+
+failed + metadata_extraction_failed
+  metadata 추출이 실패했고 계속 진행할 수 있는 구조화 metadata도 남지 않았다.
+  요청 또는 파일명 metadata가 이미 충분하면 warning을 보존하고 검색을 계속할 수 있다.
+
+failed + market_symbol_lookup_failed / market_data_lookup_failed
+  필수 market symbol 또는 원본 candle 저장소 조회가 실패했다.
+
+failed + candidate_search_failed / ranking_failed
+  후보 조회 또는 예상 가능한 ranking 데이터 검증이 실패했다.
 
 not_found + feature_table_not_found
   요청한 window size/version의 feature table이 없다.
@@ -426,11 +505,7 @@ price_shape, candle_shape, wick, volume_pattern, volatility는 현재 MVP 공식
 OpenCV image extraction:
 
 ```text
-현재 extraction은 OpenCV 기반 local fallback으로 동작한다.
-chart 영역 자동 탐지, 캔들 색상 후보 자동 탐지, 지표선/오버레이 제거, fixed_window feature point 추출을 수행한다.
-포인트가 전혀 없으면 image_candle_extraction_failed warning과 함께 not_found로 종료한다.
-품질이 낮지만 일부 포인트가 있으면 warning을 포함해 반환할 수 있다.
-운영용으로는 거래소별 UI 대응, 사용자별 상승/하락 색상 반전 설정, 밝은 테마, 흑백 candle, volume 영역 추출 여부 결정이 남아 있다.
+현재 extraction은 OpenCV 기반 local fallback으로 chart 영역, candle 색상 근거, overlay와 fixed-window feature point를 검출하며 단일 fixture가 아니라 여러 실제 이미지·합성 회귀 테스트로 검증한다. 사용할 수 있는 shape point를 만들지 못하면 `needs_clarification`, `missing_fields=["image"]`, `image_candle_extraction_failed`를 반환한다. 품질이 낮은 point도 `low_image_quality`와 같은 clarification 상태를 반환하며 후보 검색에 전달하지 않는다. normalized pixel에서 절대 OHLC candle을 조작하지 않는다. 운영 보강 항목은 추가 거래소 UI, 사용자별 색상 반전, light/monochrome theme과 volume 영역 정책이다.
 ```
 
 실제 DB 품질 테스트:

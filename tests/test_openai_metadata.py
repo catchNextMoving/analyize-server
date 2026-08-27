@@ -1,11 +1,17 @@
-from app.clients.openai_metadata import OpenAIChartMetadataExtractor, _metadata_from_payload
+from app.clients.openai_metadata import (
+    OpenAIChartMetadataExtractor,
+    _metadata_from_payload,
+)
 from app.schemas.analysis import AnalysisSearchRequest
 
 
 def test_metadata_from_payload_parses_structured_output() -> None:
     metadata = _metadata_from_payload(
         {
+            "instrument_name": "Bitcoin",
             "symbol": "btcusdt",
+            "asset_class": "crypto",
+            "instrument_type": "perpetual",
             "exchange": "Binance",
             "interval": "1h",
             "visible_start_time": "2024-01-01T00:00:00Z",
@@ -20,16 +26,33 @@ def test_metadata_from_payload_parses_structured_output() -> None:
     )
 
     assert metadata.symbol == "BTCUSDT"
+    assert metadata.instrument_name == "Bitcoin"
+    assert metadata.asset_class == "crypto"
+    assert metadata.instrument_type == "perpetual"
     assert metadata.exchange == "Binance"
     assert metadata.interval == "1h"
     assert metadata.date_range is not None
-    assert metadata.date_range.start_time.isoformat() == "2024-01-01T09:00:00+09:00"
-    assert metadata.date_range.end_time.isoformat() == "2024-01-03T09:00:00+09:00"
+    assert metadata.date_range.start_time.isoformat() == "2024-01-01T00:00:00+00:00"
+    assert metadata.date_range.end_time.isoformat() == "2024-01-03T00:00:00+00:00"
     assert metadata.chart_type == "candlestick"
     assert metadata.confidence == 0.92
     assert metadata.uncertain_fields == ("exchange",)
     assert metadata.visible_time_ticks == ("2024-01-01", "2024-01-02", "2024-01-03")
     assert metadata.date_range_is_inferred is False
+
+
+def test_metadata_from_payload_accepts_short_interval() -> None:
+    metadata = _metadata_from_payload(
+        {
+            "symbol": "BTCUSDT",
+            "interval": "5m",
+            "visible_start_time": None,
+            "visible_end_time": None,
+            "confidence": 0.9,
+        }
+    )
+
+    assert metadata.interval == "5m"
 
 
 def test_metadata_from_payload_does_not_guess_invalid_values() -> None:
@@ -87,7 +110,9 @@ def test_openai_extractor_ignores_low_confidence_required_fields() -> None:
     assert metadata.warnings[-1].code == "low_metadata_confidence"
 
 
-def test_openai_extractor_ignores_uncertain_required_fields_and_warns_partial_date_range() -> None:
+def test_openai_extractor_ignores_uncertain_required_fields_and_warns_partial_date_range() -> (
+    None
+):
     class FakeOpenAIExtractor(OpenAIChartMetadataExtractor):
         def _request_metadata(self, image_bytes, image_filename):
             return {
@@ -146,7 +171,9 @@ def test_openai_extractor_rejects_date_range_when_visible_edges_are_uncertain() 
     assert metadata.visible_time_ticks == ("2026-05-10 09:00", "2026-06-07 09:00")
 
 
-def test_openai_extractor_allows_confident_inferred_date_range_from_visible_ticks() -> None:
+def test_openai_extractor_allows_confident_inferred_date_range_from_visible_ticks() -> (
+    None
+):
     class FakeOpenAIExtractor(OpenAIChartMetadataExtractor):
         def _request_metadata(self, image_bytes, image_filename):
             return {
@@ -164,7 +191,9 @@ def test_openai_extractor_allows_confident_inferred_date_range_from_visible_tick
             }
 
     metadata = FakeOpenAIExtractor(api_key="test", model="test").extract(
-        AnalysisSearchRequest.model_validate({"request_id": "req-confident-inferred-date"}),
+        AnalysisSearchRequest.model_validate(
+            {"request_id": "req-confident-inferred-date"}
+        ),
         image_bytes=b"image",
     )
 

@@ -20,6 +20,18 @@ class CandleInterval(StrEnum):
     ONE_DAY = "1d"
     THREE_DAYS = "3d"
     ONE_WEEK = "1w"
+    FIVE_MINUTES = "5m"
+    FIFTEEN_MINUTES = "15m"
+    THIRTY_MINUTES = "30m"
+
+
+MINUTE_CANDLE_INTERVALS = frozenset(
+    {
+        CandleInterval.FIVE_MINUTES,
+        CandleInterval.FIFTEEN_MINUTES,
+        CandleInterval.THIRTY_MINUTES,
+    }
+)
 
 
 class DistanceMetric(StrEnum):
@@ -52,6 +64,17 @@ class InstrumentTypeScope(StrEnum):
     SAME_INSTRUMENT_TYPE = "SAME_INSTRUMENT_TYPE"
 
 
+class ProductForm(StrEnum):
+    CASH = "cash"
+    DERIVATIVE = "derivative"
+    UNKNOWN = "unknown"
+
+
+class ProductFormScope(StrEnum):
+    ANY = "ANY"
+    SAME_PRODUCT_FORM = "SAME_PRODUCT_FORM"
+
+
 class QuerySourceType(StrEnum):
     DB_OHLCV = "db_ohlcv"
     DB_OHLCV_WITH_IMAGE_TAIL = "db_ohlcv_with_image_tail"
@@ -82,6 +105,8 @@ class WarningCode(StrEnum):
     FEATURE_TABLE_NOT_FOUND = "feature_table_not_found"
     CANDIDATE_SEARCH_FAILED = "candidate_search_failed"
     MARKET_DATA_LOOKUP_FAILED = "market_data_lookup_failed"
+    MARKET_SYMBOL_LOOKUP_FAILED = "market_symbol_lookup_failed"
+    RANKING_FAILED = "ranking_failed"
     INVALID_SEARCH_OPTION = "invalid_search_option"
     DEVELOPMENT_ADAPTER = "development_adapter"
     SEARCH_INTENT_INTERPRETATION_FAILED = "search_intent_interpretation_failed"

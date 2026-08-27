@@ -2,10 +2,27 @@ from math import log
 from statistics import mean, pstdev
 
 from app.domain.enums import QuerySourceType
-from app.domain.models import CandidateSegment, Candle, WindowFeature
-from app.features.candle_window import build_candle_window_feature
-from app.schemas.analysis import ResultMetadata, ResultScores, ResultWindow, RerankWeights, SearchResult
+from app.domain.models import (
+    PER_CANDLE_FEATURE_COUNT,
+    CandidateSegment,
+    Candle,
+    WindowFeature,
+)
+from app.domain.numeric import clamp, linear_slope
+from app.features.candle_window import build_candle_window_feature, resample_series
+from app.schemas.analysis import (
+    CandidateListing,
+    RerankWeights,
+    ResultMetadata,
+    ResultScores,
+    ResultWindow,
+    SearchResult,
+)
 from app.search.similarity import distance_to_similarity, l2_distance
+
+
+class RankingDataError(ValueError):
+    pass
 
 
 class RankingService:
@@ -28,7 +45,10 @@ class RankingService:
             )
             for candidate in candidates
         ]
-        sorted_results = sorted(scored, key=lambda result: result.score, reverse=True)
+        sorted_results = sorted(
+            scored,
+            key=lambda result: (-result.score, result.distance),
+        )
         return [
             result.model_copy(update={"rank": rank})
             for rank, result in enumerate(sorted_results, start=1)
@@ -42,13 +62,22 @@ class RankingService:
         query_source: QuerySourceType,
         query_feature: WindowFeature | None,
     ) -> SearchResult:
-        query_feature = query_feature or build_candle_window_feature(query_candles, window_size=candidate.window_size)
-        candidate_feature = build_candle_window_feature(candidate.candles, window_size=candidate.window_size)
+        query_feature = query_feature or build_candle_window_feature(
+            query_candles, window_size=candidate.window_size
+        )
+        candidate_feature = build_candle_window_feature(
+            candidate.candles, window_size=candidate.window_size
+        )
+        _validate_feature_pair(query_feature, candidate_feature)
 
         price_shape = _price_shape_similarity(query_feature, candidate_feature)
         candle_shape = _candle_shape_similarity(query_feature, candidate_feature)
         wick = _wick_similarity(query_feature, candidate_feature)
-        volume_pattern = _volume_pattern_similarity(query_candles, candidate.candles) if query_candles else 0.0
+        volume_pattern = (
+            _volume_pattern_similarity(query_candles, candidate.candles)
+            if query_candles
+            else 0.0
+        )
         volatility = (
             _volatility_similarity(query_candles, candidate.candles)
             if query_candles
@@ -72,7 +101,7 @@ class RankingService:
         final_score = weighted_sum / total_weight if total_weight else 0.0
 
         scores = ResultScores(
-            total=round(_clamp(final_score, 0.0, 1.0), 6),
+            total=round(clamp(final_score, 0.0, 1.0), 6),
             price_shape=round(price_shape, 6),
             candle_shape=round(candle_shape, 6),
             wick=round(wick, 6),
@@ -103,42 +132,89 @@ class RankingService:
                 volume_spike_ratio=candidate.volume_spike_ratio,
                 volume_trend_slope=candidate.volume_trend_slope,
             ),
+            candidate_listing=CandidateListing(
+                listing_id=candidate.listing.listing_id,
+                symbol=candidate.listing.symbol,
+                display_name=candidate.listing.display_name,
+                asset_class=candidate.listing.asset_class,
+                exchange=candidate.listing.exchange,
+                market_type=candidate.listing.market_type,
+                instrument_type=candidate.listing.instrument_type,
+                product_form=candidate.listing.product_form,
+                data_provider=candidate.listing.data_provider,
+                currency=candidate.listing.currency,
+            ),
             chart_data_ref=_chart_data_ref(candidate),
             explanation=_explanation(query_source),
         )
 
 
-def _price_shape_similarity(query_feature: WindowFeature, candidate_feature: WindowFeature) -> float:
+def _validate_feature_pair(
+    query_feature: WindowFeature,
+    candidate_feature: WindowFeature,
+) -> None:
+    if query_feature.feature_version != candidate_feature.feature_version:
+        raise RankingDataError("query and candidate feature versions must match")
+    if query_feature.window_size != candidate_feature.window_size:
+        raise RankingDataError("query and candidate window sizes must match")
+    if query_feature.dimension != candidate_feature.dimension:
+        raise RankingDataError("query and candidate feature dimensions must match")
+
+
+def _price_shape_similarity(
+    query_feature: WindowFeature, candidate_feature: WindowFeature
+) -> float:
     query_levels = _component(query_feature, 0)
     candidate_levels = _component(candidate_feature, 0)
     return _weighted_average(
         [
             (_series_similarity(query_levels, candidate_levels), 0.45),
-            (_series_similarity(_deltas(query_levels), _deltas(candidate_levels)), 0.35),
-            (_direction_agreement(_deltas(query_levels), _deltas(candidate_levels)), 0.20),
+            (
+                _series_similarity(_deltas(query_levels), _deltas(candidate_levels)),
+                0.35,
+            ),
+            (
+                _direction_agreement(_deltas(query_levels), _deltas(candidate_levels)),
+                0.20,
+            ),
         ]
     )
 
 
-def _candle_shape_similarity(query_feature: WindowFeature, candidate_feature: WindowFeature) -> float:
+def _candle_shape_similarity(
+    query_feature: WindowFeature, candidate_feature: WindowFeature
+) -> float:
     query_bodies = _component(query_feature, 1)
     candidate_bodies = _component(candidate_feature, 1)
     return _weighted_average(
         [
             (_series_similarity(query_bodies, candidate_bodies), 0.45),
-            (_series_similarity([abs(value) for value in query_bodies], [abs(value) for value in candidate_bodies]), 0.35),
+            (
+                _series_similarity(
+                    [abs(value) for value in query_bodies],
+                    [abs(value) for value in candidate_bodies],
+                ),
+                0.35,
+            ),
             (_direction_agreement(query_bodies, candidate_bodies), 0.20),
         ]
     )
 
 
-def _wick_similarity(query_feature: WindowFeature, candidate_feature: WindowFeature) -> float:
+def _wick_similarity(
+    query_feature: WindowFeature, candidate_feature: WindowFeature
+) -> float:
     query_upper = _component(query_feature, 2)
     candidate_upper = _component(candidate_feature, 2)
     query_lower = _component(query_feature, 3)
     candidate_lower = _component(candidate_feature, 3)
-    query_balance = [upper - lower for upper, lower in zip(query_upper, query_lower)]
-    candidate_balance = [upper - lower for upper, lower in zip(candidate_upper, candidate_lower)]
+    query_balance = [
+        upper - lower for upper, lower in zip(query_upper, query_lower, strict=True)
+    ]
+    candidate_balance = [
+        upper - lower
+        for upper, lower in zip(candidate_upper, candidate_lower, strict=True)
+    ]
     return _weighted_average(
         [
             (_series_similarity(query_upper, candidate_upper), 0.30),
@@ -150,18 +226,17 @@ def _wick_similarity(query_feature: WindowFeature, candidate_feature: WindowFeat
 
 
 def _component(feature: WindowFeature, offset: int) -> list[float]:
-    return feature.vector[offset::4]
+    return feature.vector[offset::PER_CANDLE_FEATURE_COUNT]
 
 
 def _series_similarity(left: list[float], right: list[float]) -> float:
+    if len(left) != len(right):
+        raise RankingDataError("series lengths must match before similarity scoring")
     left_normalized = _normalize(left)
     right_normalized = _normalize(right)
-    target_length = min(len(left_normalized), len(right_normalized))
-    if target_length == 0:
+    if not left_normalized:
         return 0.0
-    return distance_to_similarity(
-        l2_distance(left_normalized[:target_length], right_normalized[:target_length])
-    )
+    return distance_to_similarity(l2_distance(left_normalized, right_normalized))
 
 
 def _scalar_similarity(left: float, right: float) -> float:
@@ -169,36 +244,79 @@ def _scalar_similarity(left: float, right: float) -> float:
     return 1.0 / (1.0 + abs(left - right) / scale)
 
 
-def _volume_pattern_similarity(query_candles: list[Candle], candidate_candles: list[Candle]) -> float:
-    query_volumes = _safe_log_series([candle.quote_volume or candle.volume for candle in query_candles])
-    candidate_volumes = _safe_log_series([candle.quote_volume or candle.volume for candle in candidate_candles])
-    if not query_volumes or not candidate_volumes:
+def _volume_pattern_similarity(
+    query_candles: list[Candle],
+    candidate_candles: list[Candle],
+) -> float:
+    query_quote_volumes = _quote_volume_series(query_candles)
+    candidate_quote_volumes = _quote_volume_series(candidate_candles)
+    if query_quote_volumes is None or candidate_quote_volumes is None:
         return 0.0
+    query_volumes = _safe_log_series(
+        resample_series(query_quote_volumes, len(candidate_quote_volumes))
+    )
+    candidate_volumes = _safe_log_series(candidate_quote_volumes)
     return _weighted_average(
         [
             (_series_similarity(query_volumes, candidate_volumes), 0.45),
-            (_series_similarity(_deltas(query_volumes), _deltas(candidate_volumes)), 0.25),
-            (_scalar_similarity(_spike_ratio(query_volumes), _spike_ratio(candidate_volumes)), 0.20),
-            (_scalar_similarity(_linear_slope(query_volumes), _linear_slope(candidate_volumes)), 0.10),
+            (
+                _series_similarity(_deltas(query_volumes), _deltas(candidate_volumes)),
+                0.25,
+            ),
+            (
+                _scalar_similarity(
+                    _spike_ratio(query_volumes), _spike_ratio(candidate_volumes)
+                ),
+                0.20,
+            ),
+            (
+                _scalar_similarity(
+                    linear_slope(query_volumes),
+                    linear_slope(candidate_volumes),
+                ),
+                0.10,
+            ),
         ]
     )
 
 
-def _volatility_similarity(query_candles: list[Candle], candidate_candles: list[Candle]) -> float:
+def _volatility_similarity(
+    query_candles: list[Candle], candidate_candles: list[Candle]
+) -> float:
     query_returns = _close_returns(query_candles)
     candidate_returns = _close_returns(candidate_candles)
+    if not query_returns or not candidate_returns:
+        return 0.0
+    query_returns = resample_series(query_returns, len(candidate_returns))
     return _weighted_average(
         [
-            (_scalar_similarity(_series_std(query_returns), _series_std(candidate_returns)), 0.45),
-            (_series_similarity([abs(value) for value in query_returns], [abs(value) for value in candidate_returns]), 0.30),
-            (_scalar_similarity(_range_volatility(query_candles), _range_volatility(candidate_candles)), 0.25),
+            (
+                _scalar_similarity(
+                    _series_std(query_returns), _series_std(candidate_returns)
+                ),
+                0.45,
+            ),
+            (
+                _series_similarity(
+                    [abs(value) for value in query_returns],
+                    [abs(value) for value in candidate_returns],
+                ),
+                0.30,
+            ),
+            (
+                _scalar_similarity(
+                    _range_volatility(query_candles),
+                    _range_volatility(candidate_candles),
+                ),
+                0.25,
+            ),
         ]
     )
 
 
 def _close_returns(candles: list[Candle]) -> list[float]:
     returns = []
-    for previous, current in zip(candles, candles[1:]):
+    for previous, current in zip(candles, candles[1:], strict=False):
         if previous.close > 0:
             returns.append((current.close - previous.close) / previous.close)
     return returns
@@ -228,18 +346,22 @@ def _normalize(values: list[float]) -> list[float]:
 
 
 def _deltas(values: list[float]) -> list[float]:
-    return [current - previous for previous, current in zip(values, values[1:])]
+    return [
+        current - previous
+        for previous, current in zip(values, values[1:], strict=False)
+    ]
 
 
 def _direction_agreement(left: list[float], right: list[float]) -> float:
-    target_length = min(len(left), len(right))
-    if target_length == 0:
+    if len(left) != len(right):
+        raise RankingDataError("series lengths must match before direction scoring")
+    if not left:
         return 0.0
     matches = 0
-    for left_value, right_value in zip(left[:target_length], right[:target_length]):
+    for left_value, right_value in zip(left, right, strict=True):
         if _sign(left_value) == _sign(right_value):
             matches += 1
-    return matches / target_length
+    return matches / len(left)
 
 
 def _sign(value: float) -> int:
@@ -248,6 +370,16 @@ def _sign(value: float) -> int:
     if value < -1e-9:
         return -1
     return 0
+
+
+def _quote_volume_series(candles: list[Candle]) -> list[float] | None:
+    if not candles or any(candle.quote_volume is None for candle in candles):
+        return None
+    return [
+        float(candle.quote_volume)
+        for candle in candles
+        if candle.quote_volume is not None
+    ]
 
 
 def _safe_log_series(values: list[float]) -> list[float]:
@@ -263,27 +395,15 @@ def _spike_ratio(values: list[float]) -> float:
     return max(values) / baseline
 
 
-def _linear_slope(values: list[float]) -> float:
-    if len(values) < 2:
-        return 0.0
-    x_mean = (len(values) - 1) / 2
-    y_mean = mean(values)
-    numerator = sum((index - x_mean) * (value - y_mean) for index, value in enumerate(values))
-    denominator = sum((index - x_mean) ** 2 for index in range(len(values)))
-    return numerator / denominator if denominator else 0.0
-
-
 def _weighted_average(items: list[tuple[float, float]]) -> float:
-    weighted_sum = sum(_clamp(value, 0.0, 1.0) * weight for value, weight in items)
+    weighted_sum = sum(clamp(value, 0.0, 1.0) * weight for value, weight in items)
     total_weight = sum(weight for _value, weight in items)
     return weighted_sum / total_weight if total_weight else 0.0
 
 
-def _clamp(value: float, lower: float, upper: float) -> float:
-    return max(lower, min(upper, value))
-
-
-def _effective_weights(weights: RerankWeights, query_source: QuerySourceType) -> RerankWeights:
+def _effective_weights(
+    weights: RerankWeights, query_source: QuerySourceType
+) -> RerankWeights:
     if query_source == QuerySourceType.DB_OHLCV:
         return weights
     return RerankWeights(
@@ -300,11 +420,13 @@ def _explanation(query_source: QuerySourceType) -> str:
         return "Fixed-window price shape and candle structure were reranked with missing tail candles patched from image structure; volume and volatility weights were disabled."
     if query_source == QuerySourceType.IMAGE_EXTRACTED:
         return "Fixed-window price shape and candle structure were reranked with image-extracted volume and volatility weights disabled."
-    return "Fixed-window price shape and candle structure were reranked from source OHLCV."
+    return (
+        "Fixed-window price shape and candle structure were reranked from source OHLCV."
+    )
 
 
 def _chart_data_ref(candidate: CandidateSegment) -> str:
     return (
-        f"ohlcv:{candidate.symbol}:{candidate.interval.value}:"
+        f"ohlcv:{candidate.listing.listing_id}:{candidate.interval.value}:"
         f"{candidate.start_time.isoformat()}:{candidate.end_time.isoformat()}"
     )

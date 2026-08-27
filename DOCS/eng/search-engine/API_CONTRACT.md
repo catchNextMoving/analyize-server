@@ -17,9 +17,11 @@ parts:
 
 Use this endpoint for normal image search requests.
 
-For backward compatibility, the server also accepts `request` as a plain form text field containing a JSON string. New Spring integration should use the structured `application/json` part contract. To absorb differences between multipart implementations such as Spring `RestClient`, the search-engine server validates `request` the same way whether it arrives as a JSON part without a filename, a JSON file part with a filename, or a plain text field.
+The `image` part must not exceed 8 MiB (8,388,608 bytes), 12,000,000 decoded pixels, or 4,096 pixels on either side. The whole multipart request is streamed through a limit of the configured image maximum plus 1 MiB of multipart overhead; it is not copied into one raw body buffer. Oversized body, image bytes, or dimensions return HTTP `413` with `MULTIPART_BODY_TOO_LARGE`, `IMAGE_TOO_LARGE`, or `IMAGE_DIMENSIONS_TOO_LARGE`.
 
-If the `request` part cannot be found, the server returns `400`. The detail must include `code=missing_request_part` and a summary of the multipart parts recognized by the server so Spring/FastAPI multipart compatibility issues can be traced.
+Image magic bytes are authoritative. Only PNG and JPEG signatures are accepted. A missing MIME or `application/octet-stream` is allowed when the signature is valid; an explicit MIME that conflicts with the signature returns `400 IMAGE_CONTENT_TYPE_MISMATCH`. Unsupported or malformed image headers return `400 UNSUPPORTED_IMAGE_FORMAT` or `INVALID_IMAGE`.
+
+The server uses Starlette's standard RFC-aware multipart parser only. `request` may be a normal UTF-8 form field or an `application/json` file part and must pass `AnalysisSearchRequest` validation. Raw boundary scanning and legacy part-name recovery are not supported. Missing, duplicate, unknown, malformed, oversized, or wrongly typed parts return structured `400`/`413`/`415` details such as `missing_request_part`, `duplicate_image_part`, `unknown_multipart_part`, `malformed_multipart`, or `unsupported_media_type`.
 
 Progressive chart search integrations should prefer the staged endpoints below.
 
@@ -32,7 +34,7 @@ parts:
 - image: optional chart image file, image/jpeg or image/png
 ```
 
-This endpoint creates display-oriented `input_pattern` and search-resume `search_context` from the submitted image and request. Spring stores `input_pattern` as `contentJson.inputPattern` on the ASSISTANT message and uses it for SSE/polling snapshots. `search_context` is not display data; it is an internal payload to persist and send back to `/searches/results`.
+This endpoint creates display-oriented `input_pattern`, search-resume `search_context`, and the applied `effective_search_options` plus hash from the submitted image and request. Spring stores `input_pattern` as `contentJson.inputPattern` on the ASSISTANT message and uses it for SSE/polling snapshots. `search_context` is not display data; it is an internal payload to persist and send back to `/searches/results`.
 
 ```text
 POST /api/v1/searches/results
@@ -54,6 +56,8 @@ body:
 
 Use this endpoint only for internal tests or server-to-server calls where chart metadata is already structured.
 
+`GET /api/v1/health` is the liveness endpoint and returns typed service, environment, and application-version data. `GET /api/v1/health/readiness` checks every configured PostgreSQL and idempotency Redis dependency. It returns `200` only when all configured dependencies respond and `503` with `database=unreachable` or `redis=unreachable` otherwise. Browser clients do not call this internal service directly, so the application does not install CORS middleware.
+
 ## 2. Request JSON
 
 Minimum image request:
@@ -67,7 +71,6 @@ Minimum image request:
   "prompt_text": "Find historically similar chart windows.",
   "search_options": {
     "search_profile": "fixed_window",
-    "window_size": 48,
     "distance_metric": "l2",
     "top_k": 20,
     "filters": {
@@ -76,6 +79,7 @@ Minimum image request:
       "symbol_mode": "ANY_SYMBOL",
       "asset_scope": "ANY_ASSET_CLASS",
       "instrument_type_scope": "ANY",
+      "product_form_scope": "ANY",
       "start_time_from": null,
       "end_time_to": null,
       "exclude_symbols": [],
@@ -108,9 +112,8 @@ Structured metadata may be provided by Spring when already known:
   },
   "search_options": {
     "search_profile": "fixed_window",
-    "window_size": 48,
     "distance_metric": "l2",
-    "top_k": 5
+    "top_k": 10
   }
 }
 ```
@@ -118,15 +121,19 @@ Structured metadata may be provided by Spring when already known:
 Request field rules:
 
 ```text
-request_id       required
+request_id       required, trimmed non-empty string
 search_profile   required for search; MVP supports fixed_window only
 distance_metric  MVP supports l2 only; cosine returns invalid_request
-window_size      optional; supported values are 12, 24, 48, 72, 96, 120, 144
-top_k            final result count, 1..3000; the internal stage-1 candidate pool is top_k * 5
+window_size      rejected in initial AnalysisSearchRequest payloads (/analysis/search, /searches, /input-pattern); derived from the chart and returned in query, search_context, and effective_search_options
+top_k            final result count, one of 10, 20, or 30; the valid stage-1 candidate target is top_k * 10 (100, 200, or 300)
 symbol           optional if metadata extraction can find it from image
-interval         optional if metadata extraction can find it from image
+interval         optional if metadata extraction can find it from image; supported values are 5m, 15m, 30m, 1h, 4h, 1d, 3d, 1w
 date_range       optional if metadata extraction can infer it from image ticks
 ```
+
+Unknown fields are rejected at every request nesting level. JSON endpoints use FastAPI validation and return HTTP 422; multipart endpoints wrap an invalid `request` part as HTTP 400 `invalid_request_json`. Datetimes must include a timezone offset, are normalized to UTC internally, and an end time must be later than its start time. Numeric search values must be finite; rerank weights must be non-negative with at least one positive weight.
+
+Intervals `5m`, `15m`, and `30m` support only Binance `BTCUSDT` and `ETHUSDT` for `SPOT` and `USD_M_FUTURES`.
 
 ## 3. Search Filters
 
@@ -138,6 +145,7 @@ timeframe_mode          ANY_TIMEFRAME, EXACT_TIMEFRAME, SAME_TIME_UNIT
 symbol_mode             ANY_SYMBOL, SAME_SYMBOL_ONLY
 asset_scope             ANY_ASSET_CLASS, SAME_ASSET_CLASS
 instrument_type_scope   ANY, SAME_INSTRUMENT_TYPE
+product_form_scope      ANY, SAME_PRODUCT_FORM
 start_time_from         candidate window_start_time must be >= this timestamp
 end_time_to             candidate window_end_time must be <= this timestamp
 exclude_symbols         uppercase symbols to exclude from candidates
@@ -161,7 +169,7 @@ timeframe_mode = EXACT_TIMEFRAME
   Search only candidates with the same interval as the query chart.
 
 timeframe_mode = SAME_TIME_UNIT
-  Search only candidates with the same time unit as the query chart. 1h/4h are hour, 1d/3d are day, and 1w is week.
+  Search only candidates with the same time unit as the query chart. 5m/15m/30m are minute, 1h/4h are hour, 1d/3d are day, and 1w is week.
 
 symbol_mode = SAME_SYMBOL_ONLY
   Search only candidates whose symbol matches the symbol identified from the query chart.
@@ -170,10 +178,15 @@ asset_scope = SAME_ASSET_CLASS
   Search only candidates in the same asset class as the query chart. The current corpus is crypto, so crypto queries are treated as already constrained to the same asset class.
 
 instrument_type_scope = SAME_INSTRUMENT_TYPE
-  Search only candidates in the same instrument type as the query chart. The current implementation derives this from market_types as SPOT or futures markets (USD_M_FUTURES, COIN_M_FUTURES).
+  Search only candidates with the exact instrument type, such as common_stock, spot_pair, or perpetual_future.
+
+product_form_scope = SAME_PRODUCT_FORM
+  Search candidates in the same coarse cash/derivative family. A common stock and a cryptocurrency spot pair are both cash products and may match when asset_scope is ANY_ASSET_CLASS. A perpetual future is a derivative and is excluded from that search.
 ```
 
-If metadata required for a selected restriction cannot be identified, the server must not silently widen to an unrestricted search. It returns `needs_clarification` with `missing_fields`. For example, `SAME_SYMBOL_ONLY` without a symbol asks for `symbol`, and `SAME_INSTRUMENT_TYPE` without an instrument type asks for `instrument_type`.
+`assetClass`, `instrumentType`, and `productForm` are independent axes. `equity/common_stock/cash`, `crypto/spot_pair/cash`, and `crypto/perpetual_future/derivative` are representative combinations.
+
+If metadata required for a selected restriction cannot be identified, the server must not silently widen to an unrestricted search. It returns `needs_clarification` with `missing_fields`. For example, `SAME_SYMBOL_ONLY` without a symbol asks for `symbol`, `SAME_INSTRUMENT_TYPE` without an exact type asks for `instrument_type`, and `SAME_PRODUCT_FORM` without cash/derivative classification asks for `product_form`.
 
 Spring and frontend should treat these names and meanings as stable for MVP integration.
 
@@ -198,7 +211,12 @@ Common response:
     "distance_metric": "l2",
     "feature_version": "chart-window-v1"
   },
-  "search_options": {},
+  "search_options": {
+    "search_profile": "fixed_window",
+    "window_size": 48,
+    "distance_metric": "l2",
+    "top_k": 10
+  },
   "warnings": [],
   "missing_fields": [],
   "results": [],
@@ -222,7 +240,8 @@ Input pattern response:
     "symbol": "BTCUSDT",
     "exchange": "BINANCE",
     "timeframe": "1h",
-    "instrumentType": "perpetual",
+    "instrumentType": "perpetual_future",
+    "productForm": "derivative",
     "dataProvider": "binance",
     "pointCount": 48,
     "extractionConfidence": 1.0,
@@ -244,18 +263,51 @@ Input pattern response:
     "windowSize": 48,
     "distanceMetric": "l2",
     "featureVersion": "chart-window-v1",
+    "contextSchemaVersion": "chart-search-context-v1",
+    "effectiveSearchOptionsHash": "sha256...",
     "featureVector": [0.0, 0.12, 0.04, 0.05]
   },
+  "effective_search_options": {
+    "search_profile": "fixed_window",
+    "window_size": 48,
+    "distance_metric": "l2",
+    "top_k": 20,
+    "filters": {
+      "market_types": ["USD_M_FUTURES"],
+      "timeframe_mode": "any_timeframe",
+      "symbol_mode": "any_symbol",
+      "asset_scope": "any_asset_class",
+      "instrument_type_scope": "any",
+      "product_form_scope": "any",
+      "start_time_from": null,
+      "end_time_to": null,
+      "exclude_symbols": [],
+      "min_avg_quote_volume": null,
+      "min_max_quote_volume": null,
+      "min_total_quote_volume": null,
+      "min_volume_spike_ratio": null
+    },
+    "rerank_weights": {
+      "price_shape": 0.3,
+      "candle_shape": 0.3,
+      "wick": 0.2,
+      "volume_pattern": 0.15,
+      "volatility": 0.05
+    }
+  },
+  "effective_search_options_hash": "sha256...",
   "warnings": [],
   "missing_fields": []
 }
 ```
 
-`input_pattern.points` are for frontend display. `search_context` is required for `/searches/results`; the Search Engine Server uses `search_context.featureVector` and does not reconstruct search features from `input_pattern.points`. `request_id`, `searchProfile`, `distanceMetric`, and `windowSize` must match between `search_context` and the request `search_options`.
+The `featureVector` array is abbreviated in this example. Its actual length is exactly `windowSize * 4` (192 values for window size 48), and response/request validation enforces that dimension.
 
-`input_pattern.extractionMethod` is the frontend-facing data provenance field. New clients should use it to show whether the pattern came from stored DB candles or image fallback. The existing internal search contract, `search_context.querySource`, remains unchanged.
+`input_pattern.points` are frontend display data derived from the same query source used by search. A pure database source resamples log-close levels from authoritative OHLCV and includes a wick only when its absolute log-price extension is material relative to the visible body range. If that body range is zero, the full OHLC high/low range becomes the normalization span so real wicks remain visible instead of collapsing every point to `0.5`. When multiple source candles map to one display bin, the largest normalized absolute extension wins; loop order does not choose the displayed direction. A hybrid source applies this authoritative policy to its DB-covered prefix and permits ratio-based wick promotion only in the image-derived tail. An image-fallback source projects the four-channel candle feature. For ratio-based image points, a dominant upper or lower wick reserves headroom or footroom and is included at `1.0` or `0.0`; weaker ratio-only candidates are not promoted, and adjacent bins from the same physical wick collapse to the strongest bin. `search_context` is required for `/searches/results`; the server uses its complete `featureVector`, including body and wick channels. Spring passes the `/input-pattern` `effective_search_options` back as `search_options` unchanged. A single typed progressive-contract validator evaluates request/context invariants; HTTP and domain layers only map its result to their respective response formats. V2 returns HTTP 409 `SEARCH_OPTIONS_MISMATCH` for canonical options-hash mismatch and `FEATURE_VERSION_MISMATCH` or `CONTEXT_SCHEMA_VERSION_MISMATCH` for unsupported versions.
 
-`assetClass`, `market`, `exchange`, `instrumentType`, and `listingId` are resolved from the `market_symbol` catalog when possible. For example, even when the image source is TradingView, `BTCUSDT` resolves to the Binance crypto catalog market and returns `assetClass=crypto`, `exchange=BINANCE`. Base-only symbols such as `BTC` are normalized from catalog candidates. Without an explicit hint, quote priority is `USDT > USDC > USD > FDUSD > BUSD > BTC > ETH`.
+`input_pattern.extractionMethod` is the frontend-facing data provenance field. New clients should use it to show whether the pattern came from stored DB candles, DB candles with an image tail, or image fallback. `input_pattern.extractionConfidence` measures confidence in the resulting pattern: it is `1.0` for a pure authoritative DB pattern, the DB/image-quality weighted value for a hybrid pattern, and the image shape quality score for normal image fallback. Metadata OCR confidence remains separately available as `input_pattern.sourceChart.confidence`; it does not lower a successfully reconstructed DB pattern. The existing internal search contract, `search_context.querySource`, remains unchanged.
+
+`assetClass`, `market`, `exchange`, `instrumentType`, and `listingId` are resolved from the `market_symbol` catalog when possible. For example, even when the image source is TradingView, `BTCUSDT` resolves to the Binance crypto catalog market and returns `assetClass=crypto`, `exchange=BINANCE`. Base-only symbols such as `BTC` are normalized from catalog candidates. Without an explicit hint, quote priority is `USDT > USDC > USD > FDUSD > BUSD > BTC > ETH`. Catalog `exchange` and `market_type` values are nullable for external instruments. The resolver preserves unresolved values instead of inventing a Binance identity; the Binance fallback is applied only when the symbol itself provides a recognized cryptocurrency market identity.
 
 Search results response:
 
@@ -271,11 +323,17 @@ Search results response:
       {
         "rank": 1,
         "similarityScore": 0.38,
-        "market": {
+        "candidateListing": {
           "listingId": "binance-perp-btcusdt",
           "symbol": "BTCUSDT",
           "displayName": "BTCUSDT",
-          "timeframe": "1h"
+          "assetClass": "crypto",
+          "exchange": "BINANCE",
+          "marketType": "USD_M_FUTURES",
+          "instrumentType": "perpetual_future",
+          "productForm": "derivative",
+          "dataProvider": "binance",
+          "currency": null
         },
         "chartTarget": {
           "listingId": "binance-perp-btcusdt",
@@ -315,12 +373,21 @@ Zero-result progressive responses are not treated as failures:
 }
 ```
 
-`feature_version` must match the DB feature table version. The current version is:
+`feature_version` must match the DB feature table version. V2 progressive requests reject a stale or incompatible `search_context.featureVersion` with HTTP 409 `FEATURE_VERSION_MISMATCH` before candidate search. The current version is:
 
 ```text
 chart-window-v1
 ```
 
+## Progressive V2 Idempotency Contract
+
+The two stages use `chart-search:{requestId}:input-pattern` and `chart-search:{requestId}:results` Idempotency-Key values. Redis atomically claims `IN_PROGRESS` before work and keeps completed HTTP 200 JSON for one hour. Concurrent duplicates return HTTP 409 `REQUEST_IN_PROGRESS`, key/payload collisions return HTTP 409 `IDEMPOTENCY_KEY_REUSED`, and Redis failures return HTTP 503 `IDEMPOTENCY_STORE_UNAVAILABLE`. The execution TTL is 60 seconds; `REQUEST_IN_PROGRESS` and 503 responses include `Retry-After`. See `PROGRESSIVE_ENDPOINTS_FOR_SPRING.md` for the key structure, cache policy, and rollout flags.
+Progressive HTTP contract and infrastructure errors use the following typed JSON body and are declared for HTTP 400, 409, and 503 in the generated OpenAPI document. These errors are separate from normal HTTP 200 domain responses whose `status` is `ok`, `needs_clarification`, `invalid_request`, `not_found`, or `failed`.
+
+`{"status":"error","error":{"code":"MACHINE_READABLE_CODE","message":"human-readable detail"}}`
+
+
+With `PROGRESSIVE_RESPONSE_V2_ENABLED=false`, new fields remain hidden for the strict existing Spring DTO. With `SEARCH_IDEMPOTENCY_REQUIRED=false`, legacy headerless calls remain allowed while valid supplied headers already use Redis idempotency.
 ## 5. Status Handling
 
 ```text
@@ -380,6 +447,7 @@ unsupported_symbol
 partial_date_range
 invalid_search_option
 market_data_lookup_failed
+market_symbol_lookup_failed
 db_ohlcv_not_found
 db_ohlcv_partial_coverage
 db_ohlcv_recent_lag
@@ -389,6 +457,7 @@ image_tail_patch_failed
 image_candle_extraction_failed
 feature_table_not_found
 candidate_search_failed
+ranking_failed
 low_candidate_count
 development_adapter
 ```
@@ -398,6 +467,16 @@ Important handling rules:
 ```text
 needs_clarification + missing_fields
   Ask the user or Spring-side context to supply symbol, interval, or date_range.
+
+failed + metadata_extraction_failed
+  Metadata extraction failed and did not leave enough structured metadata to continue.
+  If request/filename metadata is already sufficient, search may continue with the warning preserved.
+
+failed + market_symbol_lookup_failed / market_data_lookup_failed
+  A required market-symbol or source-candle repository read failed.
+
+failed + candidate_search_failed / ranking_failed
+  Candidate retrieval or expected ranking-data validation failed.
 
 not_found + feature_table_not_found
   Feature tables are not available for the requested window size/version.
@@ -426,8 +505,7 @@ Next work should tune these formulas against real candidate quality and reduce o
 OpenCV image extraction:
 
 ```text
-Current extraction is a first implementation verified against testImg1.
-Production work remains for chart-region auto detection, indicator/overlay removal, exchange UI variants, light theme, monochrome candles, and the decision on whether/how to extract volume areas.
+Current extraction uses the OpenCV local fallback to detect the chart region, candle-color evidence, overlays, and fixed-window feature points. It is covered by multiple real-image and synthetic regressions rather than a single fixture. If no usable shape points are produced, the server returns `needs_clarification`, `missing_fields=["image"]`, and `image_candle_extraction_failed`. Low-quality points return the same clarification state with `low_image_quality`; they are not passed to candidate search. The server does not fabricate absolute OHLC candles from normalized pixels. Production hardening remains for additional exchange UI variants, user-specific color reversal, light/monochrome themes, and volume-area policy.
 ```
 
 Real DB quality tests:

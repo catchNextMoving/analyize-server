@@ -1,168 +1,113 @@
 # Search Engine Server Implementation Plan
 
-This document tracks the FastAPI search-engine server implementation order and current status based on the MVP search design in `CORE.md`.
+This document records the current implementation state and remaining work for the FastAPI Search Engine Server. Settled behavior belongs in `CORE.md`, `PIPELINE.md`, and `API_CONTRACT.md`; this document lists only active scope and actionable follow-up work.
 
-The MVP implementation target is the `FIXED_WINDOW` profile. `MULTI_SCALE` remains a design topic only and is not part of the current MVP implementation work.
+The implemented search profile is `FIXED_WINDOW`. `MULTI_SCALE` remains deferred and is not part of the active API contract.
 
 The Korean pair document is `DOCS/ko/search-engine/IMPLEMENTATION_PLAN_ko.md`.
 
-## Current Implementation Scope
+## 1. Current Implementation
 
-Implemented:
+### HTTP and contracts
 
-- `POST /api/v1/analysis/search` JSON search endpoint
-- `POST /api/v1/searches` multipart image search endpoint
-- Pydantic request/response schemas
-- Search statuses
-  - `ok`
-  - `needs_clarification`
-  - `invalid_request`
-  - `not_found`
-  - `failed`
-- MVP interval enum
-  - `1h`
-  - `4h`
-  - `1d`
-  - `3d`
-  - `1w`
-- MVP fixed window size and stride constants
-  - `12 -> 4`
-  - `24 -> 8`
-  - `48 -> 16`
-  - `96 -> 32`
-- candle window embedding v1
-  - `price_level`
-  - `signed_body_ratio`
-  - `upper_wick_ratio`
-  - `lower_wick_ratio`
-- structural feature point creation from real OHLC
-- normalized structural feature point interface for image fallback
-- first-pass optional OpenCV image shape extractor
-  - green/red candle body color masks
-  - `CandleFeaturePoint` creation from body/wick structure
-  - fallback failure warning when quality is too low
-- nearest `window_size` selection from query candle count
-- PostgreSQL source OHLCV read adapter
-- pgvector `embedding <-> query_vector` candidate search adapter
-- metadata filter SQL/adapter support
-  - excluded symbols
-  - market types
-  - time range
-  - average/maximum/total quote volume
-  - volume spike ratio
-- in-memory development adapter
-- second-stage reranking from candidate source candles
-- source-aware reranking weights for `db_ohlcv` and `image_extracted`
-- OpenAI chart metadata extraction adapter
-- local OpenCV/OCR chart metadata extraction adapter
-  - OCR with RapidOCR ONNX runtime
-  - rule parser for symbol/interval/x-axis ticks
-  - visible date-range estimation from x-axis tick positions
-- natural-language/SearchOption interpretation resolver
-  - default `HeuristicSearchIntentResolver`
-  - OpenAI structured-output `OpenAISearchIntentResolver`
-  - metadata supplements, hard filters, and rerank-weight merging
-- metadata confidence/uncertain field policy
-  - low-confidence required metadata is not used for search
-  - required fields listed in `uncertain_fields` lead to `needs_clarification`
-  - one-sided start/end time produces `partial_date_range`
-- endpoint and feature unit tests
+- Integrated endpoints:
+  - `POST /api/v1/searches` multipart search
+  - `POST /api/v1/analysis/search` internal JSON search
+- Progressive endpoints:
+  - `POST /api/v1/searches/input-pattern`
+  - `POST /api/v1/searches/results`
+- Typed liveness and readiness endpoints
+- Strict Pydantic request/response models with unknown-field rejection, finite-number checks, timezone-aware timestamps, and nested domain validation
+- Domain states `ok`, `needs_clarification`, `invalid_request`, `not_found`, and `failed`
+- Progressive HTTP `400`/`409`/`503` infrastructure and contract errors
+- V2 `search_context`, effective options, canonical option hash, feature version, and context-schema version validation
 
-## Current Server Pipeline
+### Query preparation and image analysis
 
-Detailed decisions live in `PIPELINE.md`.
+- Request, filename, prompt, local OCR, optional OpenAI vision, and market-catalog metadata resolution
+- Local OpenCV/RapidOCR extraction for symbol, interval, date ticks, visible date range, candle count, chart region, candle bodies, and wicks
+- Explicit image quality and reattachment outcomes instead of silent fallback to fabricated metadata
+- PostgreSQL source OHLCV coverage selection
+- Recent DB-tail patching from image structure when coverage is otherwise usable
+- Image-extracted fixed-window fallback for charts that are absent from the crypto source database
+- Supported intervals: `5m`, `15m`, `30m`, `1h`, `4h`, `1d`, `3d`, `1w`
+- Supported window sizes: `12`, `24`, `48`, `72`, `96`, `120`, `144`
+- Feature version `chart-window-v1` with four values per candle
+
+### Search and ranking
+
+- pgvector L2 candidate search with feature-table routing by window size
+- Scope and metadata filters for interval, symbol, asset class, instrument type, product form, time range, and quote-volume thresholds
+- Short-interval corpus guard for Binance `BTCUSDT` and `ETHUSDT` `SPOT`/`USD_M_FUTURES`
+- Candidate candle batch loading and completeness/continuity validation
+- Ranked feature-row pagination until the valid candidate target (`top_k * 10`) is filled or exhausted
+- Deterministic candidate and final ranking order
+- Source-aware reranking for price shape, candle shape, wick structure, volume pattern, and volatility
+- Shared `SearchExecutionService` behavior for integrated and progressive flows
+
+### Runtime and external I/O
+
+- Application-lifetime `AnalysisService`, PostgreSQL pool, Redis client, and optional OpenAI client
+- Bounded concurrency with queue time included in the 60-second search budget
+- Read-only PostgreSQL sessions, statement deadlines, pool-acquisition deadlines, and source-candle result limits
+- Dedicated Redis execution ownership with token-checked completion and release
+- Typed provider/repository failures, including invalid DB candle materialization, without exposing raw external exceptions
+- Bounded streaming multipart parsing and JPEG/PNG byte, pixel, dimension, and MIME/signature validation
+- CORS intentionally absent because Spring is the caller
+
+## 2. Current Pipeline
 
 ```text
-Receive image/request
--> chart metadata extraction
-   -> production setting: OpenAI Responses API structured output
-   -> cost-reduction setting: local OpenCV/OCR extractor
-   -> development default: request/filename heuristic extractor
--> natural language search intent resolution
-   -> production setting: OpenAI Responses API structured output
-   -> development default: heuristic resolver for explicit slots only
--> return needs_clarification when symbol/interval/date_range is missing
--> fetch query source OHLCV from PostgreSQL
--> when OHLCV exists, build embedding from db_ohlcv source
--> when OHLCV is missing, attempt image_extracted fallback
--> build fixed_window embedding
--> search pgvector candidates
--> rerank from candidate source OHLCV
--> assemble source-aware scores
--> return AnalysisSearchResponse
+request + optional image
+-> request/metadata/intent/catalog resolution
+-> required-scope validation
+-> DB OHLCV or image-based query preparation
+-> fixed-window feature creation
+-> effective search-option construction
+-> pgvector candidate lookup
+-> complete-candidate backfill and candle batch load
+-> source-aware reranking
+-> integrated or progressive response mapping
 ```
 
-Server implementation can continue even before feature vectors exist in the database. When fixed feature tables are absent, the PostgreSQL candidate adapter returns a structured `not_found` response with a `feature_table_not_found` warning.
+Both public flows share query policies and search execution. Progressive `/input-pattern` returns a process-independent checkpoint; `/results` validates that checkpoint and may reload current DB market data for `db_ohlcv` queries.
 
-## Environment Settings
+## 3. Active Rollout Configuration
 
-Main search-engine server settings:
+Safe local defaults:
 
-```text
-SEARCH_REPOSITORY_BACKEND=auto|memory|postgres
+```dotenv
+SEARCH_REPOSITORY_BACKEND=auto
 METADATA_EXTRACTOR_BACKEND=local_ocr
-SEARCH_INTENT_RESOLVER_BACKEND=heuristic|openai
-OPENAI_API_KEY=...
-OPENAI_METADATA_MODEL=gpt-5.5
-OPENAI_INTENT_MODEL=gpt-5.5
-OPENAI_REQUEST_TIMEOUT_SECONDS=20
+SEARCH_INTENT_RESOLVER_BACKEND=heuristic
+PROGRESSIVE_RESPONSE_V2_ENABLED=false
+SEARCH_IDEMPOTENCY_REQUIRED=false
 ```
 
-Metadata extraction currently ignores runtime backend selection and always uses the OpenCV/RapidOCR `local_ocr` extractor. `METADATA_EXTRACTOR_BACKEND` remains only for backward-compatible local env files and does not affect metadata extractor selection.
+Production rollout order:
 
-`SEARCH_INTENT_RESOLVER_BACKEND=heuristic` is the local/test default. `openai` uses OpenAI structured output to interpret `prompt_text` into metadata supplements, hard filters, and reranking weights.
+1. Configure PostgreSQL and dedicated search-idempotency Redis.
+2. Enable and observe the progressive V2 response contract with Spring.
+3. Enable required `Idempotency-Key` mode after every caller sends stage-specific keys.
+4. Keep `hybrid` or `openai` metadata extraction disabled unless image transfer is allowed and credentials are configured.
 
-## Next Implementation Order
+## 4. Remaining Work
 
-1. Expand quality validation for the local OCR metadata extractor
-   - non-Binance exchange layouts
-   - light theme
-   - desktop screenshots
-   - low-resolution/compressed images
-   - confidence thresholds and OpenAI fallback criteria
-2. Harden the OpenCV image shape extractor
-   - chart region crop detection
-   - theme-specific color threshold calibration
-   - monochrome candle support
-   - quality threshold tuning with real sample images
-3. Smoke-test metadata/search intent extraction against the real API
-   - validate OpenAI response schema compatibility
-   - inspect confidence, uncertain-field, and unsupported-intent quality with real chart images and prompts
-4. Add reranking regression datasets
-   - price shape
-   - body/wick structure
-   - volume pattern
-   - volatility
-5. Add request-stage logging and elapsed-time metrics
-6. Run production smoke tests
-   - DB OHLCV lookup
-   - fixed feature table routing
-   - pgvector candidate search
+1. Complete production rollout and observation of progressive V2 and required-idempotency modes.
+2. Generate and verify fixed-window feature tables against representative live market data.
+3. Measure response size, latency, candidate exclusion/backfill frequency, and search quality with production-like datasets.
+4. Expand local OCR/image-shape regression coverage for additional exchanges, light themes, low-resolution images, and cropped layouts.
+5. Build ranking-quality regression datasets for price, candle, wick, volume, and volatility behavior.
+6. Define explicit migration policy for future feature, context-schema, ranking, and market-data versions.
+7. Introduce a durable job flow only if production image/provider/search latency can no longer fit the synchronous 60-second budget.
 
-## Test Direction
+## 5. Deferred Scope
 
-Current tests validate:
+- `MULTI_SCALE` feature tables and API profile
+- New distance metrics beyond the currently enabled L2 contract
+- Direct mutation of Spring-owned user, billing, chat, attachment, or final-result state
+- Paid provider calls from automated tests
 
-- `needs_clarification` response contract
-- successful memory fixture-adapter response contract
-- multipart image endpoint filename metadata fallback
-- DB miss followed by image-extracted fallback
-- fixed feature table absence response
-- candle/feature point embedding dimension and price normalization
-- source-aware reranking
-- settings loading
-- health endpoint
+## 6. Verification Coverage
 
-Additional tests to add:
-
-- natural-language/SearchOption resolver unit tests
-  - market/date/symbol hard filters
-  - volume-related intent parsing
-  - rerank weight adjustment
-  - unsupported-condition handling
-- OpenAI metadata adapter response parsing
-- local OCR metadata parser and backend factory unit tests
-- OpenCV extractor tests with real image fixtures
-- metadata confidence response policy
-- pgvector candidate search SQL filters
-- reranking score regression
+The repository includes contract, API, image-input, OCR, feature, candidate, ranking, concurrency, PostgreSQL, Redis, provider-client, progressive-idempotency, and structured-failure tests. Real Redis multi-process verification remains opt-in through `SEARCH_IDEMPOTENCY_REDIS_TEST_HOST` and related variables. Production smoke and quality measurements remain operational work rather than automated-test substitutes.

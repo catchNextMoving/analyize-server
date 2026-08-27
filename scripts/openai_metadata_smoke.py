@@ -8,7 +8,9 @@ from app.schemas.analysis import AnalysisSearchRequest
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Smoke-test OpenAI chart metadata extraction.")
+    parser = argparse.ArgumentParser(
+        description="Smoke-test OpenAI chart metadata extraction."
+    )
     parser.add_argument("image_path", help="Path to a chart screenshot image.")
     parser.add_argument("--prompt", default=None, help="Optional prompt text context.")
     args = parser.parse_args()

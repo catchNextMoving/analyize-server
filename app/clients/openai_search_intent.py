@@ -1,9 +1,15 @@
 import json
+import logging
 from datetime import datetime
+from time import perf_counter
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from pydantic import ValidationError
+
+from app.clients.openai_client import OpenAIClient
 from app.domain.enums import WarningCode
+from app.external_io import ProviderError, ProviderInvalidResponse
 from app.features.chart_metadata import ExtractedChartMetadata
 from app.features.search_intent import (
     HeuristicSearchIntentResolver,
@@ -13,6 +19,8 @@ from app.features.search_intent import (
 )
 from app.schemas.analysis import AnalysisSearchRequest, WarningMessage
 
+logger = logging.getLogger(__name__)
+
 
 SEARCH_INTENT_PROMPT = """\
 You convert a user's crypto chart-search request into structured search options.
@@ -21,7 +29,7 @@ The search engine can execute only the schema below. Do not invent unsupported f
 
 Separate intent into:
 - metadata_overrides: symbol, interval, date_range when explicitly stated
-- search_options: search_profile, window_size, top_k
+- search_options: search_profile, top_k
 - filters: hard filters that remove candidates
 - rerank_weights: preferences for final ordering
 - unsupported_conditions: conditions that cannot be represented by the schema
@@ -41,9 +49,8 @@ Qualitative defaults:
 
 Supported MVP values:
 - search_profile: fixed_window
-- interval: 1h, 4h, 1d, 3d, 1w
-- window_size: 12, 24, 48, 72, 96, 120, 144
-- top_k: 1..3000
+- interval: 5m, 15m, 30m, 1h, 4h, 1d, 3d, 1w
+- top_k: 10, 20, or 30
 - market_types: USD_M_FUTURES, SPOT, COIN_M_FUTURES
 - distance_metric is not interpreted here; the server currently supports l2.
 
@@ -63,6 +70,7 @@ class OpenAISearchIntentResolver(SearchIntentResolver):
         confidence_threshold: float = 0.65,
         default_timezone: str = "Asia/Seoul",
         fallback_resolver: SearchIntentResolver | None = None,
+        client: OpenAIClient | None = None,
     ) -> None:
         self.api_key = api_key
         self.model = model
@@ -70,6 +78,7 @@ class OpenAISearchIntentResolver(SearchIntentResolver):
         self.confidence_threshold = confidence_threshold
         self.default_timezone = _zoneinfo(default_timezone)
         self.fallback_resolver = fallback_resolver or HeuristicSearchIntentResolver()
+        self.client = client or OpenAIClient(api_key, timeout_seconds)
 
     def resolve(
         self,
@@ -79,9 +88,30 @@ class OpenAISearchIntentResolver(SearchIntentResolver):
         fallback = self.fallback_resolver.resolve(request, metadata)
         if not request.prompt_text:
             return fallback
+        started_at = perf_counter()
         try:
             payload = self._request_intent(fallback.request, fallback.metadata)
-        except Exception:
+            try:
+                resolved = resolution_from_payload(
+                    request=fallback.request,
+                    metadata=fallback.metadata,
+                    payload=payload,
+                    confidence_threshold=self.confidence_threshold,
+                )
+            except (ValidationError, ValueError, TypeError) as exc:
+                raise ProviderInvalidResponse(
+                    "OpenAI search intent response was invalid"
+                ) from exc
+        except ProviderError as exc:
+            logger.warning(
+                "OpenAI search intent interpretation failed",
+                extra={
+                    "request_id": request.request_id,
+                    "failure_stage": "openai_search_intent",
+                    "error_type": type(exc).__name__,
+                    "elapsed_ms": round((perf_counter() - started_at) * 1000),
+                },
+            )
             return SearchIntentResolution(
                 request=fallback.request,
                 metadata=fallback.metadata,
@@ -94,12 +124,6 @@ class OpenAISearchIntentResolver(SearchIntentResolver):
                 ],
             )
 
-        resolved = resolution_from_payload(
-            request=fallback.request,
-            metadata=fallback.metadata,
-            payload=payload,
-            confidence_threshold=self.confidence_threshold,
-        )
         return SearchIntentResolution(
             request=resolved.request,
             metadata=resolved.metadata,
@@ -111,10 +135,8 @@ class OpenAISearchIntentResolver(SearchIntentResolver):
         request: AnalysisSearchRequest,
         metadata: ExtractedChartMetadata,
     ) -> dict[str, Any]:
-        from openai import OpenAI
-
-        client = OpenAI(api_key=self.api_key, timeout=self.timeout_seconds)
-        response = client.responses.create(
+        response = self.client.create_response(
+            timeout_seconds=self.timeout_seconds,
             model=self.model,
             input=[
                 {
@@ -125,22 +147,34 @@ class OpenAISearchIntentResolver(SearchIntentResolver):
                             "type": "input_text",
                             "text": json.dumps(
                                 {
-                                    "current_date": datetime.now(self.default_timezone).date().isoformat(),
+                                    "current_date": datetime.now(self.default_timezone)
+                                    .date()
+                                    .isoformat(),
                                     "default_timezone": self.default_timezone.key,
                                     "prompt_text": request.prompt_text,
                                     "known_metadata": {
                                         "symbol": metadata.symbol,
-                                        "interval": metadata.interval.value if metadata.interval else None,
+                                        "interval": (
+                                            metadata.interval.value
+                                            if metadata.interval
+                                            else None
+                                        ),
                                         "date_range": (
                                             {
-                                                "start_time": metadata.date_range.start_time.isoformat(),
-                                                "end_time": metadata.date_range.end_time.isoformat(),
+                                                "start_time": (
+                                                    metadata.date_range.start_time.isoformat()
+                                                ),
+                                                "end_time": (
+                                                    metadata.date_range.end_time.isoformat()
+                                                ),
                                             }
                                             if metadata.date_range
                                             else None
                                         ),
                                     },
-                                    "current_search_options": request.search_options.model_dump(mode="json"),
+                                    "current_search_options": request.search_options.model_dump(
+                                        mode="json"
+                                    ),
                                 },
                                 ensure_ascii=False,
                             ),
@@ -159,8 +193,14 @@ class OpenAISearchIntentResolver(SearchIntentResolver):
         )
         output_text = getattr(response, "output_text", None)
         if not output_text:
-            raise ValueError("OpenAI response did not include output_text")
-        return json.loads(output_text)
+            raise ProviderInvalidResponse("OpenAI response did not include output_text")
+        try:
+            payload = json.loads(output_text)
+        except json.JSONDecodeError as exc:
+            raise ProviderInvalidResponse("OpenAI response was not valid JSON") from exc
+        if not isinstance(payload, dict):
+            raise ProviderInvalidResponse("OpenAI response must be a JSON object")
+        return payload
 
 
 def _search_intent_schema() -> dict[str, Any]:
@@ -175,7 +215,20 @@ def _search_intent_schema() -> dict[str, Any]:
                 "additionalProperties": False,
                 "properties": {
                     "symbol": nullable_string,
-                    "interval": {"type": ["string", "null"], "enum": ["1h", "4h", "1d", "3d", "1w", None]},
+                    "interval": {
+                        "type": ["string", "null"],
+                        "enum": [
+                            "5m",
+                            "15m",
+                            "30m",
+                            "1h",
+                            "4h",
+                            "1d",
+                            "3d",
+                            "1w",
+                            None,
+                        ],
+                    },
                     "date_range": {
                         "type": ["object", "null"],
                         "additionalProperties": False,
@@ -192,14 +245,13 @@ def _search_intent_schema() -> dict[str, Any]:
                 "type": "object",
                 "additionalProperties": False,
                 "properties": {
-                    "search_profile": {"type": ["string", "null"], "enum": ["fixed_window", None]},
-                    "window_size": {
-                        "type": ["integer", "null"],
-                        "enum": [12, 24, 48, 72, 96, 120, 144, None],
+                    "search_profile": {
+                        "type": ["string", "null"],
+                        "enum": ["fixed_window", None],
                     },
-                    "top_k": {"type": ["integer", "null"], "minimum": 1, "maximum": 3000},
+                    "top_k": {"type": ["integer", "null"], "enum": [10, 20, 30, None]},
                 },
-                "required": ["search_profile", "window_size", "top_k"],
+                "required": ["search_profile", "top_k"],
             },
             "filters": {
                 "type": "object",
@@ -235,7 +287,13 @@ def _search_intent_schema() -> dict[str, Any]:
                     "volume_pattern": nullable_number,
                     "volatility": nullable_number,
                 },
-                "required": ["price_shape", "candle_shape", "wick", "volume_pattern", "volatility"],
+                "required": [
+                    "price_shape",
+                    "candle_shape",
+                    "wick",
+                    "volume_pattern",
+                    "volatility",
+                ],
             },
             "unsupported_conditions": {"type": "array", "items": {"type": "string"}},
             "confidence": {"type": ["number", "null"], "minimum": 0, "maximum": 1},

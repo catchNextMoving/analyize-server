@@ -1,0 +1,41 @@
+name: PR 테스트 자동화
+
+on:
+  pull_request:
+    branches:
+      - main
+    types:
+      - opened
+      - synchronize
+      - reopened
+
+permissions:
+  contents: read
+
+jobs:
+  automated:
+    name: 운영 브랜치 일반 자동 테스트
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: 소스 체크아웃
+        uses: actions/checkout@v6
+
+      - name: Python 설정
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: 테스트 의존성 설치
+        run: python -m pip install ".[dev,vision,ocr]"
+
+      - name: 린트 검사
+        run: python -m ruff check app tests scripts
+
+      - name: 포맷 검사
+        run: python -m ruff format --check app tests scripts
+
+      - name: 일반 자동 테스트 실행
+        run: python -m pytest -q -m "not integration and not local_regression"

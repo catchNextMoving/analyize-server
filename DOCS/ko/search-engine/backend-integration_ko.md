@@ -1,67 +1,80 @@
-﻿# 백엔드 연동 메모
+# 백엔드 연동 계약
 
-## 목적
-차트 검색 기능 설계 과정에서 FastAPI 분석 서버가 알아야 할 최소 백엔드 맥락을 정리한다.
+이 문서는 Spring과 FastAPI 검색 엔진 서버 사이의 프로젝트 간 계약만 다룬다. 검색 서버 내부 구현은 `PIPELINE_ko.md`에 기록하며, 이 계약에 영향을 주지 않는 Spring 내부 구현 선택은 Spring이 결정한다.
 
-## 서비스 경계
-FastAPI 서버는 분석과 검색 계산에 집중한다. 사용자 세션, 결제, 크레딧 차감, 채팅 이력, 첨부 이미지 권한 검증을 소유하지 않는다.
+## 1. 서비스 경계
 
-Spring API 책임:
+Spring은 인증, 권한, 사용자 대상 영속화, 결제 또는 크레딧 변경, 채팅 상태, 첨부 권한, 내구성 있는 검색 orchestration, 최종 결과 저장을 소유한다.
 
-- OAuth 세션 인증
-- 사용자와 크레딧 도메인
-- 채팅 thread/message/attachment 저장
-- 업로드 이미지 저장 메타데이터 관리
-- 요청 소유권 검증
-- 프론트엔드에 반환하는 최종 API 응답
+검색 엔진 서버는 차트 메타데이터와 형상 추출, 검색 의도 해석, 원본 OHLCV 조회, fixed-window feature 생성, 과거 후보 검색, 재랭킹, 구조화된 검색 응답을 소유한다. 쓰기는 분석 소유 cache, read model, feature index, 멱등성 상태로 제한한다.
 
-FastAPI 책임:
+## 2. Endpoint
 
-- 이미지 전처리와 차트 영역 분석
-- 차트/패턴 feature 추출
-- 필요한 경우 해석된 의도를 검색 파라미터로 변환
-- 후보 구간 점수화와 랭킹
-- Spring이 저장할 수 있는 구조화된 분석 결과 생성
+| Endpoint | 입력 | 목적 |
+| --- | --- | --- |
+| `POST /api/v1/searches/input-pattern` | multipart `request` JSON과 선택 `image` | 원본 차트를 분석하고 이식 가능한 검색 checkpoint 반환 |
+| `POST /api/v1/searches/results` | JSON | 저장된 checkpoint로 후보 검색과 재랭킹 수행 |
+| `POST /api/v1/searches` | multipart `request` JSON과 선택 `image` | 하위 호환 integrated 분석·검색 |
+| `POST /api/v1/analysis/search` | JSON | 내부 image-free integrated 검색 |
 
-## 예상 요청 형태
-Spring API는 사용자 입력을 접수한 뒤 backend-internal 요청으로 FastAPI를 호출한다.
+multipart part 이름은 정확히 `request`, `image`다. 이미지는 선택이지만 전달하면 JPEG 또는 PNG여야 하며 설정된 byte, pixel, dimension 제한을 지켜야 한다. 전체 payload와 오류 schema는 `API_CONTRACT_ko.md`를 따른다.
 
-요청에는 아래 값이 포함되는 것이 좋다.
+## 3. Progressive Checkpoint 계약
+
+`PROGRESSIVE_RESPONSE_V2_ENABLED=true`일 때 `/input-pattern`은 다음을 반환한다.
 
 ```text
-request_id
-thread_id
-user_message_id
-image reference 또는 내부에서 읽을 수 있는 URL
-prompt text
-확정된 symbol, 있으면
-확정된 timeframe, 있으면
-확정된 market_scope, 있으면
-해석된 intent JSON, 있으면
-검색 제한/옵션
+input_pattern
+search_context
+effective_search_options
+effective_search_options_hash
 ```
 
-필수 메타데이터가 누락되었거나 불확실하면 FastAPI는 일반 실패가 아니라 구조화된 오류 또는 추가 확인 필요 상태로 반환해야 한다.
+Spring은 이 값을 응답 그대로 저장하고 다시 전달한다. feature vector를 재구성하거나 effective option 또는 canonical option hash를 다시 계산하지 않는다. `search_context`는 Python process나 임시 파일에 의존하지 않는 self-contained JSON이다.
 
-## 예상 응답 형태
-FastAPI는 단순 설명문만 반환하지 말고 구조화된 데이터를 반환해야 한다.
+`/results`는 후보 검색 전에 effective option hash, `featureVersion`, `contextSchemaVersion`을 검증한다. HTTP `409` version/hash mismatch는 데이터를 수정해 재시도하지 않고 검색 계약 실패로 처리해야 한다.
 
-유용한 응답 필드:
+## 4. 멱등성 계약
+
+Progressive 기술 재시도는 stage별 header를 사용한다.
 
 ```text
-status
-detected_metadata
-interpreted_intent
-query_features
-candidate_results
-ranking_explanation
-warnings
+Idempotency-Key: chart-search:{requestId}:input-pattern
+Idempotency-Key: chart-search:{requestId}:results
 ```
 
-후보 결과는 과거 window를 식별할 수 있도록 market symbol/listing, timeframe, window start/end time, similarity score, 가능하면 이후 움직임 지표를 포함해야 한다.
+유효한 header가 있으면 OpenAI 호출이나 주요 검색 작업 전에 Redis 실행 소유권을 획득한다. 동시 중복은 `REQUEST_IN_PROGRESS`, 다른 payload로 key를 재사용하면 `IDEMPOTENCY_KEY_REUSED`, 멱등성 저장소를 사용할 수 없으면 `IDEMPOTENCY_STORE_UNAVAILABLE`을 반환한다. 완료 응답은 stage를 다시 실행하지 않고 재사용한다.
 
-## 데이터 접근 방향
-MVP에서는 가능한 한 Spring이 orchestrator 역할을 하는 호출 방식을 우선한다. 이후 대규모 유사도 검색 성능 때문에 FastAPI가 DB에 직접 접근해야 한다면 market/search feature 데이터에 대한 read-only 접근으로 제한하고, 사용자-facing 상태는 직접 쓰지 않는다.
+`SEARCH_IDEMPOTENCY_REQUIRED`는 rollout 중 header 없는 호출을 임시 허용할지 결정한다. 검색 전용 멱등성 Redis는 Spring Session 또는 SSE Redis와 공유하지 않는다.
 
-사용자-facing 상태는 Spring을 통해 저장해야 채팅 이력, 크레딧 원장, 검색 요청/결과 상태가 일관된다.
+## 5. 결과 계약
 
+정상 검색 결과는 HTTP 200 domain 응답이며 다음 상태 중 하나를 사용한다.
+
+```text
+ok
+needs_clarification
+invalid_request
+not_found
+failed
+```
+
+Progressive infrastructure·contract 실패는 machine-readable code와 함께 HTTP `400`, `409`, `503`을 사용한다. Spring은 오류 code를 보존하고 가능한 `request_id`, `thread_id`, `user_message_id`를 trace key로 사용한다.
+
+Progressive 검색이 정상 처리돼도 `result_set.status=not_found`일 수 있다. 예상 가능한 market data, candidate repository, ranking data 실패는 `market_data_lookup_failed`, `candidate_search_failed`, `ranking_failed` 같은 구조화 warning으로 반환하며 raw provider·database 예외는 계약에 포함하지 않는다.
+
+## 6. 프로젝트 간 연동 완료 조건
+
+다음을 만족하면 연동이 완료된 것으로 본다.
+
+- Spring이 문서화된 multipart 또는 JSON 형태와 안정적인 `request_id`를 전송한다.
+- Progressive 재시도에 정확한 stage별 idempotency key를 사용한다.
+- Spring이 V2 checkpoint와 effective option을 변경 없이 저장하고 반환한다.
+- Spring이 HTTP contract/infrastructure 오류와 HTTP 200 domain 결과를 구분한다.
+- 사용자 대상 영속화와 상태 변경은 계속 Spring이 소유한다.
+
+세부 계약:
+
+- `API_CONTRACT_ko.md`
+- `PROGRESSIVE_ENDPOINTS_FOR_SPRING_ko.md`
+- `SERVER_OPERATIONS_ko.md`

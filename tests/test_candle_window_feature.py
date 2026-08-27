@@ -1,6 +1,13 @@
 from datetime import datetime, timedelta, timezone
 
-from app.domain.models import FEATURE_VERSION, WINDOW_STRIDES, Candle, CandleFeaturePoint
+import pytest
+
+from app.domain.models import (
+    FEATURE_VERSION,
+    WINDOW_STRIDES,
+    Candle,
+    CandleFeaturePoint,
+)
 from app.features.candle_window import (
     build_candle_window_feature,
     build_feature_point_window_feature,
@@ -18,12 +25,18 @@ def test_choose_window_size_uses_nearest_supported_size() -> None:
     assert choose_window_size(109) == 120
     assert choose_window_size(132) == 120
     assert choose_window_size(133) == 144
+    assert choose_window_size(243) == 144
 
 
 def test_new_fixed_window_sizes_have_expected_embedding_dimensions() -> None:
     assert embedding_dimension(72) == 288
     assert embedding_dimension(120) == 480
     assert embedding_dimension(144) == 576
+
+
+def test_window_size_above_144_remains_unsupported() -> None:
+    with pytest.raises(ValueError, match="unsupported window_size: 168"):
+        embedding_dimension(168)
 
 
 def test_fixed_window_strides_use_twelve_from_48_onward() -> None:

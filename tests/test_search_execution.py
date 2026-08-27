@@ -1,0 +1,200 @@
+import pytest
+
+from app.domain.enums import CandleInterval, QuerySourceType
+from app.domain.models import FEATURE_VERSION, SearchOptions, WindowFeature
+from app.external_io import RepositoryUnavailable
+from app.repositories.market_data import InMemoryMarketDataRepository
+from app.schemas.analysis import (
+    AnalysisSearchRequest,
+    RerankWeights,
+    SearchResultsRequest,
+)
+from app.search.candidates import (
+    CandidateSearchRepository,
+    FeatureTableNotFoundError,
+)
+from app.services.analysis_service import AnalysisService
+from app.services.ranking_service import RankingDataError, RankingService
+from app.services.search_execution import SearchExecutionResult, SearchExecutionService
+
+
+@pytest.mark.parametrize(
+    ("candidate_error", "expected_status", "expected_warning"),
+    [
+        (
+            FeatureTableNotFoundError("chart_window_feature_fixed_48"),
+            "not_found",
+            "feature_table_not_found",
+        ),
+        (
+            RepositoryUnavailable("candidate repository unavailable"),
+            "failed",
+            "candidate_search_failed",
+        ),
+    ],
+)
+def test_search_execution_maps_expected_candidate_failures(
+    candidate_error: Exception,
+    expected_status: str,
+    expected_warning: str,
+) -> None:
+    class FailingCandidateSearch(CandidateSearchRepository):
+        def search(self, query_feature, interval, options):
+            raise candidate_error
+
+    result = _execute(
+        FailingCandidateSearch(),
+        query_candle_loader=_unexpected_query_candle_load,
+    )
+
+    assert result.status == expected_status
+    assert [warning.code for warning in result.warnings] == [expected_warning]
+
+
+def test_search_execution_maps_empty_candidates_to_not_found() -> None:
+    class EmptyCandidateSearch(CandidateSearchRepository):
+        def search(self, query_feature, interval, options):
+            return []
+
+    result = _execute(
+        EmptyCandidateSearch(),
+        query_candle_loader=_unexpected_query_candle_load,
+    )
+
+    assert result.status == "not_found"
+    assert [warning.code for warning in result.warnings] == ["low_candidate_count"]
+
+
+def test_search_execution_maps_expected_ranking_failure() -> None:
+    class CandidateSearch(CandidateSearchRepository):
+        def search(self, query_feature, interval, options):
+            return [object()]
+
+    class InvalidRankingService(RankingService):
+        def rerank(
+            self,
+            query_candles,
+            candidates,
+            weights,
+            query_source,
+            query_feature=None,
+        ):
+            raise RankingDataError("incompatible ranking data")
+
+    result = _execute(CandidateSearch(), InvalidRankingService())
+
+    assert result.status == "failed"
+    assert [warning.code for warning in result.warnings] == ["ranking_failed"]
+
+
+def test_search_execution_maps_query_candle_repository_failure() -> None:
+    class CandidateSearch(CandidateSearchRepository):
+        def search(self, query_feature, interval, options):
+            return [object()]
+
+    result = _execute(
+        CandidateSearch(),
+        query_candle_loader=lambda: _raise_query_candle_failure(),
+    )
+
+    assert result.status == "failed"
+    assert [warning.code for warning in result.warnings] == [
+        "market_data_lookup_failed"
+    ]
+
+
+def test_search_execution_does_not_swallow_unexpected_candidate_error() -> None:
+    class BrokenCandidateSearch(CandidateSearchRepository):
+        def search(self, query_feature, interval, options):
+            raise RuntimeError("candidate programming bug")
+
+    with pytest.raises(RuntimeError, match="candidate programming bug"):
+        _execute(BrokenCandidateSearch())
+
+
+def test_api_flows_share_empty_candidate_outcome_with_existing_outer_contracts() -> (
+    None
+):
+    class EmptyCandidateSearch(CandidateSearchRepository):
+        def search(self, query_feature, interval, options):
+            return []
+
+    service = AnalysisService(
+        market_data=InMemoryMarketDataRepository(),
+        candidate_search=EmptyCandidateSearch(),
+    )
+    integrated = service.search(_analysis_request("req-integrated-empty"))
+    progressive = service.search_results(_progressive_request("req-progressive-empty"))
+
+    assert integrated.status == "not_found"
+    assert progressive.status == "ok"
+    assert progressive.result_set is not None
+    assert progressive.result_set.status == "not_found"
+    assert [warning.code for warning in integrated.warnings][-1:] == [
+        "low_candidate_count"
+    ]
+    assert [warning.code for warning in progressive.warnings] == ["low_candidate_count"]
+
+
+def _execute(
+    candidate_search: CandidateSearchRepository,
+    ranking_service: RankingService | None = None,
+    query_candle_loader=None,
+) -> SearchExecutionResult:
+    return SearchExecutionService(
+        candidate_search=candidate_search,
+        ranking_service=ranking_service or RankingService(),
+    ).execute(
+        query_feature=WindowFeature(
+            window_size=48,
+            dimension=48 * 4,
+            feature_version=FEATURE_VERSION,
+            vector=[0.0] * (48 * 4),
+        ),
+        query_candle_loader=query_candle_loader or (lambda: []),
+        interval=CandleInterval.ONE_HOUR,
+        options=SearchOptions(),
+        rerank_weights=RerankWeights(),
+        query_source=QuerySourceType.IMAGE_EXTRACTED,
+    )
+
+
+def _raise_query_candle_failure():
+    raise RepositoryUnavailable("query candle repository unavailable")
+
+
+def _unexpected_query_candle_load():
+    raise AssertionError("query candles must load only after candidates are available")
+
+
+def _analysis_request(request_id: str) -> AnalysisSearchRequest:
+    return AnalysisSearchRequest.model_validate(
+        {
+            "request_id": request_id,
+            "symbol": "BTCUSDT",
+            "interval": "1h",
+            "date_range": {
+                "start_time": "2024-01-01T00:00:00+00:00",
+                "end_time": "2024-01-03T00:00:00+00:00",
+            },
+            "search_options": {
+                "search_profile": "fixed_window",
+                "top_k": 10,
+            },
+        }
+    )
+
+
+def _progressive_request(request_id: str) -> SearchResultsRequest:
+    input_response = AnalysisService().extract_input_pattern(
+        _analysis_request(request_id)
+    )
+    assert input_response.input_pattern is not None
+    assert input_response.search_context is not None
+    assert input_response.effective_search_options is not None
+    return SearchResultsRequest(
+        request_id=request_id,
+        input_pattern=input_response.input_pattern,
+        search_context=input_response.search_context,
+        search_options=input_response.effective_search_options,
+    )

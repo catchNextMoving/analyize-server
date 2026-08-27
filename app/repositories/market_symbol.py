@@ -1,6 +1,7 @@
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Protocol
 
+from app.domain.market_policy import QUOTE_ASSET_PRIORITY
 from app.repositories.postgres import PostgresConnectionFactory
 
 
@@ -14,15 +15,13 @@ class MarketSymbol:
     status: str | None = None
 
 
-class MarketSymbolRepository:
-    def find_by_symbol(self, symbol: str) -> list[MarketSymbol]:
-        raise NotImplementedError
+class MarketSymbolRepository(Protocol):
+    def find_by_symbol(self, symbol: str) -> list[MarketSymbol]: ...
 
-    def find_by_base_asset(self, base_asset: str) -> list[MarketSymbol]:
-        raise NotImplementedError
+    def find_by_base_asset(self, base_asset: str) -> list[MarketSymbol]: ...
 
 
-class InMemoryMarketSymbolRepository(MarketSymbolRepository):
+class InMemoryMarketSymbolRepository:
     def __init__(self, symbols: list[MarketSymbol] | None = None) -> None:
         self.symbols = symbols or [
             MarketSymbol(
@@ -61,14 +60,22 @@ class InMemoryMarketSymbolRepository(MarketSymbolRepository):
 
     def find_by_symbol(self, symbol: str) -> list[MarketSymbol]:
         normalized = symbol.upper()
-        return [market_symbol for market_symbol in self.symbols if market_symbol.symbol.upper() == normalized]
+        return [
+            market_symbol
+            for market_symbol in self.symbols
+            if market_symbol.symbol.upper() == normalized
+        ]
 
     def find_by_base_asset(self, base_asset: str) -> list[MarketSymbol]:
         normalized = base_asset.upper()
-        return [market_symbol for market_symbol in self.symbols if (market_symbol.base_asset or "").upper() == normalized]
+        return [
+            market_symbol
+            for market_symbol in self.symbols
+            if (market_symbol.base_asset or "").upper() == normalized
+        ]
 
 
-class PostgresMarketSymbolRepository(MarketSymbolRepository):
+class PostgresMarketSymbolRepository:
     def __init__(self, connection_factory: PostgresConnectionFactory) -> None:
         self.connection_factory = connection_factory
         self._columns: set[str] | None = None
@@ -92,7 +99,9 @@ class PostgresMarketSymbolRepository(MarketSymbolRepository):
     def find_by_base_asset(self, base_asset: str) -> list[MarketSymbol]:
         with self.connection_factory.connect() as connection:
             columns = self._market_symbol_columns(connection)
-            if base_column := _first_existing(columns, ("base_asset", "base_symbol", "base")):
+            if base_column := _first_existing(
+                columns, ("base_asset", "base_symbol", "base")
+            ):
                 rows = connection.execute(
                     f"""
                     select {_select_clause(columns)}
@@ -105,7 +114,9 @@ class PostgresMarketSymbolRepository(MarketSymbolRepository):
                     (base_asset,),
                 ).fetchall()
             else:
-                candidate_symbols = [f"{base_asset.upper()}{quote}" for quote in _QUOTE_PRIORITY]
+                candidate_symbols = [
+                    f"{base_asset.upper()}{quote}" for quote in QUOTE_ASSET_PRIORITY
+                ]
                 placeholders = ", ".join(["%s"] * len(candidate_symbols))
                 rows = connection.execute(
                     f"""
@@ -133,9 +144,6 @@ class PostgresMarketSymbolRepository(MarketSymbolRepository):
         ).fetchall()
         self._columns = {row["column_name"] for row in rows}
         return self._columns
-
-
-_QUOTE_PRIORITY = ("USDT", "USDC", "USD", "FDUSD", "BUSD", "BTC", "ETH")
 
 
 def _select_clause(columns: set[str]) -> str:
@@ -179,7 +187,9 @@ def _order_clause(columns: set[str]) -> str:
             end
             """
         )
-    if quote_column := _first_existing(columns, ("quote_asset", "quote_symbol", "quote")):
+    if quote_column := _first_existing(
+        columns, ("quote_asset", "quote_symbol", "quote")
+    ):
         order_parts.append(
             f"""
             case upper({quote_column})
@@ -199,7 +209,11 @@ def _order_clause(columns: set[str]) -> str:
 
 
 def _row_to_market_symbol(row: dict[str, Any], columns: set[str]) -> MarketSymbol:
-    exchange = _first_value(row, columns, ("exchange", "exchange_code", "exchange_name", "venue", "data_provider"))
+    exchange = _first_value(
+        row,
+        columns,
+        ("exchange", "exchange_code", "exchange_name", "venue", "data_provider"),
+    )
     base_asset = _first_value(row, columns, ("base_asset", "base_symbol", "base"))
     quote_asset = _first_value(row, columns, ("quote_asset", "quote_symbol", "quote"))
     return MarketSymbol(
@@ -219,7 +233,9 @@ def _first_existing(columns: set[str], candidates: tuple[str, ...]) -> str | Non
     return None
 
 
-def _first_value(row: dict[str, Any], columns: set[str], candidates: tuple[str, ...]) -> Any | None:
+def _first_value(
+    row: dict[str, Any], columns: set[str], candidates: tuple[str, ...]
+) -> Any | None:
     for candidate in candidates:
         if candidate in columns and row.get(candidate) is not None:
             return row[candidate]

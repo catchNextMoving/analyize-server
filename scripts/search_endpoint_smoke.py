@@ -8,16 +8,26 @@ from app.domain.enums import CandleInterval, SearchProfile
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Smoke-test the /api/v1/searches multipart endpoint.")
+    parser = argparse.ArgumentParser(
+        description="Smoke-test the /api/v1/searches multipart endpoint."
+    )
     parser.add_argument("image_path", help="Path to a chart screenshot image.")
     parser.add_argument("--prompt", default=None)
     parser.add_argument("--symbol", default=None)
-    parser.add_argument("--interval", choices=[item.value for item in CandleInterval], default=None)
-    parser.add_argument("--date-start", default=None, help="Date range start, ISO-8601.")
+    parser.add_argument(
+        "--interval", choices=[item.value for item in CandleInterval], default=None
+    )
+    parser.add_argument(
+        "--date-start", default=None, help="Date range start, ISO-8601."
+    )
     parser.add_argument("--date-end", default=None, help="Date range end, ISO-8601.")
-    parser.add_argument("--search-profile", choices=[SearchProfile.FIXED_WINDOW.value], default="fixed_window")
-    parser.add_argument("--window-size", type=int, default=48)
-    parser.add_argument("--top-k", type=int, default=3)
+    parser.add_argument(
+        "--search-profile",
+        choices=[SearchProfile.FIXED_WINDOW.value],
+        default="fixed_window",
+    )
+
+    parser.add_argument("--top-k", type=int, default=20)
     parser.add_argument("--repository-backend", default=None)
     parser.add_argument("--metadata-backend", default=None)
     parser.add_argument("--intent-backend", default=None)
@@ -44,7 +54,6 @@ def main() -> None:
         "date_range": _date_range(args.date_start, args.date_end),
         "search_options": {
             "search_profile": args.search_profile,
-            "window_size": args.window_size,
             "top_k": args.top_k,
         },
     }

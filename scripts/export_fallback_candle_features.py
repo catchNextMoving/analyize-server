@@ -95,15 +95,30 @@ def _draw_line_graph(
         ratio = grid_index / 5
         y = margin_top + int(plot_height * ratio)
         value = y_max - ((y_max - y_min) * ratio)
-        draw.line([(margin_left, y), (margin_left + plot_width, y)], fill=(225, 225, 225))
+        draw.line(
+            [(margin_left, y), (margin_left + plot_width, y)], fill=(225, 225, 225)
+        )
         draw.text((10, y - 6), f"{value:.2f}", fill=(80, 80, 80), font=font)
 
     for tick in range(0, 48, 8):
         x = margin_left + int(plot_width * (tick / 47))
-        draw.line([(x, margin_top + plot_height), (x, margin_top + plot_height + 5)], fill=(20, 20, 20))
-        draw.text((x - 8, margin_top + plot_height + 12), str(tick), fill=(80, 80, 80), font=font)
+        draw.line(
+            [(x, margin_top + plot_height), (x, margin_top + plot_height + 5)],
+            fill=(20, 20, 20),
+        )
+        draw.text(
+            (x - 8, margin_top + plot_height + 12),
+            str(tick),
+            fill=(80, 80, 80),
+            font=font,
+        )
 
-    draw.text((margin_left + plot_width // 2 - 45, height - 35), "candle index", fill=(0, 0, 0), font=font)
+    draw.text(
+        (margin_left + plot_width // 2 - 45, height - 35),
+        "candle index",
+        fill=(0, 0, 0),
+        font=font,
+    )
     draw.text((12, margin_top - 30), "price_level", fill=(0, 0, 0), font=font)
 
     legend_x = margin_left + plot_width - 230
