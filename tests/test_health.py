@@ -46,7 +46,7 @@ def test_health_check_returns_ok() -> None:
         "status": "ok",
         "service": "Catch Next Moving API",
         "environment": "local",
-        "version": "0.1.0-beta.1",
+        "version": "0.1.0",
     }
 
 
@@ -65,7 +65,7 @@ def test_readiness_returns_ok_when_database_is_not_configured(monkeypatch) -> No
     assert response.json() == {
         "status": "ok",
         "service": "Catch Next Moving API",
-        "version": "0.1.0-beta.1",
+        "version": "0.1.0",
         "database": "not_configured",
         "redis": "not_configured",
     }
@@ -89,7 +89,7 @@ def test_readiness_returns_503_when_database_is_unreachable(monkeypatch) -> None
     assert response.json() == {
         "status": "failed",
         "service": "Catch Next Moving API",
-        "version": "0.1.0-beta.1",
+        "version": "0.1.0",
         "database": "unreachable",
         "redis": "not_configured",
     }
@@ -174,7 +174,7 @@ def test_readiness_returns_503_when_configured_redis_is_unreachable(
     assert response.json() == {
         "status": "failed",
         "service": "Catch Next Moving API",
-        "version": "0.1.0-beta.1",
+        "version": "0.1.0",
         "database": "not_configured",
         "redis": "unreachable",
     }

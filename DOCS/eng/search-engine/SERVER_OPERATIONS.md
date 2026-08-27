@@ -66,7 +66,7 @@ Expected output:
 status      : ok
 service     : Catch Next Moving API
 environment : local
-version     : 0.1.0-beta.1
+version     : 0.1.0
 ```
 
 Call readiness separately before routing traffic:

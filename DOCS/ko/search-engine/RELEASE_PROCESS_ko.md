@@ -46,7 +46,7 @@ release: vMAJOR.MINOR.PATCH
 release: vMAJOR.MINOR.PATCH-beta.N
 ```
 
-제목 버전은 `app.__version__`과 같아야 한다. 기존 tag, 최신 릴리스보다 같거나 낮은 버전, 제목과 애플리케이션 버전 불일치는 Workflow가 거절한다. 따라서 릴리스 준비 변경에서 main PR을 열기 전에 `app.__version__`과 영향을 받는 contract test를 함께 갱신한다.
+기존 tag이거나 최신 릴리스보다 같거나 낮은 버전은 Workflow가 거절한다. 릴리스 tag와 컨테이너 이미지 버전은 PR 제목에서 결정한다.
 
 ## 머지, tag, 이미지와 배포
 
@@ -54,7 +54,7 @@ release: vMAJOR.MINOR.PATCH-beta.N
 
 1. main PR 자동 테스트와 릴리스 메타데이터 검증이 모두 성공했는지 확인한다.
 2. PR이 같은 저장소의 `develop`에서 시작됐는지 검증한다.
-3. 정확한 PR 제목, 애플리케이션 버전, 릴리스 commit과 `main` ancestry를 검증한다.
+3. 정확한 PR 제목, 릴리스 commit과 `main` ancestry를 검증한다.
 4. 중앙 배포 GitHub App 설정이 없으면 tag 생성 전에 실패한다.
 5. 릴리스 commit에 annotated tag를 생성하거나 같은 commit의 올바른 기존 tag를 안전하게 재사용한다.
 6. 릴리스 버전과 source SHA image tag가 이미 같은 image를 가리키면 기존 digest를 재사용하고, 둘 다 없을 때만 `linux/amd64` image를 빌드·게시한다.
@@ -62,7 +62,6 @@ release: vMAJOR.MINOR.PATCH-beta.N
 
 | 대상 | 예시 |
 |---|---|
-| 애플리케이션 버전 | `0.1.0-beta.1` |
 | Git tag | `v0.1.0-beta.1` |
 | 릴리스 이미지 tag | `ghcr.io/catchnextmoving/analyize-server:v0.1.0-beta.1` |
 | 소스 이미지 tag | `ghcr.io/catchnextmoving/analyize-server:<source SHA>` |

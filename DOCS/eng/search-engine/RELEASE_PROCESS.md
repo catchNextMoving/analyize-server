@@ -46,7 +46,7 @@ release: vMAJOR.MINOR.PATCH
 release: vMAJOR.MINOR.PATCH-beta.N
 ```
 
-The title version must equal `app.__version__`. The release workflow rejects an existing tag, a version older than or equal to the latest release, or a title/application-version mismatch. A release preparation change therefore updates `app.__version__` and its affected contract tests before opening the main pull request.
+The release workflow rejects an existing tag or a version older than or equal to the latest release. The release tag and container image version are derived from the pull request title.
 
 ## Merge, tag, image, and deployment
 
@@ -54,7 +54,7 @@ After the user merges the main release pull request, `.github/workflows/publish-
 
 1. verifies that the main PR automated tests and release metadata validation both succeeded;
 2. verifies that the PR came from the same repository's `develop` branch;
-3. validates the exact PR title, application version, release commit, and `main` ancestry;
+3. validates the exact PR title, release commit, and `main` ancestry;
 4. fails before tagging when the central deployment GitHub App configuration is missing;
 5. creates or safely reuses the annotated tag on that release commit;
 6. reuses the existing digest when both release-version and source-SHA image tags already point to the same image, otherwise builds and publishes one `linux/amd64` image;
@@ -62,7 +62,6 @@ After the user merges the main release pull request, `.github/workflows/publish-
 
 | Target | Example |
 |---|---|
-| Application version | `0.1.0-beta.1` |
 | Git tag | `v0.1.0-beta.1` |
 | Release image tag | `ghcr.io/catchnextmoving/analyize-server:v0.1.0-beta.1` |
 | Source image tag | `ghcr.io/catchnextmoving/analyize-server:<source SHA>` |
