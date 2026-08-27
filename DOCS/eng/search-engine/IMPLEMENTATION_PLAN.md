@@ -72,7 +72,7 @@ request + optional image
 
 Both public flows share query policies and search execution. Progressive `/input-pattern` returns a process-independent checkpoint; `/results` validates that checkpoint and may reload current DB market data for `db_ohlcv` queries.
 
-## 3. Active Rollout Configuration
+## 3. Active Runtime Configuration
 
 Safe local defaults:
 
@@ -80,25 +80,23 @@ Safe local defaults:
 SEARCH_REPOSITORY_BACKEND=auto
 METADATA_EXTRACTOR_BACKEND=local_ocr
 SEARCH_INTENT_RESOLVER_BACKEND=heuristic
-SEARCH_IDEMPOTENCY_REQUIRED=false
 ```
 
-Production rollout order:
+Production activation requirements:
 
 1. Configure PostgreSQL and dedicated search-idempotency Redis.
 2. Verify that Spring persists and returns the always-on progressive V2 checkpoint unchanged.
-3. Enable required `Idempotency-Key` mode after every caller sends stage-specific keys.
+3. Ensure every progressive caller sends the required stage-specific `Idempotency-Key`.
 4. Keep `hybrid` or `openai` metadata extraction disabled unless image transfer is allowed and credentials are configured.
 
 ## 4. Remaining Work
 
-1. Complete production rollout and observation of required-idempotency mode.
-2. Generate and verify fixed-window feature tables against representative live market data.
-3. Measure response size, latency, candidate exclusion/backfill frequency, and search quality with production-like datasets.
-4. Expand local OCR/image-shape regression coverage for additional exchanges, light themes, low-resolution images, and cropped layouts.
-5. Build ranking-quality regression datasets for price, candle, wick, volume, and volatility behavior.
-6. Define explicit migration policy for future feature, context-schema, ranking, and market-data versions.
-7. Introduce a durable job flow only if production image/provider/search latency can no longer fit the synchronous 60-second budget.
+1. Generate and verify fixed-window feature tables against representative live market data.
+2. Measure response size, latency, candidate exclusion/backfill frequency, and search quality with production-like datasets.
+3. Expand local OCR/image-shape regression coverage for additional exchanges, light themes, low-resolution images, and cropped layouts.
+4. Build ranking-quality regression datasets for price, candle, wick, volume, and volatility behavior.
+5. Define explicit migration policy for future feature, context-schema, ranking, and market-data versions.
+6. Introduce a durable job flow only if production image/provider/search latency can no longer fit the synchronous 60-second budget.
 
 ## 5. Deferred Scope
 

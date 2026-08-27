@@ -2,6 +2,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
+from idempotency_support import install_passthrough_idempotency
 
 from app.core.config import get_settings
 from app.domain.enums import CandleInterval, TimeframeMode
@@ -675,10 +676,15 @@ def test_analysis_search_requires_instrument_type_for_same_instrument_scope(
 ) -> None:
     monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
     get_settings.cache_clear()
-    client = TestClient(create_app())
+    app = create_app()
+    install_passthrough_idempotency(app)
+    client = TestClient(app)
 
     prepared = client.post(
         "/api/v1/searches/input-pattern",
+        headers={
+            "Idempotency-Key": "chart-search:req-same-instrument-missing:input-pattern"
+        },
         data={
             "request": (
                 '{"request_id":"req-same-instrument-missing",'
@@ -694,6 +700,7 @@ def test_analysis_search_requires_instrument_type_for_same_instrument_scope(
 
     response = client.post(
         "/api/v1/searches/results",
+        headers={"Idempotency-Key": "chart-search:req-same-instrument-missing:results"},
         json={
             "request_id": "req-same-instrument-missing",
             "input_pattern": prepared["input_pattern"],

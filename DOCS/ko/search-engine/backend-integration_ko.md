@@ -43,9 +43,9 @@ Idempotency-Key: chart-search:{requestId}:input-pattern
 Idempotency-Key: chart-search:{requestId}:results
 ```
 
-유효한 header가 있으면 OpenAI 호출이나 주요 검색 작업 전에 Redis 실행 소유권을 획득한다. 동시 중복은 `REQUEST_IN_PROGRESS`, 다른 payload로 key를 재사용하면 `IDEMPOTENCY_KEY_REUSED`, 멱등성 저장소를 사용할 수 없으면 `IDEMPOTENCY_STORE_UNAVAILABLE`을 반환한다. 완료 응답은 stage를 다시 실행하지 않고 재사용한다.
+유효한 stage별 header는 필수다. OpenAI 호출이나 주요 검색 작업 전에 Redis 실행 소유권을 획득한다. 동시 중복은 `REQUEST_IN_PROGRESS`, 다른 payload로 key를 재사용하면 `IDEMPOTENCY_KEY_REUSED`, 멱등성 저장소를 사용할 수 없으면 `IDEMPOTENCY_STORE_UNAVAILABLE`을 반환한다. 완료 응답은 stage를 다시 실행하지 않고 재사용한다.
 
-`SEARCH_IDEMPOTENCY_REQUIRED`는 rollout 중 header 없는 호출을 임시 허용할지 결정한다. 검색 전용 멱등성 Redis는 Spring Session 또는 SSE Redis와 공유하지 않는다.
+검색 전용 멱등성 Redis는 Spring Session 또는 SSE Redis와 공유하지 않는다.
 
 ## 5. 결과 계약
 

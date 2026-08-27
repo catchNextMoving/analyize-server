@@ -45,7 +45,7 @@ Spring 백엔드는 인증, 권한, 사용자 대상 데이터 저장, 결제 �
   - 실제 적용 옵션 hash와 version 검증을 포함한 필수 progressive V2 checkpoint.
   - PR CI와 main 릴리스 승인 흐름, version 기반 GHCR 게시와 중앙 digest 배포.
 - 진행 중:
-  - 멱등성 header 필수 모드의 운영 배포와 관찰.
+  - Redis 기반 progressive 멱등성의 운영 배포와 관찰.
   - 검색 품질 강화, feature table 생성, 실제 데이터 검증.
 - 대기:
   - 대표 운영 데이터를 사용한 응답 크기 측정.

@@ -72,7 +72,7 @@ request + 선택 image
 
 두 공개 flow는 query policy와 검색 실행을 공유한다. Progressive `/input-pattern`은 process-independent checkpoint를 반환하고, `/results`는 checkpoint를 검증하며 `db_ohlcv` query라면 최신 DB market data를 다시 읽을 수 있다.
 
-## 3. 활성 Rollout 설정
+## 3. 활성 런타임 설정
 
 안전한 로컬 기본값:
 
@@ -80,25 +80,23 @@ request + 선택 image
 SEARCH_REPOSITORY_BACKEND=auto
 METADATA_EXTRACTOR_BACKEND=local_ocr
 SEARCH_INTENT_RESOLVER_BACKEND=heuristic
-SEARCH_IDEMPOTENCY_REQUIRED=false
 ```
 
-운영 rollout 순서:
+운영 활성화 요구사항:
 
 1. PostgreSQL과 검색 전용 멱등성 Redis를 설정한다.
 2. Spring이 항상 활성화된 progressive V2 checkpoint를 변경 없이 저장하고 반환하는지 검증한다.
-3. 모든 호출자가 stage별 key를 전송한 뒤 필수 `Idempotency-Key` mode를 활성화한다.
+3. 모든 progressive 호출자가 필수 stage별 `Idempotency-Key`를 전송하는지 확인한다.
 4. 이미지 전송이 허용되고 credential이 설정된 경우가 아니면 `hybrid` 또는 `openai` metadata extraction을 비활성 상태로 유지한다.
 
 ## 4. 남은 작업
 
-1. Required-idempotency mode의 운영 rollout 및 관찰을 완료한다.
-2. 대표 live market data로 fixed-window feature table을 생성하고 검증한다.
-3. production 유사 dataset으로 응답 크기, latency, 후보 제외·보충 빈도, 검색 품질을 측정한다.
-4. 추가 거래소, light theme, 저해상도 이미지, crop layout에 대한 local OCR/image-shape regression coverage를 확장한다.
-5. price, candle, wick, volume, volatility 동작을 위한 ranking 품질 regression dataset을 구축한다.
-6. 미래 feature, context schema, ranking, market data version의 명시적 migration 정책을 정한다.
-7. 운영 이미지/provider/search latency가 동기 60초 budget에 더 이상 들어오지 않을 때만 내구성 있는 job flow를 도입한다.
+1. 대표 live market data로 fixed-window feature table을 생성하고 검증한다.
+2. production 유사 dataset으로 응답 크기, latency, 후보 제외·보충 빈도, 검색 품질을 측정한다.
+3. 추가 거래소, light theme, 저해상도 이미지, crop layout에 대한 local OCR/image-shape regression coverage를 확장한다.
+4. price, candle, wick, volume, volatility 동작을 위한 ranking 품질 regression dataset을 구축한다.
+5. 미래 feature, context schema, ranking, market data version의 명시적 migration 정책을 정한다.
+6. 운영 이미지/provider/search latency가 동기 60초 budget에 더 이상 들어오지 않을 때만 내구성 있는 job flow를 도입한다.
 
 ## 5. 보류 범위
 

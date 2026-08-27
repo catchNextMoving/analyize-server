@@ -1,4 +1,5 @@
 from fastapi.testclient import TestClient
+from idempotency_support import install_passthrough_idempotency
 
 from app.core.config import get_settings
 from app.main import create_app
@@ -15,10 +16,15 @@ _VALID_PNG = (
 def test_search_results_endpoint_returns_chart_targets(monkeypatch) -> None:
     monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
     get_settings.cache_clear()
-    client = TestClient(create_app())
+    app = create_app()
+    install_passthrough_idempotency(app)
+    client = TestClient(app)
 
     input_pattern_response = client.post(
         "/api/v1/searches/input-pattern",
+        headers={
+            "Idempotency-Key": "chart-search:req-progressive-results:input-pattern"
+        },
         data={
             "request": (
                 '{"request_id":"req-progressive-results",'
@@ -38,6 +44,7 @@ def test_search_results_endpoint_returns_chart_targets(monkeypatch) -> None:
 
     response = client.post(
         "/api/v1/searches/results",
+        headers={"Idempotency-Key": "chart-search:req-progressive-results:results"},
         json={
             "request_id": "req-progressive-results",
             "input_pattern": input_pattern_body["input_pattern"],

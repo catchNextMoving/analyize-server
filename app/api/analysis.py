@@ -79,6 +79,7 @@ async def create_input_pattern(
     if key_error is not None:
         return key_error
 
+    assert idempotency_key is not None
     payload_hash, image_hash = canonical_payload_hash(
         parsed_request.model_dump(mode="json", by_alias=True),
         image_bytes=image_bytes,
@@ -142,6 +143,7 @@ async def create_search_results(
     if key_error is not None:
         return key_error
 
+    assert idempotency_key is not None
     payload_hash, _ = canonical_payload_hash(
         request.model_dump(mode="json", by_alias=True)
     )

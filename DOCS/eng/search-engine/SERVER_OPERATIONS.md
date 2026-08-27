@@ -234,14 +234,13 @@ SEARCH_IDEMPOTENCY_REDIS_KEY_PREFIX=weasel:chart-search:idempotency
 SEARCH_IDEMPOTENCY_IN_PROGRESS_TTL_SECONDS=60
 SEARCH_IDEMPOTENCY_COMPLETED_TTL_SECONDS=3600
 SEARCH_IDEMPOTENCY_RETRY_AFTER_SECONDS=5
-SEARCH_IDEMPOTENCY_REQUIRED=false
 ```
 
-Requests carrying an Idempotency-Key fail closed with HTTP 503 when Redis is unconfigured or a connection/write error occurs. The progressive V2 contract is always active. Keep `SEARCH_IDEMPOTENCY_REQUIRED=false` only until every caller sends and integration-tests the stage-specific header.
+Every progressive request requires a stage-specific Idempotency-Key and uses Redis idempotency. Requests fail closed with HTTP 503 when Redis is unconfigured or a connection/write error occurs. The progressive V2 contract is always active.
 
 ## 11. Startup validation and the search time budget
 
-Configuration is loaded once when the application is created. `APP_ENV` accepts `local`, `test`, `development`, `staging`, and `production`; aliases `dev`, `stage`, and `prod` normalize to their canonical names, while any other value fails startup. Staging and production use production database-variable precedence and require a database URL when the repository backend is `auto`. Invalid backend names, API prefixes, IANA timezones, numeric ranges, and missing requirements for an active dependency likewise fail startup instead of failing on the first search request. The active `postgres` backend requires a database URL, required idempotency requires a Redis host, and an active `openai` backend requires `OPENAI_API_KEY`. Credentials and connection URLs are excluded from the `Settings` representation so exception and debug output do not disclose them. Providers that are not active are not required to have credentials; `hybrid` metadata extraction without an OpenAI key continues to use its local fallback.
+Configuration is loaded once when the application is created. `APP_ENV` accepts `local`, `test`, `development`, `staging`, and `production`; aliases `dev`, `stage`, and `prod` normalize to their canonical names, while any other value fails startup. Staging and production use production database-variable precedence and require a database URL when the repository backend is `auto`. Invalid backend names, API prefixes, IANA timezones, numeric ranges, and missing requirements for an active dependency likewise fail startup instead of failing on the first search request. The active `postgres` backend requires a database URL, and an active `openai` backend requires `OPENAI_API_KEY`. Progressive execution requires configured Redis connectivity and fails closed with HTTP 503 when it is unavailable. Credentials and connection URLs are excluded from the `Settings` representation so exception and debug output do not disclose them. Providers that are not active are not required to have credentials; `hybrid` metadata extraction without an OpenAI key continues to use its local fallback.
 
 Process environment variables take precedence over `.env` and profile files even when their value is explicitly empty. An empty value can therefore disable an optional inherited setting; startup still fails when that setting is required by an active backend. Configuration caches must be reset through `clear_settings_cache()` in tests or runtime setup code that intentionally changes environment inputs.
 
@@ -279,6 +278,6 @@ Configuration precedence is process environment, then `.env.{APP_ENV}`, then `.e
 | Image/provider selection | `METADATA_EXTRACTOR_BACKEND=local_ocr|hybrid|openai`, `SEARCH_INTENT_RESOLVER_BACKEND=heuristic|openai` |
 | OpenAI | `OPENAI_API_KEY`, `OPENAI_METADATA_MODEL`, `OPENAI_INTENT_MODEL`, `OPENAI_REQUEST_TIMEOUT_SECONDS`, `OPENAI_METADATA_TIMEZONE` |
 | Concurrency and image limits | `SEARCH_MAX_CONCURRENCY`, `SEARCH_MAX_IMAGE_BYTES`, `SEARCH_MAX_IMAGE_PIXELS`, `SEARCH_MAX_IMAGE_DIMENSION` |
-| Progressive idempotency | `SEARCH_IDEMPOTENCY_REQUIRED` plus the dedicated Redis variables in section 10 |
+| Progressive idempotency | Dedicated Redis variables in section 10 |
 
 JDBC-style URLs are accepted and normalized by removing the `jdbc:` prefix. `auto` uses PostgreSQL when a database URL resolves and otherwise uses memory only in non-deployment environments. Staging and production reject `auto` without a database URL at startup.

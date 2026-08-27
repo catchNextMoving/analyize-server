@@ -28,18 +28,13 @@ class ProgressiveSearchExecutor:
     def execute(
         self,
         *,
-        idempotency_key: str | None,
+        idempotency_key: str,
         stage: str,
         payload_hash: str,
         image_hash: str | None,
         operation: Callable[[], BaseModel],
         response_model: type[BaseModel],
     ) -> str:
-        if idempotency_key is None:
-            return validate_progressive_response_json(
-                serialize_progressive_response(operation()),
-                response_model,
-            )
         if self.store is None:
             raise IdempotencyStoreUnavailable(
                 "search idempotency Redis is not configured"

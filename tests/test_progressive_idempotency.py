@@ -8,6 +8,7 @@ from threading import Event, Lock
 
 import pytest
 from fastapi.testclient import TestClient
+from idempotency_support import install_passthrough_idempotency
 
 import app.main as main
 from app.core.canonical import canonical_json_hash
@@ -236,7 +237,6 @@ def _idempotent_client(
     monkeypatch, service: CountingInputPatternService, redis_client=None
 ) -> TestClient:
     monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
-    monkeypatch.setenv("SEARCH_IDEMPOTENCY_REQUIRED", "true")
     monkeypatch.setenv("SEARCH_IDEMPOTENCY_REDIS_HOST", "redis.test")
     get_settings.cache_clear()
     monkeypatch.setattr(
@@ -407,7 +407,7 @@ def test_redis_completion_failure_does_not_return_success(monkeypatch) -> None:
     assert service.calls == 1
 
 
-def test_required_and_invalid_idempotency_key_contract(monkeypatch) -> None:
+def test_idempotency_key_is_always_required_and_validated(monkeypatch) -> None:
     service = CountingInputPatternService()
     client = _idempotent_client(monkeypatch, service)
     request = {
@@ -437,12 +437,16 @@ def test_removed_legacy_response_flag_cannot_disable_v2_contract(
     monkeypatch,
 ) -> None:
     monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
-    monkeypatch.setenv("SEARCH_IDEMPOTENCY_REQUIRED", "false")
     monkeypatch.setenv("PROGRESSIVE_RESPONSE_V2_ENABLED", "false")
     get_settings.cache_clear()
-    client = TestClient(create_app())
+    app = create_app()
+    install_passthrough_idempotency(app)
+    client = TestClient(app)
     response = client.post(
         "/api/v1/searches/input-pattern",
+        headers={
+            "Idempotency-Key": "chart-search:req-always-v2-response:input-pattern"
+        },
         data={
             "request": json.dumps(
                 {
@@ -471,11 +475,13 @@ def test_input_returns_effective_options_hash_and_results_reject_changes(
     monkeypatch,
 ) -> None:
     monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
-    monkeypatch.setenv("SEARCH_IDEMPOTENCY_REQUIRED", "false")
     get_settings.cache_clear()
-    client = TestClient(create_app())
+    app = create_app()
+    install_passthrough_idempotency(app)
+    client = TestClient(app)
     prepared = client.post(
         "/api/v1/searches/input-pattern",
+        headers={"Idempotency-Key": "chart-search:req-effective-options:input-pattern"},
         data={
             "request": json.dumps(
                 {
@@ -513,6 +519,7 @@ def test_input_returns_effective_options_hash_and_results_reject_changes(
     changed_options["top_k"] = 20
     mismatched = client.post(
         "/api/v1/searches/results",
+        headers={"Idempotency-Key": "chart-search:req-effective-options:results"},
         json={
             "request_id": "req-effective-options",
             "input_pattern": body["input_pattern"],
@@ -527,7 +534,6 @@ def test_input_returns_effective_options_hash_and_results_reject_changes(
 def test_results_distinguishes_feature_and_context_version_mismatch(
     monkeypatch,
 ) -> None:
-    monkeypatch.setenv("SEARCH_IDEMPOTENCY_REQUIRED", "false")
     get_settings.cache_clear()
     client = TestClient(create_app())
     base_context = {
@@ -551,13 +557,14 @@ def test_results_distinguishes_feature_and_context_version_mismatch(
             "top_k": 10,
         },
     }
-    feature = client.post("/api/v1/searches/results", json=payload)
+    headers = {"Idempotency-Key": "chart-search:req-version:results"}
+    feature = client.post("/api/v1/searches/results", headers=headers, json=payload)
     assert feature.status_code == 409
     assert feature.json()["error"]["code"] == "FEATURE_VERSION_MISMATCH"
 
     payload["search_context"]["featureVersion"] = FEATURE_VERSION
     payload["search_context"]["contextSchemaVersion"] = "stale-context"
-    context = client.post("/api/v1/searches/results", json=payload)
+    context = client.post("/api/v1/searches/results", headers=headers, json=payload)
     assert context.status_code == 409
     assert context.json()["error"]["code"] == "CONTEXT_SCHEMA_VERSION_MISMATCH"
 
@@ -575,7 +582,6 @@ class CountingResultsService:
 
 def test_results_endpoint_reuses_completed_search_response(monkeypatch) -> None:
     monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
-    monkeypatch.setenv("SEARCH_IDEMPOTENCY_REQUIRED", "true")
     monkeypatch.setenv("SEARCH_IDEMPOTENCY_REDIS_HOST", "redis.test")
     get_settings.cache_clear()
     service = CountingResultsService()
@@ -623,14 +629,16 @@ def test_results_endpoint_reuses_completed_search_response(monkeypatch) -> None:
 
 def test_results_never_exceed_effective_result_limit(monkeypatch) -> None:
     monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
-    monkeypatch.setenv("SEARCH_IDEMPOTENCY_REQUIRED", "false")
     get_settings.cache_clear()
-    client = TestClient(create_app())
+    app = create_app()
+    install_passthrough_idempotency(app)
+    client = TestClient(app)
 
     for result_limit in (10, 20, 30):
         request_id = f"req-result-limit-{result_limit}"
         prepared = client.post(
             "/api/v1/searches/input-pattern",
+            headers={"Idempotency-Key": f"chart-search:{request_id}:input-pattern"},
             data={
                 "request": json.dumps(
                     {
@@ -652,6 +660,7 @@ def test_results_never_exceed_effective_result_limit(monkeypatch) -> None:
         ).json()
         response = client.post(
             "/api/v1/searches/results",
+            headers={"Idempotency-Key": f"chart-search:{request_id}:results"},
             json={
                 "request_id": request_id,
                 "input_pattern": prepared["input_pattern"],

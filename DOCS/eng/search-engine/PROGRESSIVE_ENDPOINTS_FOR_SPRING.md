@@ -283,7 +283,7 @@ Both progressive endpoints use `Idempotency-Key` for technical retries of the sa
 - Redis read/write failure prevents work and success delivery, returning HTTP 503 `IDEMPOTENCY_STORE_UNAVAILABLE` with `Retry-After`.
 - Only `ok`, `not_found`, `needs_clarification`, and deterministic `invalid_request` responses become COMPLETED. Internal 5xx, OpenAI/DB timeout, and `failed` responses are not completed-cache entries.
 
-Error bodies use `{"status":"error","error":{"code":"...","message":"..."}}`. When required mode is enabled, a missing header returns HTTP 400 `IDEMPOTENCY_KEY_REQUIRED`; a requestId/stage mismatch returns HTTP 400 `INVALID_IDEMPOTENCY_KEY`.
+Error bodies use `{"status":"error","error":{"code":"...","message":"..."}}`. A missing header always returns HTTP 400 `IDEMPOTENCY_KEY_REQUIRED`; a requestId/stage mismatch returns HTTP 400 `INVALID_IDEMPOTENCY_KEY`.
 
 `IN_PROGRESS` has a 60-second TTL, `COMPLETED` has a one-hour TTL, and there is no heartbeat. Completion and release require a matching execution token. The official [OpenAI Responses create contract](https://developers.openai.com/api/reference/cli/resources/responses/methods/create) does not expose a provider idempotency key, so Redis cannot guarantee exactly-once across the narrow crash window after the provider accepted a request but before the COMPLETED record was written.
 
@@ -302,11 +302,10 @@ Compact UTF-8 JSON measured on the in-memory fixture on 2026-08-23:
 
 These are fixture measurements, not universal production maxima. No arbitrary response-size cap is set yet; operational measurements should precede that decision.
 
-## 9. Idempotency Header Rollout
+## 9. Idempotency Header Contract
 
 The progressive V2 checkpoint fields and HTTP 409 version/options contract are always active.
 
-- `SEARCH_IDEMPOTENCY_REQUIRED=false`: missing headers use legacy execution; supplied valid headers use Redis idempotency.
-- `SEARCH_IDEMPOTENCY_REQUIRED=true`: require a valid header on both progressive endpoints.
+Both progressive endpoints always require the stage-specific `Idempotency-Key`. Missing or mismatched keys are rejected before OpenAI calls or major search work, and every accepted request uses Redis idempotency.
 
-Update the Spring DTO and error parser and integration-test header transmission before enabling `SEARCH_IDEMPOTENCY_REQUIRED`. The existing integrated `/api/v1/searches` endpoint is outside this idempotency-header change.
+The existing integrated `/api/v1/searches` endpoint is outside this idempotency-header contract.

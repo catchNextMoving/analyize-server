@@ -45,7 +45,7 @@ Service identity: `Historical Crypto Chart Similarity Search`
   - Mandatory progressive V2 checkpoints with effective-options hash and version validation.
   - Pull-request CI and main-release approval flow with versioned GHCR publication and central digest deployment.
 - In progress:
-  - Production rollout and observation of the required-idempotency-header mode.
+  - Production rollout and observation of Redis-backed progressive idempotency.
   - Search-quality hardening, feature-table generation, and live-data verification.
 - Pending:
   - Operational response-size measurements against representative production data.

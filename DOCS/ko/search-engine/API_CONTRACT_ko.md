@@ -381,13 +381,13 @@ chart-window-v1
 
 ## Progressive V2 멱등성 계약
 
-두 단계는 각각 `chart-search:{requestId}:input-pattern`, `chart-search:{requestId}:results` 형식의 `Idempotency-Key`를 사용한다. Redis는 실행 전 `IN_PROGRESS`를 원자적으로 획득하며 완료 HTTP 200 JSON을 1시간 저장한다. 실행 중 중복은 HTTP 409 `REQUEST_IN_PROGRESS`, key/payload 충돌은 HTTP 409 `IDEMPOTENCY_KEY_REUSED`, Redis 장애는 HTTP 503 `IDEMPOTENCY_STORE_UNAVAILABLE`이다. 실행 TTL은 60초이고 `REQUEST_IN_PROGRESS`와 503에는 `Retry-After`가 포함된다. 상세 key 구조, cache 정책, 멱등성 header rollout은 `PROGRESSIVE_ENDPOINTS_FOR_SPRING_ko.md`를 따른다.
+두 단계는 각각 `chart-search:{requestId}:input-pattern`, `chart-search:{requestId}:results` 형식의 `Idempotency-Key`를 필수로 사용한다. Redis는 실행 전 `IN_PROGRESS`를 원자적으로 획득하며 완료 HTTP 200 JSON을 1시간 저장한다. 실행 중 중복은 HTTP 409 `REQUEST_IN_PROGRESS`, key/payload 충돌은 HTTP 409 `IDEMPOTENCY_KEY_REUSED`, Redis 장애는 HTTP 503 `IDEMPOTENCY_STORE_UNAVAILABLE`이다. 실행 TTL은 60초이고 `REQUEST_IN_PROGRESS`와 503에는 `Retry-After`가 포함된다. 상세 key 구조와 cache 정책은 `PROGRESSIVE_ENDPOINTS_FOR_SPRING_ko.md`를 따른다.
 Progressive HTTP 계약·인프라 오류는 아래 typed JSON body를 사용하며 생성된 OpenAPI 문서의 HTTP 400, 409, 503 응답으로 선언한다. 이 오류는 `status`가 `ok`, `needs_clarification`, `invalid_request`, `not_found`, `failed`인 정상 HTTP 200 도메인 응답과 구분한다.
 
 `{"status":"error","error":{"code":"MACHINE_READABLE_CODE","message":"사람이 읽을 수 있는 상세 설명"}}`
 
 
-Progressive V2 checkpoint와 version/options 검증 계약은 항상 활성화된다. `SEARCH_IDEMPOTENCY_REQUIRED=false`에서는 header 없는 기존 호출을 허용하되, 유효한 header가 오면 Redis 멱등성을 적용한다.
+Progressive V2 checkpoint, version/options 검증과 stage별 Idempotency-Key 계약은 항상 활성화된다. Header가 없으면 HTTP 400 `IDEMPOTENCY_KEY_REQUIRED`를 반환하며, 수락된 모든 progressive 요청은 Redis 멱등성을 사용한다.
 ## 5. Status 처리
 
 ```text
