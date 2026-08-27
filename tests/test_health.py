@@ -1,4 +1,8 @@
+import os
+import subprocess
+import sys
 from contextlib import contextmanager
+from pathlib import Path
 
 from fastapi.testclient import TestClient
 
@@ -7,6 +11,22 @@ import app.main as main
 from app import __version__
 from app.core.config import get_settings
 from app.main import create_app
+
+
+def test_release_version_environment_overrides_the_source_default() -> None:
+    environment = os.environ.copy()
+    environment["RELEASE_VERSION"] = "0.1.0-beta.1"
+
+    result = subprocess.run(
+        [sys.executable, "-c", "from app import __version__; print(__version__)"],
+        cwd=Path(__file__).parents[1],
+        env=environment,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.stdout.strip() == "0.1.0-beta.1"
 
 
 def test_root_returns_service_metadata() -> None:

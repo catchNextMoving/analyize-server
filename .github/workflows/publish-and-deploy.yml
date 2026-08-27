@@ -38,11 +38,6 @@ jobs:
           fetch-depth: 0
           ref: ${{ github.event.pull_request.merge_commit_sha }}
 
-      - name: Set up Python
-        uses: actions/setup-python@v6
-        with:
-          python-version: "3.11"
-
       - name: Require successful main PR checks
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -79,11 +74,6 @@ jobs:
           fi
 
           tag="$(bash .github/scripts/resolve-release-tag.sh "$PR_TITLE")"
-          application_version="$(python -c 'from app import __version__; print(__version__)')"
-          if [[ "$tag" != "v${application_version}" ]]; then
-            echo "Release tag $tag does not match app.__version__ v${application_version}." >&2
-            exit 1
-          fi
 
           git fetch origin main --no-tags
           if ! git merge-base --is-ancestor "$SOURCE_SHA" origin/main; then
@@ -196,6 +186,8 @@ jobs:
           context: .
           platforms: linux/amd64
           push: true
+          build-args: |
+            RELEASE_VERSION=${{ needs.release.outputs.release-version }}
           tags: |
             ${{ env.IMAGE_NAME }}:${{ needs.release.outputs.release-tag }}
             ${{ env.IMAGE_NAME }}:${{ needs.release.outputs.source-sha }}

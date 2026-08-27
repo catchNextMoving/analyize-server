@@ -123,7 +123,7 @@ Service identity: `Historical Crypto Chart Similarity Search`
 
 - Before handling a production release PR from `develop` to `main` or a GitHub Release, read `DOCS/eng/search-engine/RELEASE_PROCESS.md` completely and follow it. The user merging a correctly versioned main release PR is the final deployment approval and automatically creates the annotated version tag and starts production deployment. Creating the main release PR and publishing the GitHub Release remain separate external actions, and each requires an explicit user request in the current conversation.
 - A production release PR must come from this repository's `develop` branch and target `main`. Merge commit, squash merge, and rebase merge are all supported. Do not release from a feature branch or fork.
-- A production release PR targeting `main` must use exactly `release: vMAJOR.MINOR.PATCH` or `release: vMAJOR.MINOR.PATCH-beta.N` as its title, and that version must match `app.__version__`.
+- A production release PR targeting `main` must use exactly `release: vMAJOR.MINOR.PATCH` or `release: vMAJOR.MINOR.PATCH-beta.N` as its title.
 - Never work directly on the base branch. Check the current branch and worktree first, preserve unrelated user changes, and create or switch to a dedicated task branch.
 - The intended base branch for normal work is `develop` unless the user specifies another base.
 - Use an English conventional branch prefix such as `feat/`, `fix/`, `refactor/`, `docs/`, `test/`, `chore/`, `build/`, or `hotfix/`.
