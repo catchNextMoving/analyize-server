@@ -46,7 +46,7 @@ release: vMAJOR.MINOR.PATCH
 release: vMAJOR.MINOR.PATCH-beta.N
 ```
 
-The release workflow rejects an existing tag or a version older than or equal to the latest release. The release tag and container image version are derived from the pull request title.
+The release workflow rejects an existing tag or a version older than or equal to the latest release. The release tag and container image version are derived from the pull request title. The publish job passes that version through the `RELEASE_VERSION` Docker build argument, and the resulting container reports the same value from its root, health, readiness, and OpenAPI metadata.
 
 ## Merge, tag, image, and deployment
 
@@ -62,6 +62,7 @@ After the user merges the main release pull request, `.github/workflows/publish-
 
 | Target | Example |
 |---|---|
+| Runtime health version | `0.1.0-beta.1` |
 | Git tag | `v0.1.0-beta.1` |
 | Release image tag | `ghcr.io/catchnextmoving/analyize-server:v0.1.0-beta.1` |
 | Source image tag | `ghcr.io/catchnextmoving/analyize-server:<source SHA>` |

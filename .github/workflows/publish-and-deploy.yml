@@ -186,6 +186,8 @@ jobs:
           context: .
           platforms: linux/amd64
           push: true
+          build-args: |
+            RELEASE_VERSION=${{ needs.release.outputs.release-version }}
           tags: |
             ${{ env.IMAGE_NAME }}:${{ needs.release.outputs.release-tag }}
             ${{ env.IMAGE_NAME }}:${{ needs.release.outputs.source-sha }}

@@ -46,7 +46,7 @@ release: vMAJOR.MINOR.PATCH
 release: vMAJOR.MINOR.PATCH-beta.N
 ```
 
-기존 tag이거나 최신 릴리스보다 같거나 낮은 버전은 Workflow가 거절한다. 릴리스 tag와 컨테이너 이미지 버전은 PR 제목에서 결정한다.
+기존 tag이거나 최신 릴리스보다 같거나 낮은 버전은 Workflow가 거절한다. 릴리스 tag와 컨테이너 이미지 버전은 PR 제목에서 결정한다. 이미지 게시 job은 해당 버전을 `RELEASE_VERSION` Docker build argument로 전달하며, 생성된 컨테이너의 root, health, readiness, OpenAPI metadata도 같은 값을 반환한다.
 
 ## 머지, tag, 이미지와 배포
 
@@ -62,6 +62,7 @@ release: vMAJOR.MINOR.PATCH-beta.N
 
 | 대상 | 예시 |
 |---|---|
+| 런타임 health 버전 | `0.1.0-beta.1` |
 | Git tag | `v0.1.0-beta.1` |
 | 릴리스 이미지 tag | `ghcr.io/catchnextmoving/analyize-server:v0.1.0-beta.1` |
 | 소스 이미지 tag | `ghcr.io/catchnextmoving/analyize-server:<source SHA>` |
