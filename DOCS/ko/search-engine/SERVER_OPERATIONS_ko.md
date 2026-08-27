@@ -74,7 +74,7 @@ Invoke-RestMethod -Uri 'http://127.0.0.1:8000/api/v1/health' -Method Get
 status      : ok
 service     : Catch Next Moving API
 environment : local
-version     : 0.1.0
+version     : 0.1.0-beta.1
 ```
 
 트래픽을 연결하기 전 readiness를 별도로 확인한다.
