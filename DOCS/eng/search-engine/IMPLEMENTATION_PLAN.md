@@ -80,20 +80,19 @@ Safe local defaults:
 SEARCH_REPOSITORY_BACKEND=auto
 METADATA_EXTRACTOR_BACKEND=local_ocr
 SEARCH_INTENT_RESOLVER_BACKEND=heuristic
-PROGRESSIVE_RESPONSE_V2_ENABLED=false
 SEARCH_IDEMPOTENCY_REQUIRED=false
 ```
 
 Production rollout order:
 
 1. Configure PostgreSQL and dedicated search-idempotency Redis.
-2. Enable and observe the progressive V2 response contract with Spring.
+2. Verify that Spring persists and returns the always-on progressive V2 checkpoint unchanged.
 3. Enable required `Idempotency-Key` mode after every caller sends stage-specific keys.
 4. Keep `hybrid` or `openai` metadata extraction disabled unless image transfer is allowed and credentials are configured.
 
 ## 4. Remaining Work
 
-1. Complete production rollout and observation of progressive V2 and required-idempotency modes.
+1. Complete production rollout and observation of required-idempotency mode.
 2. Generate and verify fixed-window feature tables against representative live market data.
 3. Measure response size, latency, candidate exclusion/backfill frequency, and search quality with production-like datasets.
 4. Expand local OCR/image-shape regression coverage for additional exchanges, light themes, low-resolution images, and cropped layouts.

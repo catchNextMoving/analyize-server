@@ -42,10 +42,10 @@ Service identity: `Historical Crypto Chart Similarity Search`
   - Image and candle-window features, candidate search, reranking, and structured result sets.
   - PostgreSQL-backed search reads with in-memory test support.
   - Redis-backed progressive-request idempotency, effective search options/hash, and context/feature version contracts.
-  - Compatibility flags for staged Spring rollout.
+  - Mandatory progressive V2 checkpoints with effective-options hash and version validation.
   - Pull-request CI and main-release approval flow with versioned GHCR publication and central digest deployment.
 - In progress:
-  - Production rollout and observation of the Spring-Python progressive V2 and required-idempotency-header modes.
+  - Production rollout and observation of the required-idempotency-header mode.
   - Search-quality hardening, feature-table generation, and live-data verification.
 - Pending:
   - Operational response-size measurements against representative production data.

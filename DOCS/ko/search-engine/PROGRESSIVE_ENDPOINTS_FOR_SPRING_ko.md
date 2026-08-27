@@ -328,11 +328,11 @@ Progressive 계약에서 `search_options.top_k`는 Spring의 최종 `resultLimit
 
 이 값은 fixture 측정치이며 운영 데이터의 절대 최대값이 아니다. 임의 크기 제한은 아직 두지 않으며 운영 관측 후 상한을 정한다.
 
-## 9. 호환 배포 플래그
+## 9. 멱등성 Header Rollout
 
-- `PROGRESSIVE_RESPONSE_V2_ENABLED=false`: 기존 Spring DTO가 모르는 effective options와 context schema/hash 필드를 응답에서 제외하고 기존 version/options 검증 동작을 유지한다.
-- `PROGRESSIVE_RESPONSE_V2_ENABLED=true`: 새 응답 필드와 HTTP 409 버전/options 오류 계약을 활성화한다.
+Progressive V2 checkpoint 필드와 HTTP 409 version/options 오류 계약은 항상 활성화된다.
+
 - `SEARCH_IDEMPOTENCY_REQUIRED=false`: header가 없으면 legacy 실행하며, header가 있으면 Redis 멱등성을 적용한다.
 - `SEARCH_IDEMPOTENCY_REQUIRED=true`: 두 progressive endpoint에서 올바른 header를 필수로 요구한다.
 
-배포 순서는 Spring DTO/오류 parser 반영, header 전송 통합 테스트, `PROGRESSIVE_RESPONSE_V2_ENABLED=true`, 마지막으로 `SEARCH_IDEMPOTENCY_REQUIRED=true`다. 기존 통합 endpoint `/api/v1/searches`는 이 멱등성·V2 응답 변경 대상이 아니다.
+`SEARCH_IDEMPOTENCY_REQUIRED`를 활성화하기 전에 Spring DTO/오류 parser를 반영하고 header 전송을 통합 테스트한다. 기존 통합 endpoint `/api/v1/searches`는 이 멱등성 header 변경 대상이 아니다.

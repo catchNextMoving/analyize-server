@@ -209,10 +209,7 @@ class AnalysisService:
         )
 
     def search_results(self, request: SearchResultsRequest) -> SearchResultsResponse:
-        contract_validation = ProgressiveContractValidator().validate(
-            request,
-            enforce_v2_contract=False,
-        )
+        contract_validation = ProgressiveContractValidator().validate(request)
         contract_failure = contract_validation.domain_failure
         if contract_failure is not None:
             return self.response_mapper.progressive_contract_failure(

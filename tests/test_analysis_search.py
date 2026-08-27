@@ -682,7 +682,8 @@ def test_analysis_search_requires_instrument_type_for_same_instrument_scope(
         data={
             "request": (
                 '{"request_id":"req-same-instrument-missing",'
-                '"search_options":{"search_profile":"fixed_window","top_k":10}}'
+                '"search_options":{"search_profile":"fixed_window","top_k":10,'
+                '"filters":{"instrument_type_scope":"SAME_INSTRUMENT_TYPE"}}}'
             )
         },
         files={
@@ -697,12 +698,7 @@ def test_analysis_search_requires_instrument_type_for_same_instrument_scope(
             "request_id": "req-same-instrument-missing",
             "input_pattern": prepared["input_pattern"],
             "search_context": prepared["search_context"],
-            "search_options": {
-                "search_profile": "fixed_window",
-                "window_size": prepared["search_context"]["windowSize"],
-                "top_k": 10,
-                "filters": {"instrument_type_scope": "SAME_INSTRUMENT_TYPE"},
-            },
+            "search_options": prepared["effective_search_options"],
         },
     )
 

@@ -243,10 +243,9 @@ SEARCH_IDEMPOTENCY_IN_PROGRESS_TTL_SECONDS=60
 SEARCH_IDEMPOTENCY_COMPLETED_TTL_SECONDS=3600
 SEARCH_IDEMPOTENCY_RETRY_AFTER_SECONDS=5
 SEARCH_IDEMPOTENCY_REQUIRED=false
-PROGRESSIVE_RESPONSE_V2_ENABLED=false
 ```
 
-Redis가 설정되지 않았거나 연결·쓰기 오류가 발생하면 Idempotency-Key가 있는 요청은 HTTP 503으로 fail-closed된다. Spring DTO와 header 연동이 완료되기 전에는 두 rollout flag를 `false`로 유지하고, V2 응답을 먼저 활성화한 뒤 header 필수 모드를 활성화한다.
+Redis가 설정되지 않았거나 연결·쓰기 오류가 발생하면 Idempotency-Key가 있는 요청은 HTTP 503으로 fail-closed된다. Progressive V2 계약은 항상 활성화된다. 모든 호출자가 stage별 header를 전송하고 통합 테스트하기 전까지만 `SEARCH_IDEMPOTENCY_REQUIRED=false`를 유지한다.
 
 ## 11. 시작 시점 설정 검증과 검색 시간 예산
 
@@ -288,6 +287,6 @@ OpenAI provider가 활성화되면 애플리케이션 lifespan 동안 SDK client
 | Image/provider 선택 | `METADATA_EXTRACTOR_BACKEND=local_ocr|hybrid|openai`, `SEARCH_INTENT_RESOLVER_BACKEND=heuristic|openai` |
 | OpenAI | `OPENAI_API_KEY`, `OPENAI_METADATA_MODEL`, `OPENAI_INTENT_MODEL`, `OPENAI_REQUEST_TIMEOUT_SECONDS`, `OPENAI_METADATA_TIMEZONE` |
 | 동시성과 이미지 제한 | `SEARCH_MAX_CONCURRENCY`, `SEARCH_MAX_IMAGE_BYTES`, `SEARCH_MAX_IMAGE_PIXELS`, `SEARCH_MAX_IMAGE_DIMENSION` |
-| Progressive rollout | `PROGRESSIVE_RESPONSE_V2_ENABLED`, `SEARCH_IDEMPOTENCY_REQUIRED` 및 10절의 검색 전용 Redis 변수 |
+| Progressive 멱등성 | `SEARCH_IDEMPOTENCY_REQUIRED` 및 10절의 검색 전용 Redis 변수 |
 
 JDBC 형식 URL은 `jdbc:` prefix를 제거해 정규화한다. `auto`는 database URL이 있으면 PostgreSQL을 사용하고, deployment가 아닌 환경에서 URL이 없으면 memory를 사용한다. Staging과 production은 database URL 없는 `auto`를 startup에서 거절한다.

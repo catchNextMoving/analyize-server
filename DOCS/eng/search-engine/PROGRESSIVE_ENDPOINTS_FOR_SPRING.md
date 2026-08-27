@@ -302,11 +302,11 @@ Compact UTF-8 JSON measured on the in-memory fixture on 2026-08-23:
 
 These are fixture measurements, not universal production maxima. No arbitrary response-size cap is set yet; operational measurements should precede that decision.
 
-## 9. Compatibility Rollout Flags
+## 9. Idempotency Header Rollout
 
-- `PROGRESSIVE_RESPONSE_V2_ENABLED=false`: omit effective-options and context schema/hash fields unknown to the current Spring DTO, preserving legacy version/options behavior.
-- `PROGRESSIVE_RESPONSE_V2_ENABLED=true`: enable the additive response fields and HTTP 409 version/options contract.
+The progressive V2 checkpoint fields and HTTP 409 version/options contract are always active.
+
 - `SEARCH_IDEMPOTENCY_REQUIRED=false`: missing headers use legacy execution; supplied valid headers use Redis idempotency.
 - `SEARCH_IDEMPOTENCY_REQUIRED=true`: require a valid header on both progressive endpoints.
 
-Deployment order: update the Spring DTO and error parser, add and integration-test header transmission, enable `PROGRESSIVE_RESPONSE_V2_ENABLED`, and finally enable `SEARCH_IDEMPOTENCY_REQUIRED`. The existing integrated `/api/v1/searches` endpoint is outside this idempotency/V2 response change.
+Update the Spring DTO and error parser and integration-test header transmission before enabling `SEARCH_IDEMPOTENCY_REQUIRED`. The existing integrated `/api/v1/searches` endpoint is outside this idempotency-header change.

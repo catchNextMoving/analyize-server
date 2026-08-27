@@ -21,7 +21,7 @@ multipart part 이름은 정확히 `request`, `image`다. 이미지는 선택이
 
 ## 3. Progressive Checkpoint 계약
 
-`PROGRESSIVE_RESPONSE_V2_ENABLED=true`일 때 `/input-pattern`은 다음을 반환한다.
+`/input-pattern`은 항상 다음 progressive V2 checkpoint 필드를 반환한다.
 
 ```text
 input_pattern

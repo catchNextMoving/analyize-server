@@ -58,7 +58,6 @@ class Settings:
     search_idempotency_completed_ttl_seconds: int = 3600
     search_idempotency_retry_after_seconds: int = 5
     search_idempotency_required: bool = False
-    progressive_response_v2_enabled: bool = False
     search_repository_backend: str = "auto"
     search_max_concurrency: int = 4
     metadata_extractor_backend: str = "local_ocr"
@@ -542,9 +541,6 @@ def get_settings() -> Settings:
             "SEARCH_IDEMPOTENCY_RETRY_AFTER_SECONDS", "5", min_value=1
         ),
         search_idempotency_required=_bool_env("SEARCH_IDEMPOTENCY_REQUIRED", "false"),
-        progressive_response_v2_enabled=_bool_env(
-            "PROGRESSIVE_RESPONSE_V2_ENABLED", "false"
-        ),
         search_repository_backend=_env("SEARCH_REPOSITORY_BACKEND", "auto"),
         search_max_concurrency=search_max_concurrency,
         metadata_extractor_backend=_env("METADATA_EXTRACTOR_BACKEND", "local_ocr"),

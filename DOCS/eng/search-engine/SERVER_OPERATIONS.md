@@ -235,10 +235,9 @@ SEARCH_IDEMPOTENCY_IN_PROGRESS_TTL_SECONDS=60
 SEARCH_IDEMPOTENCY_COMPLETED_TTL_SECONDS=3600
 SEARCH_IDEMPOTENCY_RETRY_AFTER_SECONDS=5
 SEARCH_IDEMPOTENCY_REQUIRED=false
-PROGRESSIVE_RESPONSE_V2_ENABLED=false
 ```
 
-Requests carrying an Idempotency-Key fail closed with HTTP 503 when Redis is unconfigured or a connection/write error occurs. Keep both rollout flags `false` until the Spring DTO and header integration is ready. Enable the V2 response first and required-header mode last.
+Requests carrying an Idempotency-Key fail closed with HTTP 503 when Redis is unconfigured or a connection/write error occurs. The progressive V2 contract is always active. Keep `SEARCH_IDEMPOTENCY_REQUIRED=false` only until every caller sends and integration-tests the stage-specific header.
 
 ## 11. Startup validation and the search time budget
 
@@ -280,6 +279,6 @@ Configuration precedence is process environment, then `.env.{APP_ENV}`, then `.e
 | Image/provider selection | `METADATA_EXTRACTOR_BACKEND=local_ocr|hybrid|openai`, `SEARCH_INTENT_RESOLVER_BACKEND=heuristic|openai` |
 | OpenAI | `OPENAI_API_KEY`, `OPENAI_METADATA_MODEL`, `OPENAI_INTENT_MODEL`, `OPENAI_REQUEST_TIMEOUT_SECONDS`, `OPENAI_METADATA_TIMEZONE` |
 | Concurrency and image limits | `SEARCH_MAX_CONCURRENCY`, `SEARCH_MAX_IMAGE_BYTES`, `SEARCH_MAX_IMAGE_PIXELS`, `SEARCH_MAX_IMAGE_DIMENSION` |
-| Progressive rollout | `PROGRESSIVE_RESPONSE_V2_ENABLED`, `SEARCH_IDEMPOTENCY_REQUIRED` plus the dedicated Redis variables in section 10 |
+| Progressive idempotency | `SEARCH_IDEMPOTENCY_REQUIRED` plus the dedicated Redis variables in section 10 |
 
 JDBC-style URLs are accepted and normalized by removing the `jdbc:` prefix. `auto` uses PostgreSQL when a database URL resolves and otherwise uses memory only in non-deployment environments. Staging and production reject `auto` without a database URL at startup.

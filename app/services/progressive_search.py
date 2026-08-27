@@ -8,7 +8,6 @@ from app.core.idempotency import (
     IdempotencyStoreUnavailable,
 )
 from app.domain.enums import SearchStatus
-from app.schemas.analysis import InputPatternResponse
 
 
 class ProgressiveSearchContractError(ValueError):
@@ -35,14 +34,10 @@ class ProgressiveSearchExecutor:
         image_hash: str | None,
         operation: Callable[[], BaseModel],
         response_model: type[BaseModel],
-        include_v2_fields: bool,
     ) -> str:
-        def serialize(value: BaseModel) -> str:
-            return serialize_progressive_response(value, include_v2_fields)
-
         if idempotency_key is None:
             return validate_progressive_response_json(
-                serialize(operation()),
+                serialize_progressive_response(operation()),
                 response_model,
             )
         if self.store is None:
@@ -56,7 +51,7 @@ class ProgressiveSearchExecutor:
             payload_hash=payload_hash,
             image_hash=image_hash,
             operation=operation,
-            serialize=serialize,
+            serialize=serialize_progressive_response,
             cacheable=is_cacheable_progressive_response,
         )
         if execution.response_json is None:
@@ -69,18 +64,8 @@ class ProgressiveSearchExecutor:
         )
 
 
-def serialize_progressive_response(response: BaseModel, include_v2_fields: bool) -> str:
-    exclude = None
-    if isinstance(response, InputPatternResponse) and not include_v2_fields:
-        exclude = {
-            "effective_search_options": True,
-            "effective_search_options_hash": True,
-            "search_context": {
-                "context_schema_version",
-                "effective_search_options_hash",
-            },
-        }
-    return response.model_dump_json(by_alias=True, exclude=exclude)
+def serialize_progressive_response(response: BaseModel) -> str:
+    return response.model_dump_json(by_alias=True)
 
 
 def validate_progressive_response_json(

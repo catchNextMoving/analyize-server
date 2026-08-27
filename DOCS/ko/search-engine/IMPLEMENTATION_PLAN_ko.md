@@ -80,20 +80,19 @@ request + 선택 image
 SEARCH_REPOSITORY_BACKEND=auto
 METADATA_EXTRACTOR_BACKEND=local_ocr
 SEARCH_INTENT_RESOLVER_BACKEND=heuristic
-PROGRESSIVE_RESPONSE_V2_ENABLED=false
 SEARCH_IDEMPOTENCY_REQUIRED=false
 ```
 
 운영 rollout 순서:
 
 1. PostgreSQL과 검색 전용 멱등성 Redis를 설정한다.
-2. Spring과 progressive V2 응답 계약을 활성화하고 관찰한다.
+2. Spring이 항상 활성화된 progressive V2 checkpoint를 변경 없이 저장하고 반환하는지 검증한다.
 3. 모든 호출자가 stage별 key를 전송한 뒤 필수 `Idempotency-Key` mode를 활성화한다.
 4. 이미지 전송이 허용되고 credential이 설정된 경우가 아니면 `hybrid` 또는 `openai` metadata extraction을 비활성 상태로 유지한다.
 
 ## 4. 남은 작업
 
-1. Progressive V2와 required-idempotency mode의 운영 rollout 및 관찰을 완료한다.
+1. Required-idempotency mode의 운영 rollout 및 관찰을 완료한다.
 2. 대표 live market data로 fixed-window feature table을 생성하고 검증한다.
 3. production 유사 dataset으로 응답 크기, latency, 후보 제외·보충 빈도, 검색 품질을 측정한다.
 4. 추가 거래소, light theme, 저해상도 이미지, crop layout에 대한 local OCR/image-shape regression coverage를 확장한다.

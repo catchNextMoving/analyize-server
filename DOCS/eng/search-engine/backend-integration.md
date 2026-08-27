@@ -21,7 +21,7 @@ The multipart part names are exactly `request` and `image`. The image is optiona
 
 ## 3. Progressive Checkpoint Contract
 
-When `PROGRESSIVE_RESPONSE_V2_ENABLED=true`, `/input-pattern` returns:
+`/input-pattern` always returns the progressive V2 checkpoint fields:
 
 ```text
 input_pattern

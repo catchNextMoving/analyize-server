@@ -381,13 +381,13 @@ chart-window-v1
 
 ## Progressive V2 Idempotency Contract
 
-The two stages use `chart-search:{requestId}:input-pattern` and `chart-search:{requestId}:results` Idempotency-Key values. Redis atomically claims `IN_PROGRESS` before work and keeps completed HTTP 200 JSON for one hour. Concurrent duplicates return HTTP 409 `REQUEST_IN_PROGRESS`, key/payload collisions return HTTP 409 `IDEMPOTENCY_KEY_REUSED`, and Redis failures return HTTP 503 `IDEMPOTENCY_STORE_UNAVAILABLE`. The execution TTL is 60 seconds; `REQUEST_IN_PROGRESS` and 503 responses include `Retry-After`. See `PROGRESSIVE_ENDPOINTS_FOR_SPRING.md` for the key structure, cache policy, and rollout flags.
+The two stages use `chart-search:{requestId}:input-pattern` and `chart-search:{requestId}:results` Idempotency-Key values. Redis atomically claims `IN_PROGRESS` before work and keeps completed HTTP 200 JSON for one hour. Concurrent duplicates return HTTP 409 `REQUEST_IN_PROGRESS`, key/payload collisions return HTTP 409 `IDEMPOTENCY_KEY_REUSED`, and Redis failures return HTTP 503 `IDEMPOTENCY_STORE_UNAVAILABLE`. The execution TTL is 60 seconds; `REQUEST_IN_PROGRESS` and 503 responses include `Retry-After`. See `PROGRESSIVE_ENDPOINTS_FOR_SPRING.md` for the key structure, cache policy, and idempotency-header rollout.
 Progressive HTTP contract and infrastructure errors use the following typed JSON body and are declared for HTTP 400, 409, and 503 in the generated OpenAPI document. These errors are separate from normal HTTP 200 domain responses whose `status` is `ok`, `needs_clarification`, `invalid_request`, `not_found`, or `failed`.
 
 `{"status":"error","error":{"code":"MACHINE_READABLE_CODE","message":"human-readable detail"}}`
 
 
-With `PROGRESSIVE_RESPONSE_V2_ENABLED=false`, new fields remain hidden for the strict existing Spring DTO. With `SEARCH_IDEMPOTENCY_REQUIRED=false`, legacy headerless calls remain allowed while valid supplied headers already use Redis idempotency.
+The progressive V2 checkpoint and version/options validation contract are always active. With `SEARCH_IDEMPOTENCY_REQUIRED=false`, legacy headerless calls remain allowed while valid supplied headers already use Redis idempotency.
 ## 5. Status Handling
 
 ```text
