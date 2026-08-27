@@ -6,7 +6,7 @@
 - `main` contains only code approved for production release.
 - A production release pull request must come from this repository's `develop` branch and target `main`; feature branches and forks cannot trigger a release.
 - A user manually merging a correctly titled `develop -> main` release pull request is the final production deployment approval.
-- Merge commit, squash merge, and rebase merge are all supported.
+- A release pull request must be merged with GitHub's `Create a merge commit`. Squash and rebase merges do not trigger an authorized release.
 - The workflow creates an annotated version tag on the commit applied to `main` by GitHub and starts publication and deployment.
 - Do not commit directly to, force-push, or move release tags on `main`.
 
@@ -54,7 +54,7 @@ After the user merges the main release pull request, `.github/workflows/publish-
 
 1. verifies that the main PR automated tests and release metadata validation both succeeded;
 2. verifies that the PR came from the same repository's `develop` branch;
-3. validates the exact PR title, release commit, and `main` ancestry;
+3. validates the exact PR title and `main` ancestry, then verifies that the release commit has the `develop` head as its second parent;
 4. fails before tagging when the central deployment GitHub App configuration is missing;
 5. creates or safely reuses the annotated tag on that release commit;
 6. reuses the existing digest when both release-version and source-SHA image tags already point to the same image, otherwise builds and publishes one `linux/amd64` image;

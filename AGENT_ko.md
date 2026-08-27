@@ -122,7 +122,7 @@ Spring 백엔드는 인증, 권한, 사용자 대상 데이터 저장, 결제 �
 ## 9) 브랜치와 풀 리퀘스트 작업 흐름
 
 - `develop`에서 `main`으로 보내는 운영 릴리스 PR 또는 GitHub Release 작업을 진행하기 전에 `DOCS/ko/search-engine/RELEASE_PROCESS_ko.md` 전체를 읽고 따른다. 사용자가 올바른 버전의 main 릴리스 PR을 머지하는 것은 최종 배포 승인으로 간주하며 annotated version tag 생성과 운영 배포가 자동으로 시작된다. main 릴리스 PR 생성과 GitHub Release 게시는 서로 다른 외부 작업이며 각각 현재 대화에서 사용자의 명시적 요청이 필요하다.
-- 운영 릴리스 PR은 반드시 이 저장소의 `develop`에서 `main`으로 만든다. merge commit, squash merge, rebase merge를 모두 지원하며 feature branch나 fork에서 직접 릴리스하지 않는다.
+- 운영 릴리스 PR은 반드시 이 저장소의 `develop`에서 `main`으로 만들고 GitHub의 `Create a merge commit`으로 머지해야 한다. squash와 rebase merge는 릴리스 승인으로 간주하지 않으며 feature branch나 fork에서 직접 릴리스하지 않는다.
 - `main` 대상 운영 릴리스 PR 제목은 정확히 `release: vMAJOR.MINOR.PATCH` 또는 `release: vMAJOR.MINOR.PATCH-beta.N` 형식을 사용해야 한다.
 - base branch에서 직접 작업하지 않는다. 먼저 현재 브랜치와 worktree를 확인하고 관련 없는 사용자 변경을 보존한 뒤 전용 작업 브랜치를 생성하거나 전환한다.
 - 사용자가 다른 base를 지정하지 않으면 일반 작업의 base branch는 `develop`이다.
