@@ -42,10 +42,7 @@ def _valid_request() -> SearchResultsRequest:
 
 
 def test_validator_accepts_complete_v2_contract() -> None:
-    result = ProgressiveContractValidator().validate(
-        _valid_request(),
-        enforce_v2_contract=True,
-    )
+    result = ProgressiveContractValidator().validate(_valid_request())
 
     assert result.violations == ()
     assert result.domain_failure is None
@@ -62,10 +59,7 @@ def test_validator_exposes_same_feature_violation_to_http_and_domain() -> None:
         }
     )
 
-    result = ProgressiveContractValidator().validate(
-        request,
-        enforce_v2_contract=True,
-    )
+    result = ProgressiveContractValidator().validate(request)
 
     assert result.domain_failure is not None
     assert result.domain_failure.code == "FEATURE_VERSION_MISMATCH"
@@ -81,10 +75,7 @@ def test_validator_separates_http_hash_conflict_from_domain_invariants() -> None
         }
     )
 
-    result = ProgressiveContractValidator().validate(
-        request,
-        enforce_v2_contract=True,
-    )
+    result = ProgressiveContractValidator().validate(request)
 
     assert result.domain_failure is not None
     assert result.domain_failure.code == "REQUEST_ID_MISMATCH"

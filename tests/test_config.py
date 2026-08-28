@@ -242,11 +242,6 @@ def test_settings_does_not_require_openai_key_for_inactive_provider() -> None:
     assert settings.openai_api_key is None
 
 
-def test_settings_requires_redis_host_when_idempotency_is_required() -> None:
-    with pytest.raises(ValueError, match="SEARCH_IDEMPOTENCY_REDIS_HOST"):
-        Settings(search_idempotency_required=True)
-
-
 @pytest.mark.parametrize("api_prefix", ["api/v1", "/", "/api/v1/", "/api//v1"])
 def test_settings_rejects_invalid_api_prefix(api_prefix: str) -> None:
     with pytest.raises(ValueError, match="API_PREFIX"):

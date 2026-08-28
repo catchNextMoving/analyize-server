@@ -47,19 +47,13 @@ class ProgressiveContractValidator:
     def validate(
         self,
         request: SearchResultsRequest,
-        *,
-        enforce_v2_contract: bool,
     ) -> ProgressiveContractValidation:
         violations = [
             *_option_violations(request),
-            *_context_violations(
-                request,
-                feature_version_is_http_conflict=enforce_v2_contract,
-            ),
+            *_context_violations(request),
             *_feature_violations(request),
+            *_v2_violations(request),
         ]
-        if enforce_v2_contract:
-            violations.extend(_v2_violations(request))
         return ProgressiveContractValidation(tuple(violations))
 
 
@@ -97,8 +91,6 @@ def _option_violations(
 
 def _context_violations(
     request: SearchResultsRequest,
-    *,
-    feature_version_is_http_conflict: bool,
 ) -> list[ProgressiveContractViolation]:
     context = request.search_context
     options = request.search_options
@@ -141,7 +133,7 @@ def _context_violations(
                     f"expected={FEATURE_VERSION}, "
                     f"actual={context.feature_version}"
                 ),
-                http_conflict=feature_version_is_http_conflict,
+                http_conflict=True,
             )
         )
     if options.window_size != context.window_size:

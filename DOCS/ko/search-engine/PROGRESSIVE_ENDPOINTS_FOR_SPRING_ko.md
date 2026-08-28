@@ -309,7 +309,7 @@ Progressive UX에서는 `/input-pattern`, `/results` 단계별 endpoint 사용�
 - Redis 조회 또는 쓰기가 실패하면 연산을 시작하거나 성공 응답을 반환하지 않고 HTTP 503 `IDEMPOTENCY_STORE_UNAVAILABLE`과 `Retry-After`를 반환한다.
 - `ok`, `not_found`, `needs_clarification`, deterministic `invalid_request`만 완료 cache한다. 내부 5xx, OpenAI/DB timeout 및 `failed` 응답은 완료 cache하지 않는다.
 
-오류 body는 `{"status":"error","error":{"code":"...","message":"..."}}` 구조다. V2 rollout에서 header 필수 모드일 때 header가 없으면 HTTP 400 `IDEMPOTENCY_KEY_REQUIRED`, header의 requestId/stage가 body와 다르면 HTTP 400 `INVALID_IDEMPOTENCY_KEY`다.
+오류 body는 `{"status":"error","error":{"code":"...","message":"..."}}` 구조다. Header가 없으면 항상 HTTP 400 `IDEMPOTENCY_KEY_REQUIRED`, header의 requestId/stage가 body와 다르면 HTTP 400 `INVALID_IDEMPOTENCY_KEY`다.
 
 `IN_PROGRESS` TTL은 60초, `COMPLETED` TTL은 1시간이며 heartbeat는 없다. execution token이 일치할 때만 완료 또는 해제가 가능하다. 공식 [OpenAI Responses create 계약](https://developers.openai.com/api/reference/cli/resources/responses/methods/create)에는 provider idempotency key가 제공되지 않으므로, OpenAI 요청 전송 후 Redis 완료 기록 전에 프로세스가 종료되는 극단적 구간의 exactly-once는 보장하지 않는다.
 
@@ -328,11 +328,10 @@ Progressive 계약에서 `search_options.top_k`는 Spring의 최종 `resultLimit
 
 이 값은 fixture 측정치이며 운영 데이터의 절대 최대값이 아니다. 임의 크기 제한은 아직 두지 않으며 운영 관측 후 상한을 정한다.
 
-## 9. 호환 배포 플래그
+## 9. 멱등성 Header 계약
 
-- `PROGRESSIVE_RESPONSE_V2_ENABLED=false`: 기존 Spring DTO가 모르는 effective options와 context schema/hash 필드를 응답에서 제외하고 기존 version/options 검증 동작을 유지한다.
-- `PROGRESSIVE_RESPONSE_V2_ENABLED=true`: 새 응답 필드와 HTTP 409 버전/options 오류 계약을 활성화한다.
-- `SEARCH_IDEMPOTENCY_REQUIRED=false`: header가 없으면 legacy 실행하며, header가 있으면 Redis 멱등성을 적용한다.
-- `SEARCH_IDEMPOTENCY_REQUIRED=true`: 두 progressive endpoint에서 올바른 header를 필수로 요구한다.
+Progressive V2 checkpoint 필드와 HTTP 409 version/options 오류 계약은 항상 활성화된다.
 
-배포 순서는 Spring DTO/오류 parser 반영, header 전송 통합 테스트, `PROGRESSIVE_RESPONSE_V2_ENABLED=true`, 마지막으로 `SEARCH_IDEMPOTENCY_REQUIRED=true`다. 기존 통합 endpoint `/api/v1/searches`는 이 멱등성·V2 응답 변경 대상이 아니다.
+두 progressive endpoint는 stage별 `Idempotency-Key`를 항상 필수로 요구한다. Header가 없거나 일치하지 않으면 OpenAI 호출 또는 주요 검색 작업 전에 거절하며, 수락된 모든 요청은 Redis 멱등성을 사용한다.
+
+기존 통합 endpoint `/api/v1/searches`는 이 멱등성 header 계약 대상이 아니다.

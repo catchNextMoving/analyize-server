@@ -99,11 +99,11 @@ jobs:
 
       - name: Require central deployment configuration
         env:
-          APP_ID: ${{ vars.CNT_DEPLOY_APP_ID }}
+          APP_CLIENT_ID: ${{ vars.CNT_DEPLOY_CLIENT_ID }}
           APP_PRIVATE_KEY: ${{ secrets.CNT_DEPLOY_APP_PRIVATE_KEY }}
         run: |
-          if [[ -z "$APP_ID" || -z "$APP_PRIVATE_KEY" ]]; then
-            echo "CNT_DEPLOY_APP_ID and CNT_DEPLOY_APP_PRIVATE_KEY are required for production releases." >&2
+          if [[ -z "$APP_CLIENT_ID" || -z "$APP_PRIVATE_KEY" ]]; then
+            echo "CNT_DEPLOY_CLIENT_ID and CNT_DEPLOY_APP_PRIVATE_KEY are required for production releases." >&2
             exit 1
           fi
           echo "Central deployment dispatch is configured."
@@ -237,7 +237,7 @@ jobs:
         id: app-token
         uses: actions/create-github-app-token@v3
         with:
-          app-id: ${{ vars.CNT_DEPLOY_APP_ID }}
+          client-id: ${{ vars.CNT_DEPLOY_CLIENT_ID }}
           private-key: ${{ secrets.CNT_DEPLOY_APP_PRIVATE_KEY }}
           owner: catchNextMoving
           repositories: deployment

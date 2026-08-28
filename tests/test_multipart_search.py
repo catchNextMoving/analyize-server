@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from idempotency_support import install_passthrough_idempotency
 
 from app.core.config import get_settings
 from app.main import create_app
@@ -81,10 +82,13 @@ def test_multipart_input_pattern_endpoint_returns_progressive_contract(
 ) -> None:
     monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
     get_settings.cache_clear()
-    client = TestClient(create_app())
+    app = create_app()
+    install_passthrough_idempotency(app)
+    client = TestClient(app)
 
     response = client.post(
         "/api/v1/searches/input-pattern",
+        headers={"Idempotency-Key": "chart-search:req-input-pattern:input-pattern"},
         data={
             "request": (
                 '{"request_id":"req-input-pattern",'

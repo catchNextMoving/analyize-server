@@ -57,8 +57,6 @@ class Settings:
     search_idempotency_in_progress_ttl_seconds: int = SEARCH_OPERATION_SLA_SECONDS
     search_idempotency_completed_ttl_seconds: int = 3600
     search_idempotency_retry_after_seconds: int = 5
-    search_idempotency_required: bool = False
-    progressive_response_v2_enabled: bool = False
     search_repository_backend: str = "auto"
     search_max_concurrency: int = 4
     metadata_extractor_backend: str = "local_ocr"
@@ -169,10 +167,6 @@ class Settings:
         ):
             raise ValueError(
                 "SEARCH_IDEMPOTENCY_REDIS_KEY_PREFIX must not be empty when Redis is configured"
-            )
-        if self.search_idempotency_required and not self.search_idempotency_redis_host:
-            raise ValueError(
-                "SEARCH_IDEMPOTENCY_REDIS_HOST is required when SEARCH_IDEMPOTENCY_REQUIRED=true"
             )
         if self.metadata_extractor_backend == "openai" and not self.openai_api_key:
             raise ValueError(
@@ -540,10 +534,6 @@ def get_settings() -> Settings:
         ),
         search_idempotency_retry_after_seconds=_int_env(
             "SEARCH_IDEMPOTENCY_RETRY_AFTER_SECONDS", "5", min_value=1
-        ),
-        search_idempotency_required=_bool_env("SEARCH_IDEMPOTENCY_REQUIRED", "false"),
-        progressive_response_v2_enabled=_bool_env(
-            "PROGRESSIVE_RESPONSE_V2_ENABLED", "false"
         ),
         search_repository_backend=_env("SEARCH_REPOSITORY_BACKEND", "auto"),
         search_max_concurrency=search_max_concurrency,
