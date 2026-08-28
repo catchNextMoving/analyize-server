@@ -22,13 +22,13 @@ feature/* or fix/*
 
 ## Pull request tests
 
-`.github/workflows/develop-pull-request-test.yml` runs one `개발 브랜치 일반 자동 테스트` check for pull requests targeting `develop`. `.github/workflows/pull-request-test.yml` runs one `운영 브랜치 일반 자동 테스트` check for pull requests targeting `main`. Both install the required test extras, run Ruff lint and format checks, and run `python -m pytest -q -m "not integration and not local_regression"`. PostgreSQL, Redis, and OpenAI are represented by fakes or mocks.
+`.github/workflows/develop-pull-request-test.yml` runs one `개발 브랜치 일반 자동 테스트` check for pull requests targeting `develop`. `.github/workflows/pull-request-test.yml` runs one `운영 브랜치 일반 자동 테스트` check for pull requests targeting `main`. Both use pinned uv to install the exact development, vision, and OCR dependency set from `uv.lock` with `uv sync --frozen --extra dev --extra vision --extra ocr`, run Ruff lint and format checks, and run `uv run --frozen pytest -q -m "not integration and not local_regression"`. PostgreSQL, Redis, and OpenAI are represented by fakes or mocks.
 
-Pull requests targeting `develop` therefore show only the automated-test check. Pull requests targeting `main` additionally run `.github/workflows/release-metadata-validation.yml`, whose check is `배포용 릴리즈 정보 검증`, so main release PRs show exactly two checks. After a main release PR is merged, the release workflow confirms that both check runs succeeded before tagging or deployment.
+Pull requests targeting `develop` therefore show only the automated-test check. Open pull requests targeting `main` additionally run `.github/workflows/release-metadata-validation.yml`, whose check is `배포용 릴리즈 정보 검증`, so main release PRs show exactly two checks. Edits made after a pull request is closed or merged skip this validation because the release tag may already exist by then. After a main release PR is merged, the release workflow confirms that both pre-merge check runs succeeded before tagging or deployment.
 
-Automated tests never call paid OpenAI providers. Tests that require the ignored local `testImg` directory use the `local_regression` marker and are explicitly excluded from pull-request automation. Developers run those search and OCR regression checks only when needed with `python -m pytest -q -m local_regression`. Synthetic in-memory image unit tests remain part of the general automated suite because they require no repository image assets or external services.
+Automated tests never call paid OpenAI providers. Tests that require the ignored local `testImg` directory use the `local_regression` marker and are explicitly excluded from pull-request automation. After the frozen development sync, developers run those search and OCR regression checks only when needed with `uv run --frozen pytest -q -m local_regression`. Synthetic in-memory image unit tests remain part of the general automated suite because they require no repository image assets or external services.
 
-Tests marked `integration` are also excluded from pull-request automation. Run `python scripts/run_integration_tests.py` from the project virtual environment when validating repository, protocol, or multi-process behavior. The runner starts isolated `redis:8.2-alpine` and `pgvector/pgvector:pg18` containers on random loopback ports, supplies all required environment variables, and removes the containers afterward.
+Tests marked `integration` are also excluded from pull-request automation. After the frozen development sync, run `uv run --frozen python scripts/run_integration_tests.py` when validating repository, protocol, or multi-process behavior. The runner starts isolated `redis:8.2-alpine` and `pgvector/pgvector:pg18` containers on random loopback ports, supplies all required environment variables, and removes the containers afterward.
 
 ## Version policy
 
@@ -47,6 +47,17 @@ release: vMAJOR.MINOR.PATCH-beta.N
 ```
 
 The release workflow rejects an existing tag or a version older than or equal to the latest release. The release tag and container image version are derived from the pull request title. The publish job passes that version through the `RELEASE_VERSION` Docker build argument, and the resulting container reports the same value from its root, health, readiness, and OpenAPI metadata.
+
+## Release pull request description
+
+Before creating or updating a production release PR, inspect the actual `main...develop` diff and the merged PRs included in that range. The PR description must summarize the real release contents rather than repeat generic release wording or a chronological commit log.
+
+Describe each applicable category and omit categories with no content:
+
+- added functionality;
+- fixed bugs;
+- contract or externally observable behavior changes;
+- operational, configuration, migration, or deployment changes.
 
 ## Merge, tag, image, and deployment
 

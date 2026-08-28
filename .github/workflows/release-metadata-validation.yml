@@ -16,6 +16,7 @@ permissions:
 jobs:
   validate-release:
     name: 배포용 릴리즈 정보 검증
+    if: github.event.pull_request.state == 'open'
     runs-on: ubuntu-latest
     steps:
       - name: 소스와 태그 체크아웃

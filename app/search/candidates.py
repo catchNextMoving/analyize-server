@@ -547,7 +547,7 @@ def _is_complete_candidate_window(
         window_size = int(row["window_size"])
         interval = CandleInterval(row["interval_code"])
         start_time = row["window_start_time"]
-    except (KeyError, TypeError, ValueError):
+    except KeyError, TypeError, ValueError:
         return False
     if len(candles) != window_size:
         return False

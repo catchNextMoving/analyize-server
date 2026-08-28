@@ -95,7 +95,7 @@ class IdempotencyCoordinator:
             else:
                 self.store.release(claim)
             return IdempotentExecution(value=value, response_json=response_json)
-        except (IdempotencyStoreUnavailable, IdempotencyCompletionLost):
+        except IdempotencyStoreUnavailable, IdempotencyCompletionLost:
             raise
         except Exception:
             try:

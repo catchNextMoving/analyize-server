@@ -252,16 +252,16 @@ badge 값은 날짜 범위와 모순되지 않을 때 최우선으로 사용한�
 
 ## 6. Local OCR Metadata Smoke Test
 
-로컬 OpenCV/OCR metadata extraction만 단독으로 확인하려면 OCR extra를 설치한다.
+개발, vision, OCR extra가 포함된 잠금 기반 로컬 개발 환경을 준비한다.
 
 ```powershell
-.venv\Scripts\python.exe -m pip install ".[ocr]"
+uv sync --frozen --extra dev --extra vision --extra ocr
 ```
 
 이미지 파일 하나로 smoke test를 실행한다.
 
 ```powershell
-.venv\Scripts\python.exe scripts\local_metadata_smoke.py testImg\testImg1.jpg
+uv run --frozen python scripts\local_metadata_smoke.py testImg\testImg1.jpg
 ```
 
 `testImg/testImg1.jpg` 기준 검증 결과:
@@ -282,7 +282,7 @@ visible_time_ticks:
 endpoint smoke:
 
 ```powershell
-.venv\Scripts\python.exe scripts\search_endpoint_smoke.py testImg\testImg1.jpg --repository-backend auto --metadata-backend local_ocr --intent-backend heuristic --top-k 3
+uv run --frozen python scripts\search_endpoint_smoke.py testImg\testImg1.jpg --repository-backend auto --metadata-backend local_ocr --intent-backend heuristic --top-k 3
 ```
 
 이 smoke는 OpenAI 호출 없이 `query.symbol=GUAUSDT`, `query.interval=1d`, `query.range_start=2026-04-12T09:00:00+09:00`, `query.range_end=2026-06-21T09:00:00+09:00`로 파이프라인에 진입하는지 확인한다.
