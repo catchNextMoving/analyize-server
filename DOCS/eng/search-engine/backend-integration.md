@@ -21,7 +21,7 @@ The multipart part names are exactly `request` and `image`. The image is optiona
 
 ## 3. Progressive Checkpoint Contract
 
-When `PROGRESSIVE_RESPONSE_V2_ENABLED=true`, `/input-pattern` returns:
+`/input-pattern` always returns the progressive V2 checkpoint fields:
 
 ```text
 input_pattern
@@ -43,9 +43,9 @@ Idempotency-Key: chart-search:{requestId}:input-pattern
 Idempotency-Key: chart-search:{requestId}:results
 ```
 
-When a valid header is supplied, Redis ownership is acquired before OpenAI calls or major search work. Concurrent duplicates return `REQUEST_IN_PROGRESS`, key reuse with a different payload returns `IDEMPOTENCY_KEY_REUSED`, and an unavailable idempotency store returns `IDEMPOTENCY_STORE_UNAVAILABLE`. Completed responses are reused without executing the stage again.
+A valid stage-specific header is required. Redis ownership is acquired before OpenAI calls or major search work. Concurrent duplicates return `REQUEST_IN_PROGRESS`, key reuse with a different payload returns `IDEMPOTENCY_KEY_REUSED`, and an unavailable idempotency store returns `IDEMPOTENCY_STORE_UNAVAILABLE`. Completed responses are reused without executing the stage again.
 
-`SEARCH_IDEMPOTENCY_REQUIRED` controls whether calls without the header remain temporarily accepted during rollout. The dedicated search-idempotency Redis must not be shared with Spring Session or SSE Redis.
+The dedicated search-idempotency Redis must not be shared with Spring Session or SSE Redis.
 
 ## 5. Outcome Contract
 

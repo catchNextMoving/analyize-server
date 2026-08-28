@@ -79,6 +79,7 @@ async def create_input_pattern(
     if key_error is not None:
         return key_error
 
+    assert idempotency_key is not None
     payload_hash, image_hash = canonical_payload_hash(
         parsed_request.model_dump(mode="json", by_alias=True),
         image_bytes=image_bytes,
@@ -101,7 +102,6 @@ async def create_input_pattern(
                 image_filename=image_filename,
             ),
             response_model=InputPatternResponse,
-            include_v2_fields=settings.progressive_response_v2_enabled,
             trace_id=parsed_request.request_id,
         )
     except Exception as exc:
@@ -124,10 +124,7 @@ async def create_search_results(
     http_request: Request,
 ) -> Response:
     settings = http_request.app.state.settings
-    contract_validation = ProgressiveContractValidator().validate(
-        request,
-        enforce_v2_contract=settings.progressive_response_v2_enabled,
-    )
+    contract_validation = ProgressiveContractValidator().validate(request)
     contract_conflict = contract_validation.http_conflict
     if contract_conflict is not None:
         error_response = progressive_exception_response(
@@ -146,6 +143,7 @@ async def create_search_results(
     if key_error is not None:
         return key_error
 
+    assert idempotency_key is not None
     payload_hash, _ = canonical_payload_hash(
         request.model_dump(mode="json", by_alias=True)
     )
@@ -165,7 +163,6 @@ async def create_search_results(
                 request,
             ),
             response_model=SearchResultsResponse,
-            include_v2_fields=settings.progressive_response_v2_enabled,
             trace_id=request.request_id,
         )
     except Exception as exc:

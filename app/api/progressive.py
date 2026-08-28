@@ -32,15 +32,12 @@ def resolve_idempotency_key(
     stage: str,
 ) -> tuple[str | None, JSONResponse | None]:
     value = request.headers.get("Idempotency-Key")
-    settings = request.app.state.settings
     if not value:
-        if settings.search_idempotency_required:
-            return None, error_response(
-                400,
-                "IDEMPOTENCY_KEY_REQUIRED",
-                "Idempotency-Key is required for progressive search requests.",
-            )
-        return None, None
+        return None, error_response(
+            400,
+            "IDEMPOTENCY_KEY_REQUIRED",
+            "Idempotency-Key is required for progressive search requests.",
+        )
     expected = f"chart-search:{request_id}:{stage}"
     if value != expected:
         return None, error_response(

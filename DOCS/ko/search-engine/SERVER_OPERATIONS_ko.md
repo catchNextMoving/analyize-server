@@ -242,15 +242,13 @@ SEARCH_IDEMPOTENCY_REDIS_KEY_PREFIX=weasel:chart-search:idempotency
 SEARCH_IDEMPOTENCY_IN_PROGRESS_TTL_SECONDS=60
 SEARCH_IDEMPOTENCY_COMPLETED_TTL_SECONDS=3600
 SEARCH_IDEMPOTENCY_RETRY_AFTER_SECONDS=5
-SEARCH_IDEMPOTENCY_REQUIRED=false
-PROGRESSIVE_RESPONSE_V2_ENABLED=false
 ```
 
-Redis가 설정되지 않았거나 연결·쓰기 오류가 발생하면 Idempotency-Key가 있는 요청은 HTTP 503으로 fail-closed된다. Spring DTO와 header 연동이 완료되기 전에는 두 rollout flag를 `false`로 유지하고, V2 응답을 먼저 활성화한 뒤 header 필수 모드를 활성화한다.
+모든 progressive 요청은 stage별 Idempotency-Key를 필수로 요구하고 Redis 멱등성을 사용한다. Redis가 설정되지 않았거나 연결·쓰기 오류가 발생하면 HTTP 503으로 fail-closed된다. Progressive V2 계약은 항상 활성화된다.
 
 ## 11. 시작 시점 설정 검증과 검색 시간 예산
 
-설정은 애플리케이션 생성 시 한 번 읽는다. `APP_ENV`는 `local`, `test`, `development`, `staging`, `production`을 허용하며 `dev`, `stage`, `prod`는 각각 정식 이름으로 정규화하고 그 외 값은 시작 시 거절한다. staging과 production은 production DB 변수 우선순위를 사용하며 repository backend가 `auto`이면 database URL을 필수로 요구한다. 잘못된 backend 이름, API prefix, IANA timezone, 수치 범위와 활성 의존성의 필수 설정 누락도 첫 검색 요청이 아니라 서버 시작 단계에서 실패한다. 활성 `postgres` backend에는 database URL이 필요하고, 멱등성 필수 모드에는 Redis host가 필요하며, 활성 `openai` backend에는 `OPENAI_API_KEY`가 필요하다. 예외 및 디버그 출력에 값이 노출되지 않도록 접속 URL과 자격 증명은 `Settings` 표현에서 제외한다. 활성화되지 않은 provider에는 자격 증명을 요구하지 않으며, OpenAI key가 없는 `hybrid` metadata 추출은 기존 local fallback을 계속 사용한다.
+설정은 애플리케이션 생성 시 한 번 읽는다. `APP_ENV`는 `local`, `test`, `development`, `staging`, `production`을 허용하며 `dev`, `stage`, `prod`는 각각 정식 이름으로 정규화하고 그 외 값은 시작 시 거절한다. staging과 production은 production DB 변수 우선순위를 사용하며 repository backend가 `auto`이면 database URL을 필수로 요구한다. 잘못된 backend 이름, API prefix, IANA timezone, 수치 범위와 활성 의존성의 필수 설정 누락도 첫 검색 요청이 아니라 서버 시작 단계에서 실패한다. 활성 `postgres` backend에는 database URL이 필요하고, 활성 `openai` backend에는 `OPENAI_API_KEY`가 필요하다. Progressive 실행에는 Redis 연결 설정이 필요하며 사용할 수 없으면 HTTP 503으로 fail-closed된다. 예외 및 디버그 출력에 값이 노출되지 않도록 접속 URL과 자격 증명은 `Settings` 표현에서 제외한다. 활성화되지 않은 provider에는 자격 증명을 요구하지 않으며, OpenAI key가 없는 `hybrid` metadata 추출은 기존 local fallback을 계속 사용한다.
 
 프로세스 환경 변수는 값이 명시적인 빈 문자열이어도 `.env`와 profile 파일보다 우선한다. 따라서 빈 값으로 상속된 선택 설정을 비활성화할 수 있지만, 활성 backend의 필수 설정이라면 시작 단계에서 실패한다. 테스트나 런타임 준비 코드가 의도적으로 환경 입력을 바꿀 때는 `clear_settings_cache()`로 설정 캐시를 초기화한다.
 
@@ -288,6 +286,6 @@ OpenAI provider가 활성화되면 애플리케이션 lifespan 동안 SDK client
 | Image/provider 선택 | `METADATA_EXTRACTOR_BACKEND=local_ocr|hybrid|openai`, `SEARCH_INTENT_RESOLVER_BACKEND=heuristic|openai` |
 | OpenAI | `OPENAI_API_KEY`, `OPENAI_METADATA_MODEL`, `OPENAI_INTENT_MODEL`, `OPENAI_REQUEST_TIMEOUT_SECONDS`, `OPENAI_METADATA_TIMEZONE` |
 | 동시성과 이미지 제한 | `SEARCH_MAX_CONCURRENCY`, `SEARCH_MAX_IMAGE_BYTES`, `SEARCH_MAX_IMAGE_PIXELS`, `SEARCH_MAX_IMAGE_DIMENSION` |
-| Progressive rollout | `PROGRESSIVE_RESPONSE_V2_ENABLED`, `SEARCH_IDEMPOTENCY_REQUIRED` 및 10절의 검색 전용 Redis 변수 |
+| Progressive 멱등성 | 10절의 검색 전용 Redis 변수 |
 
 JDBC 형식 URL은 `jdbc:` prefix를 제거해 정규화한다. `auto`는 database URL이 있으면 PostgreSQL을 사용하고, deployment가 아닌 환경에서 URL이 없으면 memory를 사용한다. Staging과 production은 database URL 없는 `auto`를 startup에서 거절한다.
