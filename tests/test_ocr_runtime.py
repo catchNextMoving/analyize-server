@@ -9,7 +9,19 @@ class FakeRapidOCR:
 
     def __call__(self, _image):
         self.calls += 1
-        return [[("box", "BTCUSDT", 0.9)]], 0.01
+        return FakeRapidOcrOutput()
+
+
+class FakeRapidOcrOutput:
+    boxes = ("box",)
+    txts = ("BTCUSDT",)
+    scores = (0.9,)
+
+
+class FakeEmptyRapidOcrOutput:
+    boxes = None
+    txts = None
+    scores = None
 
 
 def test_rapid_ocr_engine_reuses_one_model_instance() -> None:
@@ -27,6 +39,18 @@ def test_rapid_ocr_engine_reuses_one_model_instance() -> None:
 
     assert factory_calls == [True]
     assert engine_instance.calls == 2
+
+
+def test_rapid_ocr_engine_normalizes_current_output_contract() -> None:
+    engine = RapidOcrEngine(lambda: lambda _image: FakeRapidOcrOutput())
+
+    assert engine.run(object()) == [("box", "BTCUSDT", 0.9)]
+
+
+def test_rapid_ocr_engine_normalizes_empty_output() -> None:
+    engine = RapidOcrEngine(lambda: lambda _image: FakeEmptyRapidOcrOutput())
+
+    assert engine.run(object()) == []
 
 
 def test_rapid_ocr_engine_translates_runtime_failure() -> None:

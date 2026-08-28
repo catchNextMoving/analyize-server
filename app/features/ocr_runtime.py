@@ -41,7 +41,7 @@ class RapidOcrEngine:
                     ) from exc
         return self._engine
 
-    def run(self, image: Any) -> Any:
+    def run(self, image: Any) -> list[tuple[Any, str, float]]:
         engine = self.open()
         try:
             lock_timeout = remaining_timeout_seconds(59.0)
@@ -52,21 +52,33 @@ class RapidOcrEngine:
         if not self._inference_lock.acquire(timeout=lock_timeout):
             raise OcrExecutionFailed("local OCR exceeded the search time budget")
         try:
-            result, _elapsed = engine(image)
-            return result
+            return _normalized_ocr_result(engine(image))
         except Exception as exc:
             raise OcrExecutionFailed("local OCR execution failed") from exc
         finally:
             self._inference_lock.release()
 
 
+def _normalized_ocr_result(result: Any) -> list[tuple[Any, str, float]]:
+    try:
+        boxes = result.boxes
+        txts = result.txts
+        scores = result.scores
+    except AttributeError as exc:
+        raise TypeError("unsupported RapidOCR output") from exc
+
+    if boxes is None and txts is None and scores is None:
+        return []
+    if boxes is None or txts is None or scores is None:
+        raise TypeError("incomplete RapidOCR output")
+    return list(zip(boxes, txts, scores, strict=True))
+
+
 def _rapid_ocr_factory() -> Callable[[], Any]:
     try:
-        from rapidocr_onnxruntime import RapidOCR
+        from rapidocr import RapidOCR
     except ImportError as exc:
-        raise OcrDependencyUnavailable(
-            "rapidocr_onnxruntime is required for local OCR"
-        ) from exc
+        raise OcrDependencyUnavailable("rapidocr is required for local OCR") from exc
     return RapidOCR
 
 

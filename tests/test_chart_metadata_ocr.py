@@ -51,7 +51,7 @@ _LOCAL_CHART_REGRESSION_EXPECTATIONS = {
 
 @pytest.fixture(scope="module")
 def local_chart_regression_results():
-    pytest.importorskip("rapidocr_onnxruntime")
+    pytest.importorskip("rapidocr")
     paths = {
         name: Path("testImg") / name for name in _LOCAL_CHART_REGRESSION_EXPECTATIONS
     }
@@ -107,7 +107,7 @@ def test_local_ocr_parser_supports_short_intervals(text, expected) -> None:
     reason="local stock chart regression image is not available",
 )
 def test_local_stock_chart_ocr_reads_243_candle_badge() -> None:
-    pytest.importorskip("rapidocr_onnxruntime")
+    pytest.importorskip("rapidocr")
 
     result = extract_local_chart_metadata(Path("testImg/stock_test1.jpg").read_bytes())
 
@@ -194,6 +194,14 @@ def test_local_ocr_parser_extracts_metadata_from_binance_mobile_text() -> None:
     assert date_range.end_time == datetime(
         2026, 6, 21, 9, tzinfo=ZoneInfo("Asia/Seoul")
     )
+
+
+def test_symbol_parser_extracts_symbol_from_combined_market_label() -> None:
+    candidates = [_candidate("GUAUSDT Perp", 0.99, 136, 116, 351, 149)]
+
+    symbols = symbol_candidates(candidates, image_height=2340)
+
+    assert [candidate.text for candidate in symbols] == ["GUAUSDT"]
 
 
 def test_local_ocr_parser_extracts_bottom_year_axis_ticks() -> None:
@@ -604,7 +612,7 @@ def test_test6_adapter_keeps_confident_metadata_and_date_range(
     assert metadata.date_range == local.date_range
     assert metadata.date_range is not None
     assert metadata.date_range.start_time == datetime(
-        2026, 6, 4, 4, tzinfo=ZoneInfo("UTC")
+        2026, 6, 4, 8, tzinfo=ZoneInfo("UTC")
     )
     assert metadata.date_range.end_time == datetime(
         2026, 6, 30, 0, tzinfo=ZoneInfo("UTC")

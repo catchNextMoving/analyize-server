@@ -295,7 +295,7 @@ def _progressive_interval(request: SearchResultsRequest) -> CandleInterval | Non
         return None
     try:
         return CandleInterval(request.search_context.timeframe)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
 
 

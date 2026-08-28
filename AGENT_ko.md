@@ -3,7 +3,7 @@
 - 프로젝트명: `catchnexttrading`
 - 현재 코드베이스: `analyze`
 - 서버명: `검색엔진 서버`
-- 실행 환경: Python 3.11+ 및 FastAPI
+- 실행 환경: Python 3.14.4 및 FastAPI
 - 지원하는 프로젝트 문서 언어: 영어(`en`)와 한국어(`ko`)
 
 ## 1) 프로젝트 개요

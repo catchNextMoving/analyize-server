@@ -52,7 +52,7 @@ def parse_ocr_result(result) -> list[OcrTextCandidate]:
         raw_box, text, confidence = item
         try:
             score = float(confidence)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             score = 0.0
         box = tuple((float(point[0]), float(point[1])) for point in raw_box)
         candidates.append(
@@ -106,8 +106,11 @@ def symbol_candidates(
     for candidate in candidates:
         if candidate.center_y > image_height * _SYMBOL_SEARCH_MAX_Y_RATIO:
             continue
-        normalized = candidate.text.upper().replace(" ", "")
+        normalized = candidate.text.upper()
         match = symbol_pattern.search(normalized)
+        if match is None:
+            compact = normalized.replace(" ", "")
+            match = symbol_pattern.fullmatch(compact)
         if match:
             matches.append(
                 OcrTextCandidate(

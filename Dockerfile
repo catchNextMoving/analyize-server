@@ -1,11 +1,14 @@
-FROM python:3.11-slim-bookworm
+FROM python:3.14.4-slim-bookworm
+
+COPY --from=ghcr.io/astral-sh/uv:0.12.7 /uv /uvx /bin/
 
 ARG RELEASE_VERSION=0.1.0
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PIP_NO_CACHE_DIR=1 \
-    RELEASE_VERSION=${RELEASE_VERSION}
+    RELEASE_VERSION=${RELEASE_VERSION} \
+    UV_LINK_MODE=copy \
+    PATH="/app/.venv/bin:$PATH"
 
 RUN apt-get update \
     && apt-get install --yes --no-install-recommends \
@@ -17,14 +20,19 @@ RUN apt-get update \
 
 WORKDIR /app
 
-COPY pyproject.toml ./
-COPY app ./app
-
-RUN python -m pip install ".[vision,ocr]" \
-    && useradd --create-home --uid 10001 appuser \
-    && chown --recursive appuser:appuser /app
+RUN useradd --create-home --uid 10001 appuser \
+    && chown appuser:appuser /app
 
 USER appuser
+
+COPY --chown=appuser:appuser pyproject.toml uv.lock ./
+RUN --mount=type=cache,target=/home/appuser/.cache/uv,uid=10001,gid=10001 \
+    uv sync --frozen --no-dev --extra vision --extra ocr --no-install-project
+
+COPY --chown=appuser:appuser app ./app
+
+RUN --mount=type=cache,target=/home/appuser/.cache/uv,uid=10001,gid=10001 \
+    uv sync --frozen --no-dev --extra vision --extra ocr --no-editable
 
 EXPOSE 8000
 

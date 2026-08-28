@@ -3,7 +3,7 @@
 - Project name: `catchnexttrading`
 - Current codebase: `analyze`
 - Service name: `Search Engine Server`
-- Runtime: Python 3.11+ with FastAPI
+- Runtime: Python 3.14.4 with FastAPI
 - Supported project documentation languages: English (`en`) and Korean (`ko`)
 
 ## 1) Project Overview

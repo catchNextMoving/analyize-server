@@ -253,16 +253,16 @@ The remaining production hardening work is to expand regression fixtures for bro
 
 ## 6. Local OCR Metadata Smoke Test
 
-To test only local OpenCV/OCR metadata extraction, install the OCR extra.
+Prepare the locked local development environment with the development, vision, and OCR extras.
 
 ```powershell
-.venv\Scripts\python.exe -m pip install ".[ocr]"
+uv sync --frozen --extra dev --extra vision --extra ocr
 ```
 
 Run the smoke test with one image file.
 
 ```powershell
-.venv\Scripts\python.exe scripts\local_metadata_smoke.py testImg\testImg1.jpg
+uv run --frozen python scripts\local_metadata_smoke.py testImg\testImg1.jpg
 ```
 
 Observed result for `testImg/testImg1.jpg`:
@@ -283,7 +283,7 @@ Automated local-image regressions additionally cover Binance mobile `1h`, `4h`, 
 Endpoint smoke:
 
 ```powershell
-.venv\Scripts\python.exe scripts\search_endpoint_smoke.py testImg\testImg1.jpg --repository-backend auto --metadata-backend local_ocr --intent-backend heuristic --top-k 3
+uv run --frozen python scripts\search_endpoint_smoke.py testImg\testImg1.jpg --repository-backend auto --metadata-backend local_ocr --intent-backend heuristic --top-k 3
 ```
 
 This smoke verifies that the pipeline starts with `query.symbol=GUAUSDT`, `query.interval=1d`, `query.range_start=2026-04-12T09:00:00+09:00`, and `query.range_end=2026-06-21T09:00:00+09:00` without an OpenAI call.
