@@ -48,6 +48,17 @@ release: vMAJOR.MINOR.PATCH-beta.N
 
 The release workflow rejects an existing tag or a version older than or equal to the latest release. The release tag and container image version are derived from the pull request title. The publish job passes that version through the `RELEASE_VERSION` Docker build argument, and the resulting container reports the same value from its root, health, readiness, and OpenAPI metadata.
 
+## Release pull request description
+
+Before creating or updating a production release PR, inspect the actual `main...develop` diff and the merged PRs included in that range. The PR description must summarize the real release contents rather than repeat generic release wording or a chronological commit log.
+
+Describe each applicable category and omit categories with no content:
+
+- added functionality;
+- fixed bugs;
+- contract or externally observable behavior changes;
+- operational, configuration, migration, or deployment changes.
+
 ## Merge, tag, image, and deployment
 
 After the user merges the main release pull request, `.github/workflows/publish-and-deploy.yml`:

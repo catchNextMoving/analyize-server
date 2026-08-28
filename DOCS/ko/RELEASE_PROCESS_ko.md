@@ -48,6 +48,17 @@ release: vMAJOR.MINOR.PATCH-beta.N
 
 기존 tag이거나 최신 릴리스보다 같거나 낮은 버전은 Workflow가 거절한다. 릴리스 tag와 컨테이너 이미지 버전은 PR 제목에서 결정한다. 이미지 게시 job은 해당 버전을 `RELEASE_VERSION` Docker build argument로 전달하며, 생성된 컨테이너의 root, health, readiness, OpenAPI metadata도 같은 값을 반환한다.
 
+## 릴리스 PR 설명
+
+운영 릴리스 PR을 생성하거나 갱신하기 전에 실제 `main...develop` diff와 해당 범위에 포함된 병합 PR을 확인한다. PR 설명에는 일반적인 릴리스 문구나 시간순 commit 기록이 아니라 실제 릴리스 내용을 요약해야 한다.
+
+다음 분류 중 해당되는 내용을 구체적으로 작성하고 내용이 없는 분류는 생략한다.
+
+- 추가된 기능
+- 수정된 버그
+- 계약 또는 외부에서 관찰 가능한 동작 변경
+- 운영, 설정, migration 또는 배포 변경
+
 ## 머지, tag, 이미지와 배포
 
 사용자가 main 릴리스 PR을 머지하면 `.github/workflows/publish-and-deploy.yml`이 다음을 수행한다.
