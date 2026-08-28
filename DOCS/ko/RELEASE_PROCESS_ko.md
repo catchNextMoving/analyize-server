@@ -24,7 +24,7 @@ feature/* 또는 fix/*
 
 `.github/workflows/develop-pull-request-test.yml`은 `develop` 대상 PR에서 `개발 브랜치 일반 자동 테스트` check 하나를 실행한다. `.github/workflows/pull-request-test.yml`은 `main` 대상 PR에서 `운영 브랜치 일반 자동 테스트` check 하나를 실행한다. 두 Workflow 모두 필요한 test extra를 설치하고 Ruff lint·format 검사와 `python -m pytest -q -m "not integration and not local_regression"`을 실행하며 PostgreSQL, Redis, OpenAI는 fake 또는 mock으로 대체한다.
 
-따라서 `develop` 대상 PR에는 자동 테스트 하나만 표시된다. `main` 대상 PR에는 `.github/workflows/release-metadata-validation.yml`의 `배포용 릴리즈 정보 검증`이 추가되어 정확히 두 항목만 표시된다. main 릴리스 PR이 머지되면 릴리스 Workflow가 두 check run의 성공을 다시 확인한 뒤 tag 생성과 배포를 진행한다.
+따라서 `develop` 대상 PR에는 자동 테스트 하나만 표시된다. 열려 있는 `main` 대상 PR에는 `.github/workflows/release-metadata-validation.yml`의 `배포용 릴리즈 정보 검증`이 추가되어 정확히 두 항목만 표시된다. PR이 닫히거나 머지된 뒤의 편집은 이미 릴리스 tag가 생성되었을 수 있으므로 이 검증을 건너뛴다. main 릴리스 PR이 머지되면 릴리스 Workflow가 머지 전 두 check run의 성공을 다시 확인한 뒤 tag 생성과 배포를 진행한다.
 
 자동 테스트에서는 유료 OpenAI provider를 호출하지 않는다. Git에서 제외한 로컬 `testImg` 디렉터리가 필요한 테스트에는 `local_regression` marker를 사용하고 PR 자동화에서 명시적으로 제외한다. 개발자는 검색·OCR 회귀 확인이 필요할 때만 `python -m pytest -q -m local_regression`으로 실행한다. 저장소 이미지 자산이나 외부 서비스가 필요 없는 in-memory 합성 이미지 단위 테스트는 일반 자동 테스트에 계속 포함한다.
 
