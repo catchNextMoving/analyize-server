@@ -3,10 +3,12 @@ from collections.abc import Callable
 from pydantic import BaseModel, ValidationError
 
 from app.core.idempotency import (
+    IdempotencyCompletionLost,
     IdempotencyCoordinator,
     IdempotencyStore,
     IdempotencyStoreUnavailable,
 )
+from app.core.monitoring import record_idempotency
 from app.domain.enums import SearchStatus
 
 
@@ -36,19 +38,27 @@ class ProgressiveSearchExecutor:
         response_model: type[BaseModel],
     ) -> str:
         if self.store is None:
+            record_idempotency(stage, "store_unavailable")
             raise IdempotencyStoreUnavailable(
                 "search idempotency Redis is not configured"
             )
 
-        execution = IdempotencyCoordinator(self.store).execute(
-            idempotency_key=idempotency_key,
-            stage=stage,
-            payload_hash=payload_hash,
-            image_hash=image_hash,
-            operation=operation,
-            serialize=serialize_progressive_response,
-            cacheable=is_cacheable_progressive_response,
-        )
+        try:
+            execution = IdempotencyCoordinator(self.store).execute(
+                idempotency_key=idempotency_key,
+                stage=stage,
+                payload_hash=payload_hash,
+                image_hash=image_hash,
+                operation=operation,
+                serialize=serialize_progressive_response,
+                cacheable=is_cacheable_progressive_response,
+            )
+        except IdempotencyStoreUnavailable:
+            record_idempotency(stage, "store_unavailable")
+            raise
+        except IdempotencyCompletionLost:
+            record_idempotency(stage, "completion_lost")
+            raise
         if execution.response_json is None:
             raise IdempotencyStoreUnavailable(
                 "idempotency execution returned no serialized response"

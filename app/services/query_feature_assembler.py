@@ -1,3 +1,4 @@
+from app.core.monitoring import observed_stage
 from app.domain.enums import QuerySourceType, SearchStatus, WarningCode
 from app.domain.models import SUPPORTED_WINDOW_SIZES, CandleFeaturePoint
 from app.features.candle_window import (
@@ -22,6 +23,7 @@ from app.services.query_preparation_models import (
 class QueryFeatureAssembler:
     """Build the search feature and frontend projection for a resolved source."""
 
+    @observed_stage("feature_assembly")
     def assemble(
         self,
         source: ResolvedQuerySource,

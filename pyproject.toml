@@ -11,6 +11,7 @@ dependencies = [
     "anyio==4.14.2",
     "fastapi==0.141.1",
     "openai==3.5.0",
+    "prometheus-client==0.26.0",
     "psycopg[binary,pool]==3.3.4",
     "python-multipart==0.0.32",
     "python-dotenv==1.2.3",

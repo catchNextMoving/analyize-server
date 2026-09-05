@@ -55,6 +55,14 @@
 - bounded streaming multipart parsing과 JPEG/PNG byte, pixel, dimension, MIME/signature 검증
 - Spring이 호출자이므로 CORS를 의도적으로 설치하지 않음
 
+### 모니터링
+
+- 기본 비활성 인증 `/metrics`, 앱별 레지스트리와 종류가 제한된 라벨
+- HTTP 시도, 실제 실행, 단계, 경고, 응답 크기, 워커 사용, 멱등성·계약 오류 지표
+- 요청 ID로 연결하는 JSON 진단 이벤트와 선택적 로컬 회전 로그
+- `monitoring/`의 공통 스택 대시보드, 수집·Alloy 예시와 검증 가능한 초기 알림 규칙
+- 독립 수집 대상마다 웹서버 프로세스 하나와 동시 검색 스레드를 지원하며 운영·연동 기준은 [모니터링 설정](../monitoring/CONFIGURATION_ko.md), [메인서버 연동](../monitoring/MAIN_SERVER_INTEGRATION_ko.md) 참고
+
 ## 2. 현재 Pipeline
 
 ```text
@@ -97,6 +105,8 @@ SEARCH_INTENT_RESOLVER_BACKEND=heuristic
 4. price, candle, wick, volume, volatility 동작을 위한 ranking 품질 regression dataset을 구축한다.
 5. 미래 feature, context schema, ranking, market data version의 명시적 migration 정책을 정한다.
 6. 운영 이미지/provider/search latency가 동기 60초 budget에 더 이상 들어오지 않을 때만 내구성 있는 job flow를 도입한다.
+
+7. 대상 환경의 공통 메트릭·로그 연결을 검증한 뒤 Spring/Python 분산 추적, 데이터 최신성, 이벤트 루프·DB 풀 포화와 실측 운영 알림 기준을 추가한다.
 
 ## 5. 보류 범위
 

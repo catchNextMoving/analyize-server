@@ -561,3 +561,12 @@ status = not_found
 query_source = db_ohlcv_with_image_tail
 warning = image_tail_patch_failed
 ```
+
+
+## 13. Pipeline observability
+
+When monitoring is enabled, request-scoped instrumentation records actual search outcomes and stage durations
+without changing search/checkpoint payloads or retry ownership. HTTP attempts include cache reuse; operation counters
+only increment when the underlying service runs. Nested stages overlap and are not additive. Stage success means
+no exception escaped that boundary; handled domain failures appear in operation status and warning-code metrics.
+See [monitoring configuration](../monitoring/CONFIGURATION.md) and [main-server integration](../monitoring/MAIN_SERVER_INTEGRATION.md) for metric meanings, safe JSON fields, process limits and shared-stack integration.

@@ -514,3 +514,11 @@ OpenCV image extraction:
 feature vector가 채워진 뒤 BTCUSDT 1h, GUAUSDT 1d 등 실제 query로 테스트한다.
 top_k distance ordering, 이상 후보 빈도, market filter, volume reranking 동작을 함께 확인한다.
 ```
+
+
+## 내부 모니터링 엔드포인트
+
+선택적 `GET /metrics`는 버전별 검색 API 밖에 둔다. `MONITORING_ENABLED=true`와 설정된 HTTP Basic 인증이
+필요하며 비활성은 404, 누락·잘못된 인증은 401이다. Prometheus 텍스트 형식으로 응답하며 OpenAPI에
+표시하지 않는다. 기존 검색 응답과 상태 확인 API는 유지한다. 운영 접근, 단일 워커 제한과 수집·로그
+계약은 [모니터링 설정](../monitoring/CONFIGURATION_ko.md), [메인서버 연동](../monitoring/MAIN_SERVER_INTEGRATION_ko.md)에서 정의한다.

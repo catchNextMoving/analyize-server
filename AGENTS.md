@@ -31,6 +31,8 @@ Service identity: `Historical Chart-Shape Similarity Search for All Charted Inve
 - `tests`: API contract, service, feature, ranking, concurrency, Redis, and provider-client tests.
 - `DOCS/eng/search-engine`: authoritative English search-engine documents.
 - `DOCS/ko/search-engine`: paired Korean translations using the `_ko` suffix.
+- `DOCS/eng/monitoring`: monitoring configuration and main-server telemetry integration contracts.
+- `DOCS/ko/monitoring`: paired Korean monitoring documents using the `_ko` suffix.
 - `scripts`: local data preparation and operational helper scripts.
 
 ## 3) Current Status (Update Regularly)
@@ -44,9 +46,11 @@ Service identity: `Historical Chart-Shape Similarity Search for All Charted Inve
   - Redis-backed progressive-request idempotency, effective search options/hash, and context/feature version contracts.
   - Mandatory progressive V2 checkpoints with effective-options hash and version validation.
   - Pull-request CI and main-release approval flow with versioned GHCR publication and central digest deployment.
+  - Opt-in authenticated search metrics, structured diagnostic logs, and shared-stack dashboard/alert artifacts (one web-server process with concurrent search threads per scrape target).
 - In progress:
   - Production rollout and observation of Redis-backed progressive idempotency.
   - Search-quality hardening, feature-table generation, and live-data verification.
+  - Central production metrics/log hookup and deployment verification against the main-server shared-asset contract; cross-service tracing is a later phase.
 - Pending:
   - Operational response-size measurements against representative production data.
   - Future model, feature-schema, and data-version migration policies as those versions evolve.

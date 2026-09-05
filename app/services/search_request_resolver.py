@@ -1,5 +1,6 @@
 from dataclasses import dataclass, replace
 
+from app.core.monitoring import measure_stage
 from app.domain.enums import DistanceMetric, SearchProfile, SearchStatus, WarningCode
 from app.external_io import ProviderError, RepositoryError
 from app.features.chart_metadata import ChartMetadataExtractor, ExtractedChartMetadata
@@ -44,11 +45,12 @@ class SearchRequestResolver:
         image_filename: str | None = None,
     ) -> ResolvedSearchRequest | AnalysisSearchResponse:
         try:
-            metadata = self.metadata_extractor.extract(
-                request=request,
-                image_bytes=image_bytes,
-                image_filename=image_filename,
-            )
+            with measure_stage("metadata_extraction"):
+                metadata = self.metadata_extractor.extract(
+                    request=request,
+                    image_bytes=image_bytes,
+                    image_filename=image_filename,
+                )
         except ProviderError:
             return _failure_response(request, WarningCode.METADATA_EXTRACTION_FAILED)
 
@@ -64,7 +66,8 @@ class SearchRequestResolver:
                 warnings=metadata.warnings,
             )
 
-        intent_resolution = self.search_intent_resolver.resolve(request, metadata)
+        with measure_stage("intent_resolution"):
+            intent_resolution = self.search_intent_resolver.resolve(request, metadata)
         request = intent_resolution.request
         metadata = intent_resolution.metadata
         if intent_resolution.warnings:

@@ -6,9 +6,12 @@ from app import __version__
 from app.api.analysis import router as analysis_router
 from app.api.analysis import searches_router
 from app.api.health import router as health_router
+from app.api.monitoring import MonitoringMiddleware, monitoring_router
 from app.clients.openai_client import OpenAIClient
 from app.core.concurrency import SearchTaskRunner
 from app.core.config import Settings, get_settings
+from app.core.monitoring import SearchMonitoring
+from app.core.monitoring_logging import start_monitoring_logging
 from app.repositories.idempotency import RedisIdempotencyStore
 from app.repositories.postgres import PostgresConnectionFactory
 from app.repositories.redis import RedisClient
@@ -21,6 +24,8 @@ async def _lifespan(app: FastAPI):
     openai_client = app.state.openai_client
     postgres_connection_factory = app.state.postgres_connection_factory
     try:
+        if app.state.monitoring is not None:
+            start_monitoring_logging(app.state.monitoring)
         if postgres_connection_factory is not None:
             postgres_connection_factory.open()
         if redis_client is not None:
@@ -29,6 +34,8 @@ async def _lifespan(app: FastAPI):
             openai_client.open()
         yield
     finally:
+        if app.state.monitoring is not None:
+            app.state.monitoring.close()
         if openai_client is not None:
             openai_client.close()
         if redis_client is not None:
@@ -66,6 +73,15 @@ def create_app() -> FastAPI:
     )
     app.state.search_task_runner = SearchTaskRunner(settings.search_max_concurrency)
     app.state.settings = settings
+    app.state.monitoring = None
+    if settings.monitoring_enabled or settings.monitoring_json_logs:
+        monitoring = SearchMonitoring(settings)
+        app.state.monitoring = monitoring
+        app.add_middleware(
+            MonitoringMiddleware, monitoring=monitoring, routes=app.routes
+        )
+        if settings.monitoring_enabled:
+            app.include_router(monitoring_router(monitoring))
     app.state.postgres_connection_factory = None
     if _uses_postgres(settings):
         app.state.postgres_connection_factory = PostgresConnectionFactory(settings)

@@ -77,4 +77,5 @@ Detailed contracts:
 
 - `API_CONTRACT.md`
 - `PROGRESSIVE_ENDPOINTS_FOR_SPRING.md`
-- `SERVER_OPERATIONS.md`
+- [Search-server configuration](SERVER_CONFIGURATION.md)
+- [Monitoring integration](../monitoring/MAIN_SERVER_INTEGRATION.md)
