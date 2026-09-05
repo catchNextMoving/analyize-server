@@ -1,6 +1,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from app.core.monitoring import current_monitoring, measure_stage
 from app.domain.enums import (
     CandleInterval,
     QuerySourceType,
@@ -46,11 +47,12 @@ class SearchExecutionService:
         query_source: QuerySourceType,
     ) -> SearchExecutionResult:
         try:
-            candidates = self.candidate_search.search(
-                query_feature=query_feature,
-                interval=interval,
-                options=options,
-            )
+            with measure_stage("candidate_search"):
+                candidates = self.candidate_search.search(
+                    query_feature=query_feature,
+                    interval=interval,
+                    options=options,
+                )
         except FeatureTableNotFoundError:
             return SearchExecutionResult(
                 status=SearchStatus.NOT_FOUND,
@@ -67,6 +69,9 @@ class SearchExecutionService:
                 warnings=[WarningMessage(code=WarningCode.CANDIDATE_SEARCH_FAILED)],
             )
 
+        monitoring = current_monitoring()
+        if monitoring is not None:
+            monitoring.candidates.observe(len(candidates))
         if not candidates:
             return SearchExecutionResult(
                 status=SearchStatus.NOT_FOUND,
@@ -79,7 +84,8 @@ class SearchExecutionService:
             )
 
         try:
-            query_candles = query_candle_loader()
+            with measure_stage("query_candle_load"):
+                query_candles = query_candle_loader()
         except RepositoryError:
             return SearchExecutionResult(
                 status=SearchStatus.FAILED,
@@ -87,13 +93,14 @@ class SearchExecutionService:
             )
 
         try:
-            ranked_results = self.ranking_service.rerank(
-                query_candles=query_candles,
-                candidates=candidates,
-                weights=rerank_weights,
-                query_source=query_source,
-                query_feature=query_feature,
-            )
+            with measure_stage("reranking"):
+                ranked_results = self.ranking_service.rerank(
+                    query_candles=query_candles,
+                    candidates=candidates,
+                    weights=rerank_weights,
+                    query_source=query_source,
+                    query_feature=query_feature,
+                )
         except RankingDataError:
             return SearchExecutionResult(
                 status=SearchStatus.FAILED,

@@ -3,6 +3,7 @@ from typing import Any
 
 from app.core.config import Settings
 from app.core.deadline import remaining_timeout_seconds
+from app.core.monitoring import observed_stage
 from app.external_io import RepositoryUnavailable
 
 
@@ -30,6 +31,7 @@ class RedisClient:
         if client is not None:
             client.close()
 
+    @observed_stage("redis_eval")
     def eval(self, script: str, key_count: int, key: str, *args: str) -> Any:
         remaining_timeout_seconds(
             self.settings.search_idempotency_redis_command_timeout_seconds

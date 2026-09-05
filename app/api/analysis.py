@@ -34,6 +34,7 @@ async def search_analysis(
     request: AnalysisSearchRequest,
     http_request: Request,
 ) -> AnalysisSearchResponse:
+    http_request.state.monitoring_request_id = request.request_id
     service = _analysis_service(http_request)
     return await _search_task_runner(http_request).run(
         service.search,
@@ -49,6 +50,7 @@ async def create_search(
     parsed_request, image_bytes, image_filename = await read_multipart_search_request(
         http_request
     )
+    http_request.state.monitoring_request_id = parsed_request.request_id
     service = _analysis_service(http_request)
     return await _search_task_runner(http_request).run(
         service.search,
@@ -70,6 +72,7 @@ async def create_input_pattern(
     parsed_request, image_bytes, image_filename = await read_multipart_search_request(
         http_request
     )
+    http_request.state.monitoring_request_id = parsed_request.request_id
     settings = http_request.app.state.settings
     idempotency_key, key_error = resolve_idempotency_key(
         http_request,
@@ -123,6 +126,7 @@ async def create_search_results(
     request: SearchResultsRequest,
     http_request: Request,
 ) -> Response:
+    http_request.state.monitoring_request_id = request.request_id
     settings = http_request.app.state.settings
     contract_validation = ProgressiveContractValidator().validate(request)
     contract_conflict = contract_validation.http_conflict

@@ -13,3 +13,5 @@ __pycache__/
 testImg
 artifacts
 *.log
+
+logs/

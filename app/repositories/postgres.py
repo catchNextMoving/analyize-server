@@ -12,6 +12,7 @@ from app.core.deadline import (
     current_request_id,
     remaining_timeout_seconds,
 )
+from app.core.monitoring import observed_stage
 from app.external_io import RepositoryTimeout, RepositoryUnavailable
 
 logger = logging.getLogger(__name__)
@@ -26,6 +27,7 @@ class DeadlineConnection:
         self.raw_connection = connection
         self.max_statement_timeout_seconds = max_statement_timeout_seconds
 
+    @observed_stage("postgres_execute")
     def execute(self, query: Any, params: Any | None = None) -> Any:
         timeout = remaining_timeout_seconds(self.max_statement_timeout_seconds)
         timeout_ms = max(1, int(timeout * 1000))

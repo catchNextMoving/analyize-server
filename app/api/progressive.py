@@ -7,6 +7,7 @@ from app.core.idempotency import (
     IdempotencyRequestInProgress,
     IdempotencyStoreUnavailable,
 )
+from app.core.monitoring import record_progressive_error
 from app.schemas.analysis import ProgressiveErrorDetail, ProgressiveErrorResponse
 from app.services.progressive_search import ProgressiveSearchContractError
 
@@ -83,6 +84,7 @@ def error_response(
     *,
     retry_after: int | None = None,
 ) -> JSONResponse:
+    record_progressive_error(code)
     headers = {"Retry-After": str(retry_after)} if retry_after is not None else None
     body = ProgressiveErrorResponse(
         error=ProgressiveErrorDetail(code=code, message=message)

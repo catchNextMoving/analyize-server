@@ -3,6 +3,8 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Generic, Protocol, TypeVar
 
+from app.core.monitoring import record_idempotency
+
 R = TypeVar("R")
 
 
@@ -80,6 +82,7 @@ class IdempotencyCoordinator:
             payload_hash=payload_hash,
             image_hash=image_hash,
         )
+        record_idempotency(stage, claim.decision.value.lower())
         if claim.decision == ClaimDecision.IN_PROGRESS:
             raise IdempotencyRequestInProgress
         if claim.decision == ClaimDecision.KEY_REUSED:
