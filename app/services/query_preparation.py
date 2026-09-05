@@ -1,3 +1,4 @@
+from app.core.monitoring import observed_stage
 from app.features.chart_metadata import ExtractedChartMetadata
 from app.features.chart_shape import ImageShapeExtractor
 from app.repositories.market_data import MarketDataRepository
@@ -29,6 +30,7 @@ class QueryPreparationService:
         )
         self._feature_assembler = QueryFeatureAssembler()
 
+    @observed_stage("query_preparation")
     def prepare(
         self,
         *,

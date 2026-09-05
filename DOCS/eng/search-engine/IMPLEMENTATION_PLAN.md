@@ -55,6 +55,14 @@ The Korean pair document is `DOCS/ko/search-engine/IMPLEMENTATION_PLAN_ko.md`.
 - Bounded streaming multipart parsing and JPEG/PNG byte, pixel, dimension, and MIME/signature validation
 - CORS intentionally absent because Spring is the caller
 
+### Monitoring
+
+- Opt-in authenticated `/metrics`, app-scoped registries and bounded labels
+- HTTP attempts, actual executions, stages, warnings, response size, worker use and idempotency/contract outcomes
+- Request-correlated JSON diagnostic events with optional local rotation
+- Shared-stack dashboard, scrape/Alloy examples and tested starter alert rules under `monitoring/`
+- Supported topology: one web-server process with concurrent search threads per independently scraped target; see [monitoring configuration](../monitoring/CONFIGURATION.md) and [main-server integration](../monitoring/MAIN_SERVER_INTEGRATION.md)
+
 ## 2. Current Pipeline
 
 ```text
@@ -97,6 +105,8 @@ Production activation requirements:
 4. Build ranking-quality regression datasets for price, candle, wick, volume, and volatility behavior.
 5. Define explicit migration policy for future feature, context-schema, ranking, and market-data versions.
 6. Introduce a durable job flow only if production image/provider/search latency can no longer fit the synchronous 60-second budget.
+
+7. Connect and verify shared-stack metrics/logs in the target environment; then add Spring/Python distributed tracing, data freshness, event-loop/DB-pool saturation and measured production alert thresholds.
 
 ## 5. Deferred Scope
 

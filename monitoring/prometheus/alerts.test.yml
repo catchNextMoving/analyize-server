@@ -1,0 +1,88 @@
+rule_files: [alerts.yml]
+evaluation_interval: 1m
+tests:
+  - name: collection failure persists for two minutes
+    interval: 1m
+    input_series:
+      - series: 'up{job="search-engine",service="search-engine",environment="test",instance="test:8000"}'
+        values: '0+0x12'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: SearchEngineMetricsUnavailable
+        exp_alerts:
+          - exp_labels:
+              job: search-engine
+              service: search-engine
+              environment: test
+              instance: test:8000
+              severity: warning
+            exp_annotations:
+              summary: Search engine metrics cannot be collected
+              description: Check the process, internal target, credentials and scrape logs. Scrape success is not dependency readiness.
+  - name: sustained HTTP errors with enough attempts
+    interval: 1m
+    input_series:
+      - series: 'search_http_requests_total{service="search-engine",environment="test",instance="test:8000",status="500",route="/api/v1/searches",method="POST"}'
+        values: '0+3x15'
+      - series: 'search_http_requests_total{service="search-engine",environment="test",instance="test:8000",status="200",route="/api/v1/searches",method="POST"}'
+        values: '0+7x15'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: SearchEngineHttpErrors
+        exp_alerts:
+          - exp_labels:
+              service: search-engine
+              environment: test
+              instance: test:8000
+              severity: warning
+            exp_annotations:
+              summary: Search engine HTTP 5xx ratio exceeds 5 percent
+              description: At least 20 attempts in 5 minutes are required. Check search diagnostic logs and dependency exporters.
+  - name: HTTP 200 domain failures are observable
+    interval: 1m
+    input_series:
+      - series: 'search_operations_total{service="search-engine",environment="test",instance="test:8000",status="failed",flow="results"}'
+        values: '0+10x15'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: SearchEngineOperationFailures
+        exp_alerts:
+          - exp_labels:
+              service: search-engine
+              environment: test
+              instance: test:8000
+              flow: results
+              severity: warning
+            exp_annotations:
+              summary: Actual search failure ratio exceeds 5 percent
+              description: Failed or exceptional executions only; clarification, invalid input and not_found are not failures. Inspect stage errors and warning codes.
+  - name: no traffic and normal empty results are not failures
+    interval: 1m
+    input_series:
+      - series: 'search_operations_total{service="search-engine",environment="test",instance="test:8000",status="not_found",flow="results"}'
+        values: '0+20x15'
+      - series: 'search_operations_total{service="search-engine",environment="test",instance="test:8000",status="needs_clarification",flow="input-pattern"}'
+        values: '0+20x15'
+      - series: 'search_http_requests_total{service="search-engine",environment="test",instance="test:8000",status="500"}'
+        values: '0+0x15'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: SearchEngineOperationFailures
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: SearchEngineHttpErrors
+        exp_alerts: []
+  - name: low volume does not page on isolated failures
+    interval: 1m
+    input_series:
+      - series: 'search_operations_total{service="search-engine",environment="test",instance="test:8000",status="error",flow="results"}'
+        values: '0+1x15'
+      - series: 'search_http_requests_total{service="search-engine",environment="test",instance="test:8000",status="500"}'
+        values: '0+1x15'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: SearchEngineOperationFailures
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: SearchEngineHttpErrors
+        exp_alerts: []

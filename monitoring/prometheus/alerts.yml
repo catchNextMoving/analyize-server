@@ -1,0 +1,37 @@
+# Instrumentation reference rules. Deployed shared rules are owned/rendered by the main-server repository.
+# Central deployment owns actual thresholds and external delivery.
+groups:
+  - name: search-engine
+    rules:
+      - alert: SearchEngineMetricsUnavailable
+        expr: up{job="search-engine",service="search-engine"} == 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: Search engine metrics cannot be collected
+          description: Check the process, internal target, credentials and scrape logs. Scrape success is not dependency readiness.
+      - alert: SearchEngineHttpErrors
+        expr: |
+          (sum by (instance, environment, service, deployment_slot) (increase(search_http_requests_total{service="search-engine",status=~"5.."}[5m]))
+          / sum by (instance, environment, service, deployment_slot) (increase(search_http_requests_total{service="search-engine"}[5m])) > 0.05)
+          and on (instance, environment, service, deployment_slot)
+          (sum by (instance, environment, service, deployment_slot) (increase(search_http_requests_total{service="search-engine"}[5m])) >= 20)
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Search engine HTTP 5xx ratio exceeds 5 percent
+          description: At least 20 attempts in 5 minutes are required. Check search diagnostic logs and dependency exporters.
+      - alert: SearchEngineOperationFailures
+        expr: |
+          (sum by (instance, environment, service, deployment_slot, flow) (increase(search_operations_total{service="search-engine",status=~"failed|error"}[5m]))
+          / sum by (instance, environment, service, deployment_slot, flow) (increase(search_operations_total{service="search-engine"}[5m])) > 0.05)
+          and on (instance, environment, service, deployment_slot, flow)
+          (sum by (instance, environment, service, deployment_slot, flow) (increase(search_operations_total{service="search-engine"}[5m])) >= 20)
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Actual search failure ratio exceeds 5 percent
+          description: Failed or exceptional executions only; clarification, invalid input and not_found are not failures. Inspect stage errors and warning codes.

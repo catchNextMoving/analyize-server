@@ -560,3 +560,12 @@ status = not_found
 query_source = db_ohlcv_with_image_tail
 warning = image_tail_patch_failed
 ```
+
+
+## 13. 파이프라인 관측
+
+모니터링 활성화 시 요청 문맥으로 실제 검색 상태와 단계 시간을 기록하며 검색·체크포인트 응답이나
+재시도 실행 소유권을 바꾸지 않는다. HTTP 시도는 캐시 재사용을 포함하고 실제 서비스가 실행될 때만
+검색 실행 카운터가 증가한다. 중첩 단계 시간은 합산하지 않는다. 단계 성공은 경계 밖으로 예외가 나오지
+않았다는 뜻이며 처리된 도메인 실패는 검색 상태와 경고 코드 지표에 나타난다.
+메트릭 의미, 안전한 JSON 필드, 프로세스 제한과 공통 스택 연결은 [모니터링 설정](../monitoring/CONFIGURATION_ko.md), [메인서버 연동](../monitoring/MAIN_SERVER_INTEGRATION_ko.md)를 참고한다.

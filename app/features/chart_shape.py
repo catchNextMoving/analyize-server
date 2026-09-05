@@ -3,6 +3,7 @@ from collections.abc import Callable
 from time import perf_counter
 
 from app.core.deadline import current_request_id
+from app.core.monitoring import observed_stage
 from app.domain.enums import WarningCode
 from app.domain.numeric import clamp
 from app.features.candle_count import (
@@ -46,6 +47,7 @@ class ImageShapeExtractor:
     ) -> None:
         self.extraction_function = extraction_function or self._extract_shape_points
 
+    @observed_stage("image_shape")
     def extract_shape_points(
         self,
         metadata: ExtractedChartMetadata,

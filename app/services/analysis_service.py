@@ -2,6 +2,7 @@ from app.clients.openai_client import OpenAIClient
 from app.clients.openai_metadata import OpenAIChartMetadataExtractor
 from app.clients.openai_search_intent import OpenAISearchIntentResolver
 from app.core.config import Settings, get_settings
+from app.core.monitoring import observed_search
 from app.domain.enums import (
     CandleInterval,
     QuerySourceType,
@@ -102,6 +103,7 @@ class AnalysisService:
         )
         self.response_mapper = SearchResponseMapper()
 
+    @observed_search("integrated")
     def search(
         self,
         request: AnalysisSearchRequest,
@@ -166,6 +168,7 @@ class AnalysisService:
             ),
         )
 
+    @observed_search("input-pattern")
     def extract_input_pattern(
         self,
         request: AnalysisSearchRequest,
@@ -208,6 +211,7 @@ class AnalysisService:
             market_symbol=market_symbol,
         )
 
+    @observed_search("results")
     def search_results(self, request: SearchResultsRequest) -> SearchResultsResponse:
         contract_validation = ProgressiveContractValidator().validate(request)
         contract_failure = contract_validation.domain_failure

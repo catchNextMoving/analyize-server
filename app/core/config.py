@@ -34,6 +34,14 @@ class Settings:
     app_name: str = "Catch Next Moving API"
     app_env: str = "local"
     api_prefix: str = "/api/v1"
+    monitoring_enabled: bool = False
+    monitoring_username: str = "prometheus"
+    monitoring_password: str | None = field(default=None, repr=False)
+    monitoring_json_logs: bool = False
+    monitoring_log_file: str | None = None
+    monitoring_environment: str | None = None
+    monitoring_instance: str | None = None
+    deployment_slot: str | None = None
     database_url: str | None = field(default=None, repr=False)
     database_username: str | None = field(default=None, repr=False)
     database_password: str | None = field(default=None, repr=False)
@@ -73,6 +81,27 @@ class Settings:
         object.__setattr__(self, "app_name", self.app_name.strip())
         object.__setattr__(self, "app_env", _normalize_app_env(self.app_env))
         object.__setattr__(self, "api_prefix", self.api_prefix.strip())
+        if self.monitoring_enabled and (
+            not self.monitoring_username.strip()
+            or not self.monitoring_password
+            or not self.monitoring_password.strip()
+        ):
+            raise ValueError(
+                "MONITORING_USERNAME and MONITORING_PASSWORD are required when monitoring is enabled"
+            )
+        if self.monitoring_log_file and not self.monitoring_json_logs:
+            raise ValueError("MONITORING_LOG_FILE requires MONITORING_JSON_LOGS=true")
+        for attribute, variable in (
+            ("monitoring_environment", "MONITORING_ENVIRONMENT"),
+            ("monitoring_instance", "MONITORING_INSTANCE"),
+            ("deployment_slot", "DEPLOYMENT_SLOT"),
+        ):
+            value = _optional_text(getattr(self, attribute))
+            if value is not None and not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", value):
+                raise ValueError(
+                    f"{variable} must be a deployment identifier of 1-128 letters, digits, underscores, dots, colons or hyphens"
+                )
+            object.__setattr__(self, attribute, value)
         object.__setattr__(self, "database_url", _optional_text(self.database_url))
         object.__setattr__(
             self, "database_username", _optional_text(self.database_username)
@@ -442,6 +471,15 @@ def get_settings() -> Settings:
         app_name=_env("APP_NAME", "Catch Next Moving API"),
         app_env=app_env,
         api_prefix=_env("API_PREFIX", "/api/v1"),
+        monitoring_enabled=_bool_env("MONITORING_ENABLED", "false"),
+        monitoring_username=_env("MONITORING_USERNAME", "prometheus"),
+        monitoring_password=_optional_env("MONITORING_PASSWORD"),
+        monitoring_json_logs=_bool_env("MONITORING_JSON_LOGS", "false"),
+        monitoring_log_file=_optional_env("MONITORING_LOG_FILE"),
+        monitoring_environment=_optional_env("MONITORING_ENVIRONMENT"),
+        monitoring_instance=_optional_env("MONITORING_INSTANCE")
+        or _optional_env("HOSTNAME"),
+        deployment_slot=_optional_env("DEPLOYMENT_SLOT"),
         database_url=_database_url(app_env),
         database_username=_database_username(app_env),
         database_password=_database_password(app_env),

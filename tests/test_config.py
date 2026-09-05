@@ -376,3 +376,32 @@ def test_image_limits_use_environment(monkeypatch) -> None:
     assert settings.search_max_image_bytes == 1_048_576
     assert settings.search_max_image_pixels == 2_000_000
     assert settings.search_max_image_dimension == 2048
+
+
+@pytest.mark.parametrize("explicit_instance", [None, "search-engine-green", ""])
+def test_monitoring_identity_reads_deployment_environment(
+    monkeypatch, explicit_instance
+):
+    monkeypatch.setattr(config, "_file_env_values", lambda: {})
+    monkeypatch.setenv("APP_ENV", "local")
+    monkeypatch.setenv("MONITORING_ENVIRONMENT", "prod-eu")
+    monkeypatch.setenv("DEPLOYMENT_SLOT", "green")
+    monkeypatch.setenv("HOSTNAME", "search-container")
+    if explicit_instance is None:
+        monkeypatch.delenv("MONITORING_INSTANCE", raising=False)
+    else:
+        monkeypatch.setenv("MONITORING_INSTANCE", explicit_instance)
+    settings = get_settings()
+    assert settings.monitoring_environment == "prod-eu"
+    assert settings.monitoring_instance == (explicit_instance or "search-container")
+    assert settings.deployment_slot == "green"
+    assert settings.app_env == "local"
+
+
+@pytest.mark.parametrize(
+    "field", ["monitoring_environment", "monitoring_instance", "deployment_slot"]
+)
+@pytest.mark.parametrize("value", ["bad value", "bad\nvalue", "x" * 129])
+def test_monitoring_identity_rejects_unbounded_or_multiline_values(field, value):
+    with pytest.raises(ValueError, match="deployment identifier"):
+        Settings(**{field: value})

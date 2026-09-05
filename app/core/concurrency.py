@@ -1,11 +1,13 @@
 from collections.abc import Callable
 from functools import partial
+from time import perf_counter
 from typing import ParamSpec, TypeVar
 
 from anyio import CapacityLimiter, to_thread
 
 from app.core.config import SEARCH_OPERATION_SLA_SECONDS
 from app.core.deadline import search_operation_deadline
+from app.core.monitoring import current_monitoring
 
 P = ParamSpec("P")
 R = TypeVar("R")
@@ -41,7 +43,20 @@ class SearchTaskRunner:
         trace_id: str | None = None,
         **kwargs: P.kwargs,
     ) -> R:
-        call = partial(function, *args, **kwargs)
+        operation = partial(function, *args, **kwargs)
+        monitoring = current_monitoring()
+        queued_at = perf_counter()
+
+        def call() -> R:
+            if monitoring is None:
+                return operation()
+            monitoring.queue_duration.observe(perf_counter() - queued_at)
+            monitoring.workers_active.inc()
+            try:
+                return operation()
+            finally:
+                monitoring.workers_active.dec()
+
         with search_operation_deadline(self._timeout_seconds, request_id=trace_id):
             return await to_thread.run_sync(
                 call,

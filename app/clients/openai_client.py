@@ -3,6 +3,7 @@ from threading import Lock
 from typing import Any
 
 from app.core.deadline import SearchDeadlineExceeded, remaining_timeout_seconds
+from app.core.monitoring import observed_stage
 from app.external_io import ProviderError, ProviderTimeout, ProviderUnavailable
 
 
@@ -42,6 +43,7 @@ class OpenAIClient:
             if close is not None:
                 close()
 
+    @observed_stage("openai_request")
     def create_response(self, *, timeout_seconds: float, **kwargs: Any) -> Any:
         try:
             timeout = remaining_timeout_seconds(timeout_seconds)

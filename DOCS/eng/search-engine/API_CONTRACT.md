@@ -514,3 +514,11 @@ Real DB quality tests:
 After feature vectors are populated, test BTCUSDT 1h, GUAUSDT 1d, and other real queries.
 Check top_k distance ordering, strange candidate frequency, market filters, and volume reranking behavior.
 ```
+
+
+## Internal monitoring endpoint
+
+Optional `GET /metrics` is outside the versioned search API. `MONITORING_ENABLED=true` and configured HTTP Basic
+credentials are required; disabled returns 404 and missing/invalid credentials return 401. It returns Prometheus
+text exposition, is not listed in OpenAPI, and does not change search payloads or existing health endpoints.
+Operational access, web-process topology limits and scrape/log contracts are defined in [monitoring configuration](../monitoring/CONFIGURATION.md) and [main-server integration](../monitoring/MAIN_SERVER_INTEGRATION.md).
