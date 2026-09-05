@@ -1,0 +1,17 @@
+# Merge this job into the shared Prometheus config. Do not run another Prometheus.
+# Use one worker per target. Give every replica/blue-green slot its own target.
+scrape_configs:
+  - job_name: search-engine
+    scrape_interval: 15s
+    scrape_timeout: 5s
+    metrics_path: /metrics
+    basic_auth:
+      username: prometheus
+      password_file: /etc/prometheus/secrets/search-engine-password
+    static_configs:
+      - targets: ['host.docker.internal:8000']
+        labels:
+          service: search-engine
+          environment: local
+# Also merge the mounted /etc/prometheus/search-engine-alerts.yml into rule_files.
+# Production: use internal targets, transport protection, environment=prod and deployment_slot.

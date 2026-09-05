@@ -1,0 +1,30 @@
+// Append to the shared Alloy config; reuses its existing loki.write.local receiver.
+// Mount the search log directory read-only at /var/log/search-engine.
+local.file_match "search_engine" {
+  path_targets = [{
+    "__path__" = "/var/log/search-engine/search-engine.json",
+    "service" = "search-engine",
+    "environment" = "local",
+    "instance" = "host.docker.internal:8000",
+  }]
+  sync_period = "5s"
+}
+
+loki.source.file "search_engine" {
+  targets = local.file_match.search_engine.targets
+  forward_to = [loki.process.search_engine.receiver]
+}
+
+loki.process "search_engine" {
+  stage.json {
+    expressions = {level = "level", timestamp = "\"@timestamp\""}
+  }
+  stage.labels {
+    values = {level = ""}
+  }
+  stage.timestamp {
+    source = "timestamp"
+    format = "RFC3339Nano"
+  }
+  forward_to = [loki.write.local.receiver]
+}
