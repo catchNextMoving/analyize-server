@@ -77,4 +77,5 @@ Progressive 검색이 정상 처리돼도 `result_set.status=not_found`일 수 �
 
 - `API_CONTRACT_ko.md`
 - `PROGRESSIVE_ENDPOINTS_FOR_SPRING_ko.md`
-- `SERVER_OPERATIONS_ko.md`
+- [검색서버 설정](SERVER_CONFIGURATION_ko.md)
+- [모니터링 메인서버 연동](../monitoring/MAIN_SERVER_INTEGRATION_ko.md)

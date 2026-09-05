@@ -31,6 +31,8 @@ Spring 백엔드는 인증, 권한, 사용자 대상 데이터 저장, 결제 �
 - `tests`: API 계약, 서비스, feature, 랭킹, 동시성, Redis, provider client 테스트.
 - `DOCS/eng/search-engine`: 검색엔진 영문 기준 문서.
 - `DOCS/ko/search-engine`: `_ko` 접미사를 사용하는 한국어 번역 문서.
+- `DOCS/eng/monitoring`: 모니터링 설정과 메인서버 계측 연동 계약 문서.
+- `DOCS/ko/monitoring`: `_ko` 접미사를 사용하는 한국어 모니터링 대응 문서.
 - `scripts`: 로컬 데이터 준비 및 운영 보조 스크립트.
 
 ## 3) 현재 상태(주기적으로 갱신)
@@ -44,9 +46,11 @@ Spring 백엔드는 인증, 권한, 사용자 대상 데이터 저장, 결제 �
   - Redis 기반 progressive 요청 멱등성, 실제 적용 검색 옵션/hash, context/feature version 계약.
   - 실제 적용 옵션 hash와 version 검증을 포함한 필수 progressive V2 checkpoint.
   - PR CI와 main 릴리스 승인 흐름, version 기반 GHCR 게시와 중앙 digest 배포.
+  - 선택적 인증 검색 메트릭, 구조화 진단 로그, 공통 스택 대시보드·알림 파일(수집 대상당 웹서버 프로세스 하나, 프로세스 내 검색 동시 실행).
 - 진행 중:
   - Redis 기반 progressive 멱등성의 운영 배포와 관찰.
   - 검색 품질 강화, feature table 생성, 실제 데이터 검증.
+  - 메인서버 공용 원본 계약에 따른 중앙 운영 메트릭·로그 연결과 배포 검증. 서버 간 분산 추적은 후속 단계.
 - 대기:
   - 대표 운영 데이터를 사용한 응답 크기 측정.
   - 모델, feature schema, 데이터 version이 변경될 때 적용할 향후 migration 정책.
