@@ -67,6 +67,7 @@
 
 ```text
 request + 선택 image
+-> 이미지 첨부 시 로컬 캔들 이미지 검증
 -> request/metadata/intent/catalog 해석
 -> 필수 scope 검증
 -> DB OHLCV 또는 이미지 기반 query 준비
@@ -101,7 +102,7 @@ SEARCH_INTENT_RESOLVER_BACKEND=heuristic
 
 1. 대표 live market data로 fixed-window feature table을 생성하고 검증한다.
 2. production 유사 dataset으로 응답 크기, latency, 후보 제외·보충 빈도, 검색 품질을 측정한다.
-3. 추가 거래소, light theme, 저해상도 이미지, crop layout에 대한 local OCR/image-shape regression coverage를 확장한다.
+3. 추가 거래소, light theme, 저해상도·crop layout과 대표 비차트 사진·문서에 대한 로컬 이미지 검증/OCR/shape regression coverage를 확장하고 운영 반영 전에 비차트 통과율과 정상 차트의 이미지 교체 요청 비율을 측정한다.
 4. price, candle, wick, volume, volatility 동작을 위한 ranking 품질 regression dataset을 구축한다.
 5. 미래 feature, context schema, ranking, market data version의 명시적 migration 정책을 정한다.
 6. 운영 이미지/provider/search latency가 동기 60초 budget에 더 이상 들어오지 않을 때만 내구성 있는 job flow를 도입한다.

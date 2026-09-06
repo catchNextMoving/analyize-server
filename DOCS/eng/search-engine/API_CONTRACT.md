@@ -436,6 +436,8 @@ image_fallback
 ## 7. Warning Codes Spring Should Handle
 
 ```text
+image_replacement_required
+image_validation_failed
 low_image_quality
 missing_chart_metadata
 metadata_extraction_failed
@@ -522,3 +524,22 @@ Optional `GET /metrics` is outside the versioned search API. `MONITORING_ENABLED
 credentials are required; disabled returns 404 and missing/invalid credentials return 401. It returns Prometheus
 text exposition, is not listed in OpenAPI, and does not change search payloads or existing health endpoints.
 Operational access, web-process topology limits and scrape/log contracts are defined in [monitoring configuration](../monitoring/CONFIGURATION.md) and [main-server integration](../monitoring/MAIN_SERVER_INTEGRATION.md).
+
+## Local chart image admission
+
+Every supplied image is checked locally before metadata/intent resolution or market DB access in both `/searches` and `/searches/input-pattern`. Complete request fields or a chart-looking filename cannot bypass this check. JSON requests with no image retain their existing metadata-based flow. Progressive execution ownership is acquired before validation; completed rejection responses use the existing idempotency cache. No external AI call is made by the validator.
+
+These are HTTP 200 domain responses, not multipart-format or infrastructure HTTP errors:
+
+| Condition | status | warnings[].code | Client action |
+| --- | --- | --- | --- |
+| Insufficient local candle evidence, including uniform, non-chart or ambiguous images | needs_clarification | image_replacement_required | Show “차트정보를 인식할 수 없습니다. 다른 이미지를 첨부해 주세요.” |
+| Image bytes cannot be decoded | needs_clarification | image_candle_extraction_failed | Request a readable replacement image |
+| Local validation dependency/runtime failure | failed | image_validation_failed | Offer retry; do not label the user's image as invalid |
+| Candlesticks confirmed, but subsequent image feature extraction fails/is low quality | needs_clarification | image_candle_extraction_failed / low_image_quality | Explain that chart features could not be read; request a clearer image |
+
+Image replacement responses contain `missing_fields=["image"]`; validation runtime failures have no missing fields. Rejections have no input pattern, checkpoint or results and stop before OCR, intent resolution, DB lookup and ranking. A confirmed image may still use authoritative DB candles when metadata is sufficient; identity validation does not demand that image features be usable when they are not needed.
+
+The local structural detector checks repeated bodies with centered wicks, or dense narrow two-color candle evidence in a detected plot. All images without sufficient candle evidence use the same replacement response; there is no separate “not a chart” versus “uncertain” classification. Color themes, compression, overlays and extremely narrow candles can also require a replacement. Synthetic tests and the local chart corpus do not establish production-wide accuracy. OpenCV is required for image admission; processing is bounded by a 2400-pixel longest edge and a candidate limit. Validation elapsed time is recorded under `image_validation`.
+
+Spring should preserve `status`, `missing_fields` and warning codes for the frontend and stop the progressive flow on a non-`ok` input-pattern response. The frontend should branch on codes, not parse message text, and must not offer/issue `/results` without a successful checkpoint.

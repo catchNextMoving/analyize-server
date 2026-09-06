@@ -10,6 +10,7 @@ from app.domain.enums import (
     WarningCode,
 )
 from app.domain.models import Candle, WindowFeature
+from app.features.chart_image_validation import LocalChartImageValidator
 from app.features.chart_metadata import ChartMetadataExtractor, ExtractedChartMetadata
 from app.features.chart_metadata_ocr import LocalChartMetadataExtractor
 from app.features.chart_shape import ImageShapeExtractor
@@ -73,6 +74,7 @@ class AnalysisService:
         metadata_extractor: ChartMetadataExtractor | None = None,
         search_intent_resolver: SearchIntentResolver | None = None,
         image_shape_extractor: ImageShapeExtractor | None = None,
+        image_validator: LocalChartImageValidator | None = None,
         db_min_coverage_ratio: float = 0.7,
         db_start_tolerance_intervals: int = 2,
     ) -> None:
@@ -83,6 +85,7 @@ class AnalysisService:
             search_intent_resolver or HeuristicSearchIntentResolver()
         )
         self.request_resolver = SearchRequestResolver(
+            image_validator=image_validator,
             metadata_extractor=resolved_metadata_extractor,
             search_intent_resolver=resolved_intent_resolver,
             market_symbol_repository=market_symbol_repository

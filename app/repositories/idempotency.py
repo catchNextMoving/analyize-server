@@ -14,7 +14,7 @@ from app.core.idempotency import (
 )
 from app.domain.models import CONTEXT_SCHEMA_VERSION, FEATURE_VERSION
 
-_IDEMPOTENCY_EXECUTION_VERSION = "image-analysis-v2"
+_IDEMPOTENCY_EXECUTION_VERSION = "image-analysis-v3"
 
 
 logger = logging.getLogger(__name__)

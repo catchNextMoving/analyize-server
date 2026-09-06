@@ -31,6 +31,8 @@ After each flow prepares its query feature, query-candle source, and effective o
 
 `AnalysisService` coordinates this flow through four focused components: `SearchRequestResolver` for metadata/intent/catalog interpretation, `QueryPreparationService` for DB/image source selection and fallback, `SearchExecutionService` for candidate search and reranking, and `SearchResponseMapper` for external response construction. ProgressiveContractValidator returns typed invariant violations for both the HTTP boundary and domain service; the API converts version/hash violations to HTTP 409 while the service maps domain violations to structured search responses. Integrated and progressive options use the same `search_options` policy builder. Quote and market-type ordering is defined once in `domain/market_policy.py`.
 
+Before metadata extraction, SearchRequestResolver runs LocalChartImageValidator on every supplied image. It admits locally supported candlestick structures and otherwise requests a replacement through needs_clarification + image_replacement_required, without separating non-chart and uncertain images. Decode failures retain their existing image extraction failure response. Runtime failures return failed. This pixel-only gate cannot be bypassed by supplied metadata or DB coverage and never calls an external provider. Image-less requests retain their existing flow. Image feature quality remains a separate check after admission; see the local image admission contract in API_CONTRACT.md.
+
 ## 2. Chart Metadata Extraction
 
 Fields to extract from the image:

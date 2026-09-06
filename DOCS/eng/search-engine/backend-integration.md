@@ -21,7 +21,7 @@ The multipart part names are exactly `request` and `image`. The image is optiona
 
 ## 3. Progressive Checkpoint Contract
 
-`/input-pattern` always returns the progressive V2 checkpoint fields:
+A successful `/input-pattern` response returns the progressive V2 checkpoint fields:
 
 ```text
 input_pattern
@@ -79,3 +79,10 @@ Detailed contracts:
 - `PROGRESSIVE_ENDPOINTS_FOR_SPRING.md`
 - [Search-server configuration](SERVER_CONFIGURATION.md)
 - [Monitoring integration](../monitoring/MAIN_SERVER_INTEGRATION.md)
+
+
+## Image replacement outcome
+
+`needs_clarification` with `image_replacement_required` and `missing_fields=["image"]` means the image could not be recognized. Forward the reattachment message; do not persist a successful checkpoint or call `/results`. Spring owns any request/message status persistence. The search server stores the rejection response in its dedicated idempotency Redis, not as a successful search result.
+
+An identical technical retry reuses that response. A replacement image is a new logical request: use a new `request_id` and its corresponding stage key. Reusing the old key with changed image bytes returns `IDEMPOTENCY_KEY_REUSED`. Redis execution version `image-analysis-v3` isolates responses produced before local image admission; existing keys expire normally. Deployments should drain in-flight requests when switching execution versions, since different versions do not share execution ownership.
