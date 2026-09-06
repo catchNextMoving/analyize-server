@@ -21,7 +21,7 @@ multipart part 이름은 정확히 `request`, `image`다. 이미지는 선택이
 
 ## 3. Progressive Checkpoint 계약
 
-`/input-pattern`은 항상 다음 progressive V2 checkpoint 필드를 반환한다.
+`/input-pattern`의 성공 응답은 다음 progressive V2 checkpoint 필드를 반환한다.
 
 ```text
 input_pattern
@@ -79,3 +79,10 @@ Progressive 검색이 정상 처리돼도 `result_set.status=not_found`일 수 �
 - `PROGRESSIVE_ENDPOINTS_FOR_SPRING_ko.md`
 - [검색서버 설정](SERVER_CONFIGURATION_ko.md)
 - [모니터링 메인서버 연동](../monitoring/MAIN_SERVER_INTEGRATION_ko.md)
+
+
+## 이미지 재첨부 결과
+
+`needs_clarification`, `image_replacement_required`, `missing_fields=["image"]`는 이미지 인식 실패에 따른 재첨부 요청이다. 안내를 전달하고 성공 checkpoint 저장이나 `/results` 호출을 진행하지 않는다. 요청·메시지 상태 저장은 Spring이 소유한다. 검색 서버는 이 거절 응답을 성공 검색 결과가 아닌 전용 멱등성 Redis의 완료 응답으로 저장한다.
+
+동일한 기술 재시도는 저장된 응답을 재사용한다. 다른 이미지 첨부는 새 논리 요청이므로 새 `request_id`와 그에 대응하는 stage key를 사용한다. 이미지 바이트를 바꾸면서 기존 key를 재사용하면 `IDEMPOTENCY_KEY_REUSED`를 반환한다. Redis 실행 버전 `image-analysis-v3`는 로컬 이미지 검증 도입 이전 응답을 격리하며 기존 key는 정상 TTL로 만료된다. 서로 다른 실행 버전은 소유권을 공유하지 않으므로 버전 전환 배포에서는 진행 중인 요청을 마친 뒤 전환한다.

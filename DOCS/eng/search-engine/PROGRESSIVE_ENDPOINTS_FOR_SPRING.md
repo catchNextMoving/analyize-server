@@ -274,7 +274,7 @@ For progressive UX, Spring should use `/input-pattern` and `/results`.
 
 ## 7. Idempotency and Error Contract
 
-Both progressive endpoints use `Idempotency-Key` for technical retries of the same `request_id`. The physical Redis key consists of the configured key prefix, stage, current feature/context versions, the search-execution version (`image-analysis-v2`), and the SHA-256 of `Idempotency-Key`. The execution version changes when completed responses from an older analysis pipeline must not be reused. The canonical payload hash and `/input-pattern` image-bytes hash are stored in the Redis value. The payload hash is intentionally not part of the physical key so a different payload under the same key can be reported as `IDEMPOTENCY_KEY_REUSED`.
+Both progressive endpoints use `Idempotency-Key` for technical retries of the same `request_id`. The physical Redis key consists of the configured key prefix, stage, current feature/context versions, the search-execution version (`image-analysis-v3`), and the SHA-256 of `Idempotency-Key`. The execution version changes when completed responses from an older analysis pipeline must not be reused. The canonical payload hash and `/input-pattern` image-bytes hash are stored in the Redis value. The payload hash is intentionally not part of the physical key so a different payload under the same key can be reported as `IDEMPOTENCY_KEY_REUSED`.
 
 - The first request atomically claims `IN_PROGRESS` through a Lua script before OpenAI or search work starts.
 - A concurrent request with the same key and payload receives HTTP 409 `REQUEST_IN_PROGRESS` and `Retry-After: 5`.

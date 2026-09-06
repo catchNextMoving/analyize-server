@@ -436,6 +436,8 @@ image_fallback
 ## 7. Spring이 처리해야 하는 Warning Code
 
 ```text
+image_replacement_required
+image_validation_failed
 low_image_quality
 missing_chart_metadata
 metadata_extraction_failed
@@ -522,3 +524,22 @@ top_k distance ordering, 이상 후보 빈도, market filter, volume reranking �
 필요하며 비활성은 404, 누락·잘못된 인증은 401이다. Prometheus 텍스트 형식으로 응답하며 OpenAPI에
 표시하지 않는다. 기존 검색 응답과 상태 확인 API는 유지한다. 운영 접근, 단일 워커 제한과 수집·로그
 계약은 [모니터링 설정](../monitoring/CONFIGURATION_ko.md), [메인서버 연동](../monitoring/MAIN_SERVER_INTEGRATION_ko.md)에서 정의한다.
+
+## 로컬 차트 이미지 검증
+
+`/searches`와 `/searches/input-pattern`은 첨부된 이미지가 있으면 메타데이터·검색 의도 해석과 시장 DB 접근 전에 로컬 검증을 실행한다. 요청 필드가 완전하거나 파일명이 차트처럼 보여도 검증을 건너뛰지 않는다. 이미지 없는 JSON 요청은 기존 메타데이터 기반 흐름을 유지한다. progressive 실행 소유권은 검증 전에 획득하며 완료된 거절 응답도 기존 멱등성 캐시에 저장한다. 검증기는 외부 AI를 호출하지 않는다.
+
+아래는 HTTP 200 도메인 응답이며 multipart 형식 오류나 인프라 HTTP 오류와 구분한다.
+
+| 조건 | status | warnings[].code | 클라이언트 처리 |
+| --- | --- | --- | --- |
+| 로컬 캔들 근거 부족: 단색·비차트·판별하기 어려운 이미지 등 | needs_clarification | image_replacement_required | “차트정보를 인식할 수 없습니다. 다른 이미지를 첨부해 주세요.” 표시 |
+| 이미지 바이트 디코딩 실패 | needs_clarification | image_candle_extraction_failed | 읽을 수 있는 이미지 재첨부 요청 |
+| 로컬 검증 의존성·실행 오류 | failed | image_validation_failed | 재시도 안내. 사용자 이미지를 잘못된 입력으로 단정하지 않음 |
+| 캔들 확인 후 이미지 특징 추출 실패·낮은 품질 | needs_clarification | image_candle_extraction_failed / low_image_quality | 차트 특징 판독이 어렵다고 안내하고 선명한 이미지 요청 |
+
+이미지 교체 응답은 `missing_fields=["image"]`이며 검증 실행 오류의 missing_fields는 비어 있다. 거절 시 input pattern, checkpoint, 검색 결과를 생성하지 않으며 OCR·검색 의도 해석·DB 조회·랭킹 전에 중단한다. 캔들이 확인되고 메타데이터가 충분하면 DB 캔들을 사용할 수 있다. 이미지 특징을 사용하지 않는 DB 경로까지 이미지 특징 추출 성공을 요구하지는 않는다.
+
+로컬 구조 검출기는 몸통과 중앙 꼬리가 반복되는 배치 또는 검출된 차트 영역의 조밀한 두 색상 세로 캔들 근거를 검사한다. 캔들 근거가 충분하지 않은 이미지는 모두 같은 이미지 교체 응답으로 처리하며 ‘차트 아님’과 ‘판별 불확실’을 따로 분류하지 않는다. 색상·압축·겹침·매우 가는 캔들 때문에 이미지 교체가 필요할 수도 있다. 합성 테스트와 로컬 차트 자료만으로 운영 전체 정확도를 보장하지 않는다. 이미지 검증에는 OpenCV가 필요하며 긴 변 2400픽셀과 후보 수 제한으로 처리량을 제한한다. 검증 시간은 `image_validation` 단계로 기록한다.
+
+Spring은 status, missing_fields, warning code를 프론트에 전달하고 input-pattern이 non-ok이면 progressive 진행을 중단해야 한다. 프론트는 메시지 문자열 대신 코드로 분기하고 성공한 checkpoint가 없으면 `/results` 요청을 제공하거나 실행하지 않는다.

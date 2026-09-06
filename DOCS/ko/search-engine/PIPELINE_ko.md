@@ -31,6 +31,8 @@ FastAPI application은 startup에서 검증한 설정으로 `AnalysisService` �
 
 `AnalysisService`는 네 개의 집중된 컴포넌트로 이 흐름을 조정한다. `SearchRequestResolver`는 metadata/intent/catalog 해석, `QueryPreparationService`는 DB/image source 선택과 fallback, `SearchExecutionService`는 후보 검색과 reranking, `SearchResponseMapper`는 외부 응답 조립을 담당한다. ProgressiveContractValidator는 HTTP 경계와 domain service가 함께 사용하는 typed 불변식 위반을 반환한다. API는 version/hash 위반을 HTTP 409로 변환하고 서비스는 domain 위반을 구조화 검색 응답으로 매핑한다. integrated와 progressive 옵션은 같은 `search_options` 정책 builder를 사용한다. quote와 market type 순서는 `domain/market_policy.py` 한 곳에서 정의한다.
 
+메타데이터 추출 전에 SearchRequestResolver가 첨부 이미지마다 LocalChartImageValidator를 실행한다. 로컬 캔들 구조가 확인되면 진행하고 그 외에는 비차트·판별 불확실을 나누지 않고 needs_clarification + image_replacement_required로 다른 이미지 첨부를 요청한다. 디코딩 실패는 기존 이미지 추출 실패 응답을 유지한다. 실행 오류는 failed로 반환한다. 요청 메타데이터나 DB 데이터가 있어도 이 픽셀 검증을 우회하지 못하며 외부 provider를 호출하지 않는다. 이미지 없는 요청은 기존 흐름을 유지한다. 검증 통과 후 이미지 특징 품질은 별도로 검사한다. 세부 응답은 API_CONTRACT_ko.md의 로컬 이미지 검증 계약을 따른다.
+
 ## 2. Chart Metadata Extraction
 
 이미지에서 먼저 찾아야 하는 값:

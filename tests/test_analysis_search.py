@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from fastapi.testclient import TestClient
 from idempotency_support import install_passthrough_idempotency
+from image_support import CANDLE_PNG
 
 from app.core.config import get_settings
 from app.domain.enums import CandleInterval, TimeframeMode
@@ -33,9 +34,7 @@ from app.services.market_symbol_resolver import MarketSymbolResolver
 from app.services.query_preparation_models import PreparationFailure
 from app.services.search_options import candidate_intervals, candidate_pool_size
 
-_VALID_PNG = (
-    b"\x89PNG\r\n\x1a\n" + b"\x00" * 8 + (1).to_bytes(4, "big") + (1).to_bytes(4, "big")
-)
+_VALID_PNG = CANDLE_PNG
 
 
 def test_database_extraction_confidence_is_independent_from_metadata_confidence() -> (
@@ -154,7 +153,7 @@ def test_external_chart_image_search_does_not_require_crypto_metadata() -> None:
 
     class FixtureImageShapeExtractor(ImageShapeExtractor):
         def extract_shape_points(self, metadata, image_bytes, target_window_size):
-            assert image_bytes == b"external-stock-image"
+            assert image_bytes == CANDLE_PNG
             return ImageShapeExtractionResult(
                 points=[
                     CandleFeaturePoint(
@@ -193,7 +192,7 @@ def test_external_chart_image_search_does_not_require_crypto_metadata() -> None:
     )
     response = service.search(
         request,
-        image_bytes=b"external-stock-image",
+        image_bytes=CANDLE_PNG,
     )
 
     assert response.status == "ok"
@@ -211,9 +210,7 @@ def test_external_chart_image_search_does_not_require_crypto_metadata() -> None:
     assert len(response.results) == 10
     assert "db_ohlcv_not_found" not in {warning.code for warning in response.warnings}
 
-    input_response = service.extract_input_pattern(
-        request, image_bytes=b"external-stock-image"
-    )
+    input_response = service.extract_input_pattern(request, image_bytes=CANDLE_PNG)
     assert input_response.input_pattern is not None
     assert input_response.search_context is not None
     assert input_response.effective_search_options is not None
@@ -763,7 +760,7 @@ def test_integrated_scope_validation_skips_query_preparation() -> None:
         }
     )
 
-    response = service.search(request, image_bytes=b"image")
+    response = service.search(request, image_bytes=CANDLE_PNG)
 
     assert response.status == "needs_clarification"
     assert response.missing_fields == ["symbol"]
@@ -819,7 +816,7 @@ def test_input_pattern_scope_validation_skips_query_preparation() -> None:
         }
     )
 
-    response = service.extract_input_pattern(request, image_bytes=b"image")
+    response = service.extract_input_pattern(request, image_bytes=CANDLE_PNG)
 
     assert response.status == "needs_clarification"
     assert response.missing_fields == ["symbol"]
@@ -1105,7 +1102,7 @@ def test_db_miss_can_use_image_shape_points_without_fake_ohlcv() -> None:
             image_bytes: bytes | None,
             target_window_size: int,
         ):
-            assert image_bytes == b"image"
+            assert image_bytes == CANDLE_PNG
             assert target_window_size is None
             return ImageShapeExtractionResult(
                 points=[
@@ -1148,7 +1145,7 @@ def test_db_miss_can_use_image_shape_points_without_fake_ohlcv() -> None:
                 },
             }
         ),
-        image_bytes=b"image",
+        image_bytes=CANDLE_PNG,
     )
 
     assert response.status == "ok"
@@ -1183,7 +1180,7 @@ def test_image_shape_fallback_auto_selects_window_when_request_omits_window_size
             image_bytes: bytes | None,
             target_window_size: int | None,
         ):
-            assert image_bytes == b"image"
+            assert image_bytes == CANDLE_PNG
             assert target_window_size is None
             return ImageShapeExtractionResult(
                 points=[
@@ -1226,7 +1223,7 @@ def test_image_shape_fallback_auto_selects_window_when_request_omits_window_size
                 },
             }
         ),
-        image_bytes=b"image",
+        image_bytes=CANDLE_PNG,
     )
 
     assert response.status == "ok"
@@ -1299,7 +1296,7 @@ def test_partial_db_coverage_falls_back_to_image_shape_points() -> None:
                 },
             }
         ),
-        image_bytes=b"image",
+        image_bytes=CANDLE_PNG,
     )
 
     assert response.status == "ok"
@@ -1332,7 +1329,7 @@ def test_db_coverage_at_threshold_patches_large_tail_from_image() -> None:
 
     class FixtureImageShapeExtractor(ImageShapeExtractor):
         def extract_shape_points(self, metadata, image_bytes, target_window_size):
-            assert image_bytes == b"image"
+            assert image_bytes == CANDLE_PNG
             return ImageShapeExtractionResult(
                 points=[
                     CandleFeaturePoint(
@@ -1374,7 +1371,7 @@ def test_db_coverage_at_threshold_patches_large_tail_from_image() -> None:
                 },
             }
         ),
-        image_bytes=b"image",
+        image_bytes=CANDLE_PNG,
     )
 
     assert response.status == "ok"
@@ -1453,7 +1450,7 @@ def test_recent_tail_patch_failure_does_not_full_image_fallback() -> None:
                 },
             }
         ),
-        image_bytes=b"image",
+        image_bytes=CANDLE_PNG,
     )
 
     assert response.status == "not_found"
@@ -1522,7 +1519,7 @@ def test_low_quality_image_shape_requires_replacement_image() -> None:
         }
     )
 
-    response = service.search(request, image_bytes=b"image")
+    response = service.search(request, image_bytes=CANDLE_PNG)
 
     assert response.status == "needs_clarification"
     assert response.missing_fields == ["image"]
@@ -1556,7 +1553,7 @@ def test_unknown_image_candle_count_requests_image_reattachment() -> None:
     failure = service.query_preparation.prepare(
         metadata=metadata,
         market_symbol=None,
-        image_bytes=b"image",
+        image_bytes=CANDLE_PNG,
     )
 
     assert isinstance(failure, PreparationFailure)
@@ -1627,7 +1624,7 @@ def test_low_quality_image_shape_is_not_used_for_tail_patch() -> None:
         market_symbol=MarketSymbolResolver(InMemoryMarketSymbolRepository()).resolve(
             "BTCUSDT"
         ),
-        image_bytes=b"image",
+        image_bytes=CANDLE_PNG,
     )
 
     assert isinstance(failure, PreparationFailure)

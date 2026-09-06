@@ -9,6 +9,7 @@ from threading import Event, Lock
 import pytest
 from fastapi.testclient import TestClient
 from idempotency_support import install_passthrough_idempotency
+from image_support import CANDLE_PNG
 
 import app.main as main
 from app.core.canonical import canonical_json_hash
@@ -41,9 +42,7 @@ from app.services.progressive_search import (
     validate_progressive_response_json,
 )
 
-_VALID_PNG = (
-    b"\x89PNG\r\n\x1a\n" + b"\x00" * 8 + (1).to_bytes(4, "big") + (1).to_bytes(4, "big")
-)
+_VALID_PNG = CANDLE_PNG
 
 
 def test_progressive_response_json_rejects_invalid_cached_contract() -> None:
@@ -125,7 +124,7 @@ def test_redis_key_includes_image_analysis_execution_version() -> None:
         "input-pattern",
     )
 
-    assert ":image-analysis-v2:" in redis_key
+    assert ":image-analysis-v3:" in redis_key
 
 
 def test_two_coordinators_share_completed_response_and_execute_once() -> None:
@@ -771,3 +770,200 @@ def test_real_redis_atomic_claim_is_safe_across_processes() -> None:
         assert 3500 < completed_ttl <= 3600
     finally:
         redis_client.close()
+
+
+def test_rejected_image_is_validated_once_and_reused_after_claim(monkeypatch):
+    from unittest.mock import Mock
+
+    import numpy as np
+    from image_support import encode_image
+
+    from app.features.chart_image_validation import LocalChartImageValidator
+    from app.services.analysis_service import AnalysisService
+
+    redis_client = FakeRedisClient()
+    validator = LocalChartImageValidator()
+    original_validate = validator.validate
+
+    def validate_after_claim(image_bytes):
+        assert redis_client.values
+        return original_validate(image_bytes)
+
+    validator.validate = Mock(side_effect=validate_after_claim)
+    service = AnalysisService(image_validator=validator)
+    client = _idempotent_client(monkeypatch, service, redis_client)
+    content = encode_image(np.zeros((420, 760, 3), np.uint8))
+    responses = [
+        client.post(
+            "/api/v1/searches/input-pattern",
+            headers={"Idempotency-Key": "chart-search:rejected-image:input-pattern"},
+            data={"request": json.dumps({"request_id": "rejected-image"})},
+            files={"image": ("chart.png", content, "image/png")},
+        )
+        for _ in range(2)
+    ]
+    assert responses[0].status_code == responses[1].status_code == 200
+    assert responses[0].content == responses[1].content
+    assert responses[0].json()["warnings"][0]["code"] == "image_replacement_required"
+    validator.validate.assert_called_once()
+
+
+def test_previous_execution_cache_cannot_bypass_image_validation(monkeypatch):
+    from unittest.mock import Mock
+
+    import numpy as np
+    from image_support import encode_image
+
+    from app.core.canonical import canonical_payload_hash
+    from app.features.chart_image_validation import LocalChartImageValidator
+    from app.schemas.analysis import AnalysisSearchRequest
+    from app.services.analysis_service import AnalysisService
+
+    redis_client = FakeRedisClient()
+    request = AnalysisSearchRequest(request_id="old-cache")
+    content = encode_image(np.zeros((420, 760, 3), np.uint8))
+    payload_hash, _ = canonical_payload_hash(
+        request.model_dump(mode="json", by_alias=True), image_bytes=content
+    )
+    current_key = _store(redis_client).redis_key(
+        "chart-search:old-cache:input-pattern", "input-pattern"
+    )
+    previous_key = current_key.replace(":image-analysis-v3:", ":image-analysis-v2:")
+    assert previous_key != current_key
+    old_record = json.dumps(
+        {
+            "status": "COMPLETED",
+            "payload_hash": payload_hash,
+            "response_json": '{"status":"ok","request_id":"old-cache"}',
+        }
+    )
+    redis_client.values[previous_key] = old_record
+    validator = LocalChartImageValidator()
+    validator.validate = Mock(wraps=validator.validate)
+    client = _idempotent_client(
+        monkeypatch, AnalysisService(image_validator=validator), redis_client
+    )
+    response = client.post(
+        "/api/v1/searches/input-pattern",
+        headers={"Idempotency-Key": "chart-search:old-cache:input-pattern"},
+        data={"request": json.dumps({"request_id": "old-cache"})},
+        files={"image": ("chart.png", content, "image/png")},
+    )
+    assert response.status_code == 200
+    assert response.json()["warnings"][0]["code"] == "image_replacement_required"
+    validator.validate.assert_called_once()
+    assert redis_client.values[previous_key] == old_record
+    assert json.loads(redis_client.values[current_key])["status"] == "COMPLETED"
+
+
+def test_replacement_image_requires_new_request_and_can_then_proceed(monkeypatch):
+    import numpy as np
+    from image_support import encode_image
+
+    from app.services.analysis_service import AnalysisService
+
+    client = _idempotent_client(monkeypatch, AnalysisService())
+
+    def send(request_id, content):
+        return client.post(
+            "/api/v1/searches/input-pattern",
+            headers={"Idempotency-Key": f"chart-search:{request_id}:input-pattern"},
+            data={
+                "request": json.dumps(
+                    {
+                        "request_id": request_id,
+                        "search_options": {"search_profile": "fixed_window"},
+                    }
+                )
+            },
+            files={
+                "image": ("BTCUSDT_1h_2024-01-01_2024-01-03.png", content, "image/png")
+            },
+        )
+
+    rejected = send("first-image", encode_image(np.zeros((420, 760, 3), np.uint8)))
+    conflict = send("first-image", CANDLE_PNG)
+    accepted = send("replacement-image", CANDLE_PNG)
+    assert rejected.status_code == 200
+    assert rejected.json()["status"] == "needs_clarification"
+    assert rejected.json()["search_context"] is None
+    assert conflict.status_code == 409
+    assert conflict.json()["error"]["code"] == "IDEMPOTENCY_KEY_REUSED"
+    assert accepted.status_code == 200
+    assert accepted.json()["status"] == "ok"
+    assert accepted.json()["search_context"] is not None
+
+
+@pytest.mark.integration
+def test_real_redis_replacement_response_reuse_and_new_image(monkeypatch):
+    from uuid import uuid4
+
+    import numpy as np
+    from image_support import encode_image
+
+    from app.services.analysis_service import AnalysisService
+
+    host = os.getenv("SEARCH_IDEMPOTENCY_REDIS_TEST_HOST")
+    if not host:
+        pytest.skip("requires isolated live Redis")
+    redis_client = RedisClient(
+        Settings(
+            search_idempotency_redis_host=host,
+            search_idempotency_redis_port=int(
+                os.getenv("SEARCH_IDEMPOTENCY_REDIS_TEST_PORT", "6380")
+            ),
+            search_idempotency_redis_password=os.getenv(
+                "SEARCH_IDEMPOTENCY_REDIS_TEST_PASSWORD"
+            ),
+            search_idempotency_redis_database=int(
+                os.getenv("SEARCH_IDEMPOTENCY_REDIS_TEST_DATABASE", "0")
+            ),
+        )
+    )
+    request_ids = [f"image-test-{uuid4().hex}" for _ in range(2)]
+    store = _store(redis_client)
+    keys = [
+        store.redis_key(f"chart-search:{request_id}:input-pattern", "input-pattern")
+        for request_id in request_ids
+    ]
+    client = _idempotent_client(monkeypatch, AnalysisService(), redis_client)
+
+    def send(request_id, content):
+        return client.post(
+            "/api/v1/searches/input-pattern",
+            headers={"Idempotency-Key": f"chart-search:{request_id}:input-pattern"},
+            data={
+                "request": json.dumps(
+                    {
+                        "request_id": request_id,
+                        "search_options": {"search_profile": "fixed_window"},
+                    }
+                )
+            },
+            files={
+                "image": ("BTCUSDT_1h_2024-01-01_2024-01-03.png", content, "image/png")
+            },
+        )
+
+    try:
+        content = encode_image(np.zeros((420, 760, 3), np.uint8))
+        first = send(request_ids[0], content)
+        retry = send(request_ids[0], content)
+        assert first.status_code == retry.status_code == 200
+        assert first.content == retry.content
+        assert first.json()["warnings"][0]["code"] == "image_replacement_required"
+        record = json.loads(redis_client.raw_client.get(keys[0]))
+        assert record["status"] == "COMPLETED"
+        assert json.loads(record["response_json"])["search_context"] is None
+        assert 0 < redis_client.raw_client.ttl(keys[0]) <= 3600
+        conflict = send(request_ids[0], CANDLE_PNG)
+        assert conflict.status_code == 409
+        assert conflict.json()["error"]["code"] == "IDEMPOTENCY_KEY_REUSED"
+        replacement = send(request_ids[1], CANDLE_PNG)
+        assert replacement.status_code == 200
+        assert replacement.json()["status"] == "ok"
+        assert replacement.json()["search_context"] is not None
+    finally:
+        redis_client.raw_client.delete(*keys)
+        redis_client.close()
+        client.close()

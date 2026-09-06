@@ -88,6 +88,8 @@ class ExtractionMethod(StrEnum):
 
 
 class WarningCode(StrEnum):
+    IMAGE_REPLACEMENT_REQUIRED = "image_replacement_required"
+    IMAGE_VALIDATION_FAILED = "image_validation_failed"
     LOW_IMAGE_QUALITY = "low_image_quality"
     MISSING_CHART_METADATA = "missing_chart_metadata"
     METADATA_EXTRACTION_FAILED = "metadata_extraction_failed"

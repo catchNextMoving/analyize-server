@@ -1,5 +1,6 @@
 from fastapi.testclient import TestClient
 from idempotency_support import install_passthrough_idempotency
+from image_support import CANDLE_PNG
 
 from app.core.config import get_settings
 from app.main import create_app
@@ -8,9 +9,7 @@ from app.schemas.analysis import AnalysisSearchRequest, SearchResultsRequest
 from app.services.analysis_service import AnalysisService
 from app.services.ranking_service import RankingService
 
-_VALID_PNG = (
-    b"\x89PNG\r\n\x1a\n" + b"\x00" * 8 + (1).to_bytes(4, "big") + (1).to_bytes(4, "big")
-)
+_VALID_PNG = CANDLE_PNG
 
 
 def test_search_results_endpoint_returns_chart_targets(monkeypatch) -> None:

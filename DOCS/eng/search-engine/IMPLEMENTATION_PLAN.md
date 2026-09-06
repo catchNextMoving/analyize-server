@@ -67,6 +67,7 @@ The Korean pair document is `DOCS/ko/search-engine/IMPLEMENTATION_PLAN_ko.md`.
 
 ```text
 request + optional image
+-> local image admission when an image is supplied
 -> request/metadata/intent/catalog resolution
 -> required-scope validation
 -> DB OHLCV or image-based query preparation
@@ -101,7 +102,7 @@ Production activation requirements:
 
 1. Generate and verify fixed-window feature tables against representative live market data.
 2. Measure response size, latency, candidate exclusion/backfill frequency, and search quality with production-like datasets.
-3. Expand local OCR/image-shape regression coverage for additional exchanges, light themes, low-resolution images, and cropped layouts.
+3. Expand local image admission/OCR/shape regression coverage for additional exchanges, light themes, low-resolution and cropped layouts, and representative non-chart photos/documents; measure false admission and valid-chart replacement rates before production rollout.
 4. Build ranking-quality regression datasets for price, candle, wick, volume, and volatility behavior.
 5. Define explicit migration policy for future feature, context-schema, ranking, and market-data versions.
 6. Introduce a durable job flow only if production image/provider/search latency can no longer fit the synchronous 60-second budget.
