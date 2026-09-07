@@ -122,7 +122,14 @@ class SearchResponseMapper:
             query=query,
             search_options=request.search_options,
             missing_fields=list(failure.missing_fields),
-            warnings=list(failure.warnings),
+            warnings=[
+                *metadata.warnings,
+                *[
+                    warning
+                    for warning in failure.warnings
+                    if warning not in metadata.warnings
+                ],
+            ],
         )
 
     def input_pattern_failure(

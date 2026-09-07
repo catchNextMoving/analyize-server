@@ -30,6 +30,8 @@
 - PostgreSQL source OHLCV coverage 선택
 - coverage가 그 외에는 충분할 때 최근 DB tail을 이미지 구조로 보정
 - crypto source DB에 없는 차트를 위한 image-extracted fixed-window fallback
+- 계정 등급 요청 검증(기본 FREE), 외부 공급자 호출 제한, 설정에 따른 PAID 고급 해석, 응답 DTO와 옵션 hash를 유지하는 Redis 등급 고정
+- 로컬 지원 표현 검사 및 `account_tier_restricted` 경고, 명시 옵션과 실패 응답 경고 보존, 버전별 Redis 응답 재사용; Spring은 입력 경고를 최종 결과 표시까지 유지
 - 지원 interval: `5m`, `15m`, `30m`, `1h`, `4h`, `1d`, `3d`, `1w`
 - 지원 window size: `12`, `24`, `48`, `72`, `96`, `120`, `144`
 - candle당 네 값을 사용하는 feature version `chart-window-v1`
@@ -99,6 +101,8 @@ SEARCH_INTENT_RESOLVER_BACKEND=heuristic
 4. 이미지 전송이 허용되고 credential이 설정된 경우가 아니면 `hybrid` 또는 `openai` metadata extraction을 비활성 상태로 유지한다.
 
 ## 4. 남은 작업
+
+지원 표현을 확장하기 전에 대표 한국어·영어 요청으로 불필요한 로컬 의도 경고 발생률을 측정한다.
 
 1. 대표 live market data로 fixed-window feature table을 생성하고 검증한다.
 2. production 유사 dataset으로 응답 크기, latency, 후보 제외·보충 빈도, 검색 품질을 측정한다.

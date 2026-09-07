@@ -7,7 +7,7 @@ from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.clients.openai_client import OpenAIClient
-from app.domain.enums import CandleInterval, WarningCode
+from app.domain.enums import AccountTier, CandleInterval, WarningCode
 from app.domain.listings import normalize_product_form
 from app.external_io import ProviderError, ProviderInvalidResponse
 from app.features.chart_metadata import ChartMetadataExtractor, ExtractedChartMetadata
@@ -84,7 +84,11 @@ class OpenAIChartMetadataExtractor(ChartMetadataExtractor):
             image_bytes=image_bytes,
             image_filename=image_filename,
         )
-        if not image_bytes or not fallback.missing_fields:
+        if (
+            request.account_tier == AccountTier.FREE
+            or not image_bytes
+            or not fallback.missing_fields
+        ):
             return fallback
 
         started_at = perf_counter()

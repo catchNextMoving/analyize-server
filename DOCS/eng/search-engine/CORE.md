@@ -496,38 +496,23 @@ Spring API context
 -> create or supplement AnalysisSearchRequest.search_options
 ```
 
-Natural-language conditions are separated into two categories.
+The API supports structured hard filters and reranking weights. The local prompt resolver supports only a small explicit vocabulary; it does not implement arbitrary conditions merely because a related structured field exists.
+
+Examples under the FREE local resolver:
 
 ```text
-hard filters
-  Explicit conditions that can safely remove candidates.
-  Examples: only a specific market_type, exclude symbols, only the most recent 1 year, quote-volume floor, volume-spike floor.
-  These are applied through feature-table metadata columns or candidate-metadata SQL conditions.
+"BTCUSDT 1h 선물만 ETH 제외"
+-> supported metadata and market/exclusion hints
 
-reranking intent / weights
-  Preferences that should influence final ordering rather than remove candidates.
-  Examples: price shape is important, wick position is important, volume shape should be similar, volatility should be similar.
-  These are reflected through second-stage reranking score component weights.
-```
-
-Examples:
-
-```text
-"Find only windows where quote volume exploded"
--> hard filter: min_total_quote_volume or min_volume_spike_ratio
-
-"Find windows with a similar volume shape too"
+"거래량 모양도 비슷한 구간"
 -> increase rerank_weights.volume_pattern
 
 "Find windows that rose similarly with a volume spike at the end"
--> hard filter: min_volume_spike_ratio
--> reranking intent: increase price_shape + volume_pattern + volatility weights
-
 "Search only the last 1 year and exclude BTC"
--> hard filter: start_time_from, exclude_symbols
+-> account_tier_restricted warning; preserve requested search_options
 ```
 
-In the current MVP implementation, volume/quote-volume hard filters are supported as `min_avg_quote_volume`, `min_max_quote_volume`, `min_total_quote_volume`, and `min_volume_spike_ratio`. `volume_trend_slope` remains result metadata and a future refinement candidate. Temporal volume-shape similarity is handled by `volume_pattern` reranking.
+The structured API supports `min_avg_quote_volume`, `min_max_quote_volume`, `min_total_quote_volume`, and `min_volume_spike_ratio`. The local resolver does not infer these thresholds from qualitative phrases or execute arbitrary indicator, sequence, or return conditions. Uncovered text produces a warning while ordinary chart-shape search continues when required inputs are present. See `PIPELINE.md` for exact warning and option-preservation behavior. Temporal volume-shape similarity remains `volume_pattern` reranking.
 
 `FIXED_WINDOW` example:
 

@@ -49,7 +49,7 @@ def test_heuristic_resolver_extracts_short_interval_hint() -> None:
     assert resolved.metadata.interval == CandleInterval.FIFTEEN_MINUTES
 
 
-def test_heuristic_resolver_maps_qualitative_volume_spike_intent() -> None:
+def test_heuristic_resolver_warns_instead_of_guessing_volume_spike_condition() -> None:
     request = AnalysisSearchRequest.model_validate(
         {
             "request_id": "req-spike-intent",
@@ -67,9 +67,8 @@ def test_heuristic_resolver_maps_qualitative_volume_spike_intent() -> None:
 
     assert resolved.metadata.symbol == "BTCUSDT"
     assert resolved.metadata.interval == CandleInterval.ONE_HOUR
-    assert resolved.request.search_options.filters.min_volume_spike_ratio == 2.0
-    assert resolved.request.search_options.rerank_weights.price_shape == 0.4
-    assert resolved.request.search_options.rerank_weights.volume_pattern == 0.3
+    assert resolved.request.search_options == request.search_options
+    assert resolved.warnings[0].code == "account_tier_restricted"
 
 
 def test_intent_payload_merges_supported_filters_and_weights() -> None:
@@ -226,3 +225,123 @@ def test_intent_payload_cannot_bypass_top_k_validation() -> None:
                 "confidence": 0.9,
             },
         )
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "",
+        "   ",
+        "BTCUSDT 1h",
+        "BTC 1시간봉",
+        "ETHUSDT 15분봉",
+        "BTCUSDT 2024-01-01 ~ 2024-01-03 4h",
+        "이 차트와 비슷한 구간 찾아줘",
+        "비슷한차트찾아줘",
+        "Find historically similar chart windows.",
+        "Please find similar patterns.",
+        "BTC 1시간봉에서 선물만 보고 ETH는 제외, 거래량 모양도 비슷한 구간",
+        "BTCUSDT 1h ETHUSDT 제외",
+        "BTCUSDT 3일봉",
+    ],
+)
+def test_supported_local_prompts_have_no_unsupported_warning(prompt):
+    metadata = ExtractedChartMetadata(
+        symbol=None, interval=None, date_range=None, warnings=[]
+    )
+    request = AnalysisSearchRequest(request_id="supported-prompt", prompt_text=prompt)
+    result = HeuristicSearchIntentResolver().resolve(request, metadata)
+    assert result.warnings == []
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "RSI가 30 아래였다가 올라온 구간",
+        "BTCUSDT 1h에서 마지막에 거래량이 터지면서 비슷하게 오른 구간",
+        "ETH 4h RSI < 30 AND MACD 골든크로스",
+        "Find a double bottom followed by a 20% rally",
+        "앞으로 3일 안에 10% 오를 차트",
+        "뉴스 발표 이후 오른 경우만",
+        "거래량이 평균의 5배 이상",
+        "거래량은 무시하고 꼬리가 긴 구간",
+        "BTC 1h 말고 4h",
+        "BTCUSDT만",
+        "선물 제외",
+        "2024-02-31부터 2024-03-05까지",
+        "2024-04-01 ~ 2024-03-01",
+        "BTCUSDT 25m",
+        "BTCUSDT 11시간봉",
+        "거래량 모양과 RSI 30 이하",
+        "profit >= 10",
+        "새로운미지원조건을충족해줘",
+    ],
+)
+def test_unhandled_text_warns_and_never_guesses_filters_or_weights(prompt):
+    metadata = ExtractedChartMetadata(
+        symbol=None, interval=None, date_range=None, warnings=[]
+    )
+    request = AnalysisSearchRequest.model_validate(
+        {
+            "request_id": "unsupported-prompt",
+            "prompt_text": prompt,
+            "search_options": {
+                "search_profile": "fixed_window",
+                "filters": {"min_volume_spike_ratio": 3.5, "market_types": ["SPOT"]},
+            },
+        }
+    )
+    result = HeuristicSearchIntentResolver().resolve(request, metadata)
+    assert [warning.code for warning in result.warnings] == ["account_tier_restricted"]
+    assert result.warnings[0].message == (
+        "무료 계정에서는 복잡한 자연어 검색 조건을 이용할 수 없어 해당 조건은 검색에 반영되지 않았습니다."
+    )
+    assert result.request.search_options == request.search_options
+    assert (
+        result.request.search_options.model_fields_set
+        == request.search_options.model_fields_set
+    )
+    assert (
+        result.request.search_options.filters.model_fields_set
+        == request.search_options.filters.model_fields_set
+    )
+    assert prompt not in result.warnings[0].message
+
+
+@pytest.mark.parametrize("prompt", ["BTC 25m", "BTC 11시간봉", "BTC 24h"])
+def test_unsupported_interval_is_not_partially_parsed(prompt):
+    result = HeuristicSearchIntentResolver().resolve(
+        AnalysisSearchRequest(request_id="invalid-interval", prompt_text=prompt),
+        ExtractedChartMetadata(
+            symbol=None, interval=None, date_range=None, warnings=[]
+        ),
+    )
+    assert result.metadata.interval is None
+    assert result.warnings[0].code == "account_tier_restricted"
+
+
+def test_existing_supported_quote_symbol_exclusion_is_not_duplicated():
+    result = HeuristicSearchIntentResolver().resolve(
+        AnalysisSearchRequest(
+            request_id="exclude", prompt_text="BTCUSDT 1h ETHUSDT 제외"
+        ),
+        ExtractedChartMetadata(
+            symbol=None, interval=None, date_range=None, warnings=[]
+        ),
+    )
+    assert result.request.search_options.filters.exclude_symbols == ["ETHUSDT"]
+
+
+def test_malformed_prompt_date_is_not_a_metadata_runtime_failure():
+    from app.features.chart_metadata import ChartMetadataExtractor
+
+    request = AnalysisSearchRequest(
+        request_id="invalid-date",
+        prompt_text="BTCUSDT 1h 2024-02-31 ~ 2024-03-05",
+    )
+    metadata = ChartMetadataExtractor().extract(request)
+    assert metadata.date_range is None
+    assert (
+        HeuristicSearchIntentResolver().resolve(request, metadata).warnings[0].code
+        == "account_tier_restricted"
+    )

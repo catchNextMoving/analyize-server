@@ -333,10 +333,11 @@ def _validate_scope_requirements(
         search_options=request.search_options,
         missing_fields=missing_fields,
         warnings=[
+            *metadata.warnings,
             _warning(
                 WarningCode.MISSING_CHART_METADATA,
                 "required search scope metadata is missing",
-            )
+            ),
         ],
     )
 

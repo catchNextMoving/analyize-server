@@ -102,7 +102,9 @@ def test_openai_extractor_ignores_low_confidence_required_fields() -> None:
         model="test",
         confidence_threshold=0.65,
     ).extract(
-        AnalysisSearchRequest.model_validate({"request_id": "req-low-confidence"}),
+        AnalysisSearchRequest.model_validate(
+            {"account_tier": "PAID", "request_id": "req-low-confidence"}
+        ),
         image_bytes=b"image",
     )
 
@@ -130,7 +132,9 @@ def test_openai_extractor_ignores_uncertain_required_fields_and_warns_partial_da
             }
 
     metadata = FakeOpenAIExtractor(api_key="test", model="test").extract(
-        AnalysisSearchRequest.model_validate({"request_id": "req-uncertain"}),
+        AnalysisSearchRequest.model_validate(
+            {"account_tier": "PAID", "request_id": "req-uncertain"}
+        ),
         image_bytes=b"image",
     )
 
@@ -159,7 +163,9 @@ def test_openai_extractor_rejects_date_range_when_visible_edges_are_uncertain() 
             }
 
     metadata = FakeOpenAIExtractor(api_key="test", model="test").extract(
-        AnalysisSearchRequest.model_validate({"request_id": "req-inferred-date"}),
+        AnalysisSearchRequest.model_validate(
+            {"account_tier": "PAID", "request_id": "req-inferred-date"}
+        ),
         image_bytes=b"image",
     )
 
@@ -192,7 +198,7 @@ def test_openai_extractor_allows_confident_inferred_date_range_from_visible_tick
 
     metadata = FakeOpenAIExtractor(api_key="test", model="test").extract(
         AnalysisSearchRequest.model_validate(
-            {"request_id": "req-confident-inferred-date"}
+            {"account_tier": "PAID", "request_id": "req-confident-inferred-date"}
         ),
         image_bytes=b"image",
     )

@@ -106,7 +106,7 @@ def test_metadata_provider_timeout_falls_back_but_programming_error_propagates()
             raise RuntimeError("programming bug")
 
     request = AnalysisSearchRequest.model_validate(
-        {"request_id": "req-openai-metadata"}
+        {"account_tier": "PAID", "request_id": "req-openai-metadata"}
     )
     fallback = TimeoutExtractor(api_key="test", model="test").extract(
         request,
@@ -131,7 +131,11 @@ def test_intent_provider_timeout_falls_back_but_programming_error_propagates() -
             raise RuntimeError("programming bug")
 
     request = AnalysisSearchRequest.model_validate(
-        {"request_id": "req-openai-intent", "prompt_text": "find a similar chart"}
+        {
+            "account_tier": "PAID",
+            "request_id": "req-openai-intent",
+            "prompt_text": "find a similar chart",
+        }
     )
     metadata = ExtractedChartMetadata(
         symbol=None, interval=None, date_range=None, warnings=[]

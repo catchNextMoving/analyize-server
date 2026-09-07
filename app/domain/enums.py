@@ -1,6 +1,11 @@
 from enum import StrEnum
 
 
+class AccountTier(StrEnum):
+    FREE = "FREE"
+    PAID = "PAID"
+
+
 class SearchStatus(StrEnum):
     OK = "ok"
     NEEDS_CLARIFICATION = "needs_clarification"
@@ -114,3 +119,4 @@ class WarningCode(StrEnum):
     SEARCH_INTENT_INTERPRETATION_FAILED = "search_intent_interpretation_failed"
     LOW_SEARCH_INTENT_CONFIDENCE = "low_search_intent_confidence"
     UNSUPPORTED_SEARCH_INTENT = "unsupported_search_intent"
+    ACCOUNT_TIER_RESTRICTED = "account_tier_restricted"

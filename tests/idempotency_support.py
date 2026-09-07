@@ -1,10 +1,13 @@
 from uuid import uuid4
 
-from app.core.idempotency import ClaimDecision, IdempotencyClaim
+from app.core.idempotency import AccountTierCheck, ClaimDecision, IdempotencyClaim
 
 
 class PassthroughIdempotencyStore:
     """Minimal store for API tests that do not exercise Redis behavior."""
+
+    def check_account_tier(self, request_id, account_tier, *, initialize):
+        return AccountTierCheck.MATCH
 
     def claim(
         self,

@@ -497,38 +497,23 @@ Spring API context
 -> AnalysisSearchRequest.search_options 생성 또는 보완
 ```
 
-자연어에서 나온 조건은 크게 두 종류로 분리한다.
+API는 구조화된 hard filter와 reranking 가중치를 지원한다. 로컬 prompt resolver는 제한된 명시적 표현만 지원하며, 관련 필드가 존재한다고 해서 임의의 자연어 조건까지 구현하는 것은 아니다.
+
+FREE 로컬 resolver의 처리 예:
 
 ```text
-hard filters
-  후보군에서 제외해도 되는 명시 조건이다.
-  예: 특정 market_type만, 특정 symbol 제외, 최근 1년만, 거래대금 하한, volume spike 하한.
-  feature table metadata column 또는 candidate metadata SQL 조건으로 처리한다.
+"BTCUSDT 1h 선물만 ETH 제외"
+-> 지원하는 metadata 및 시장·심볼 제외 힌트
 
-reranking intent / weights
-  후보를 버리기보다 최종 순위에 더 강하게 반영할 의도다.
-  예: 가격 개형이 중요함, 꼬리 위치가 중요함, 거래량 모양이 비슷해야 함, 변동성이 비슷해야 함.
-  2차 reranking의 score component weight로 반영한다.
-```
-
-예를 들어 자연어 요청은 아래처럼 해석한다.
-
-```text
-"거래대금이 크게 터진 구간만 찾아줘"
--> hard filter: min_total_quote_volume 또는 min_volume_spike_ratio
-
-"거래량 모양까지 비슷한 구간을 찾아줘"
+"거래량 모양도 비슷한 구간"
 -> rerank_weights.volume_pattern 증가
 
 "마지막에 거래량이 터지면서 비슷하게 오른 구간"
--> hard filter: min_volume_spike_ratio
--> reranking intent: price_shape + volume_pattern + volatility 가중치 증가
-
-"최근 1년 안에서 BTC는 제외하고 찾아줘"
--> hard filter: start_time_from, exclude_symbols
+"최근 1년만 검색하고 BTC 제외"
+-> account_tier_restricted 경고; 요청 search_options 유지
 ```
 
-MVP 현재 구현에서는 거래량/거래대금 hard filter를 `min_avg_quote_volume`, `min_max_quote_volume`, `min_total_quote_volume`, `min_volume_spike_ratio`로 지원한다. `volume_trend_slope`는 결과 metadata와 향후 고도화 후보로 유지한다. 반면 거래량의 시간적 모양 유사도는 `volume_pattern` reranking으로 처리한다.
+구조화된 API는 `min_avg_quote_volume`, `min_max_quote_volume`, `min_total_quote_volume`, `min_volume_spike_ratio`를 지원한다. 로컬 resolver는 정성적 문구로 임계값을 추측하거나 임의의 지표·순서·수익률 조건을 실행하지 않는다. 처리하지 못한 문구는 경고로 알리고, 필수 입력이 있으면 일반 차트 모양 검색을 계속한다. 경고 및 옵션 유지의 정확한 동작은 `PIPELINE_ko.md`를 따른다. 거래량의 시간적 모양 유사도는 기존 `volume_pattern` reranking으로 처리한다.
 
 `FIXED_WINDOW` 예시:
 

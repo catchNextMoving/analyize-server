@@ -102,6 +102,10 @@ class SearchRequestResolver:
 
         validation_response = _validate_search_request(request, metadata)
         if validation_response is not None:
+            validation_response.warnings = [
+                *metadata.warnings,
+                *validation_response.warnings,
+            ]
             return validation_response
 
         market_symbol = None

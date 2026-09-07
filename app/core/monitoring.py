@@ -311,5 +311,7 @@ def record_progressive_error(code: str) -> None:
         "FEATURE_VERSION_MISMATCH",
         "CONTEXT_SCHEMA_VERSION_MISMATCH",
         "SEARCH_OPTIONS_MISMATCH",
+        "ACCOUNT_TIER_MISMATCH",
+        "ACCOUNT_TIER_CONTEXT_MISSING",
     }
     monitoring.progressive_errors.labels(code if code in known_codes else "OTHER").inc()
