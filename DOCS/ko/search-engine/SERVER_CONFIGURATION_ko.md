@@ -95,3 +95,8 @@ OpenAI provider가 활성화되면 애플리케이션 lifespan 동안 SDK client
 | Progressive 멱등성 | 2절의 검색 전용 Redis 변수 |
 
 JDBC 형식 URL은 `jdbc:` prefix를 제거해 정규화한다. `auto`는 database URL이 있으면 PostgreSQL을 사용하고, deployment가 아닌 환경에서 URL이 없으면 memory를 사용한다. Staging과 production은 database URL 없는 `auto`를 startup에서 거절한다.
+
+
+## 계정 정책
+
+Backend 설정은 사용 가능한 구현을 정하며 계정 권한을 대신하지 않는다. OpenAI backend가 설정되어 있어도 FREE 요청은 로컬에서만 처리한다. PAID는 설정된 공급자를 사용할 수 있고, 로컬 전용 설정도 계속 유효하다. 운영에서 외부 호출을 명시적으로 활성화하기 전까지 기존 로컬 전용 설정을 유지한다. Progressive Redis는 완료 TTL과 진행 중 TTL의 합 동안 접수 등급을 추가 보관하며 기록이 없으면 새 입력 단계가 필요하다.

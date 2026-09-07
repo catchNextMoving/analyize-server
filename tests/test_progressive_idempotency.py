@@ -4,12 +4,14 @@ import multiprocessing
 import os
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from threading import Event, Lock
+from threading import Event
 
 import pytest
 from fastapi.testclient import TestClient
 from idempotency_support import install_passthrough_idempotency
 from image_support import CANDLE_PNG
+from redis_idempotency_support import FakeRedisClient
+from redis_idempotency_support import make_idempotency_store as _store
 
 import app.main as main
 from app.core.canonical import canonical_json_hash
@@ -25,12 +27,7 @@ from app.core.idempotency import (
 from app.domain.enums import SearchStatus
 from app.domain.models import CONTEXT_SCHEMA_VERSION, FEATURE_VERSION
 from app.main import create_app
-from app.repositories.idempotency import (
-    CLAIM_SCRIPT,
-    COMPLETE_SCRIPT,
-    RELEASE_SCRIPT,
-    RedisIdempotencyStore,
-)
+from app.repositories.idempotency import RedisIdempotencyStore
 from app.repositories.redis import RedisClient
 from app.schemas.analysis import (
     EffectiveSearchOptionRequest,
@@ -53,78 +50,13 @@ def test_progressive_response_json_rejects_invalid_cached_contract() -> None:
         )
 
 
-class FakeRedisClient:
-    def __init__(self) -> None:
-        self.values: dict[str, str] = {}
-        self.lock = Lock()
-        self.fail_claim = False
-        self.fail_complete = False
-
-    def eval(self, script: str, _key_count: int, key: str, *args: str):
-        with self.lock:
-            if script == CLAIM_SCRIPT:
-                if self.fail_claim:
-                    raise ConnectionError("Redis unavailable")
-                payload_hash, record_json, _ttl = args
-                raw = self.values.get(key)
-                if raw is None:
-                    self.values[key] = record_json
-                    return ["ACQUIRED"]
-                record = json.loads(raw)
-                if record["payload_hash"] != payload_hash:
-                    return ["KEY_REUSED"]
-                if record["status"] == "COMPLETED":
-                    return ["COMPLETED", record["response_json"]]
-                return ["IN_PROGRESS"]
-            if script == COMPLETE_SCRIPT:
-                if self.fail_complete:
-                    raise ConnectionError("Redis write failed")
-                token, completed_at, response_json, _ttl = args
-                record = json.loads(self.values[key])
-                if record["execution_token"] != token:
-                    return "TOKEN_MISMATCH"
-                record.update(
-                    status="COMPLETED",
-                    completed_at=completed_at,
-                    response_json=response_json,
-                )
-                self.values[key] = json.dumps(record)
-                return "COMPLETED"
-            if script == RELEASE_SCRIPT:
-                token = args[0]
-                raw = self.values.get(key)
-                if raw is None:
-                    return "MISSING"
-                record = json.loads(raw)
-                if (
-                    record["status"] == "IN_PROGRESS"
-                    and record["execution_token"] == token
-                ):
-                    del self.values[key]
-                    return "RELEASED"
-                return "NOT_OWNER"
-            raise AssertionError("unexpected Redis script")
-
-    def close(self) -> None:
-        pass
-
-
-def _store(client: FakeRedisClient | None = None) -> RedisIdempotencyStore:
-    return RedisIdempotencyStore(
-        client or FakeRedisClient(),
-        key_prefix="test:chart-search:idempotency",
-        in_progress_ttl_seconds=60,
-        completed_ttl_seconds=3600,
-    )
-
-
 def test_redis_key_includes_image_analysis_execution_version() -> None:
     redis_key = _store().redis_key(
         "chart-search:req-versioned:input-pattern",
         "input-pattern",
     )
 
-    assert ":image-analysis-v3:" in redis_key
+    assert ":account-policy-v1:" in redis_key
 
 
 def test_two_coordinators_share_completed_response_and_execute_once() -> None:
@@ -616,6 +548,9 @@ def test_results_endpoint_reuses_completed_search_response(monkeypatch) -> None:
         },
         "search_options": serialized_options,
     }
+    app.state.search_idempotency_store.check_account_tier(
+        "req-results-idempotent", "FREE", initialize=True
+    )
     headers = {"Idempotency-Key": "chart-search:req-results-idempotent:results"}
 
     first = client.post("/api/v1/searches/results", headers=headers, json=payload)
@@ -828,7 +763,7 @@ def test_previous_execution_cache_cannot_bypass_image_validation(monkeypatch):
     current_key = _store(redis_client).redis_key(
         "chart-search:old-cache:input-pattern", "input-pattern"
     )
-    previous_key = current_key.replace(":image-analysis-v3:", ":image-analysis-v2:")
+    previous_key = current_key.replace(":account-policy-v1:", ":image-analysis-v2:")
     assert previous_key != current_key
     old_record = json.dumps(
         {
@@ -964,6 +899,148 @@ def test_real_redis_replacement_response_reuse_and_new_image(monkeypatch):
         assert replacement.json()["status"] == "ok"
         assert replacement.json()["search_context"] is not None
     finally:
-        redis_client.raw_client.delete(*keys)
+        redis_client.raw_client.delete(
+            *keys, *(store.account_tier_key(rid) for rid in request_ids)
+        )
+        redis_client.close()
+        client.close()
+
+
+def test_unsupported_intent_warning_is_cached_and_prompt_change_requires_new_key(
+    monkeypatch,
+):
+    from unittest.mock import Mock
+
+    from app.services.analysis_service import AnalysisService
+
+    service = AnalysisService()
+    resolver = service.request_resolver.search_intent_resolver
+    resolver.resolve = Mock(wraps=resolver.resolve)
+    client = _idempotent_client(monkeypatch, service)
+    first = _input_pattern_call(
+        client, prompt="RSI가 30 이하이고 마지막에 거래량이 터지는 조건"
+    )
+    retry = _input_pattern_call(
+        client, prompt="RSI가 30 이하이고 마지막에 거래량이 터지는 조건"
+    )
+    changed = _input_pattern_call(client, prompt="RSI가 50 이하인 조건")
+    new_request = _input_pattern_call(
+        client, request_id="new-intent", prompt="RSI가 50 이하인 조건"
+    )
+    assert first.status_code == retry.status_code == new_request.status_code == 200
+    assert first.content == retry.content
+    assert first.json()["status"] == new_request.json()["status"] == "ok"
+    assert (
+        sum(
+            warning["code"] == "account_tier_restricted"
+            for warning in first.json()["warnings"]
+        )
+        == 1
+    )
+    assert changed.status_code == 409
+    assert changed.json()["error"]["code"] == "IDEMPOTENCY_KEY_REUSED"
+    assert resolver.resolve.call_count == 2
+
+
+def test_previous_intent_cache_cannot_hide_unsupported_warning(monkeypatch):
+    from app.core.canonical import canonical_payload_hash
+    from app.schemas.analysis import AnalysisSearchRequest
+    from app.services.analysis_service import AnalysisService
+
+    redis_client = FakeRedisClient()
+    request = AnalysisSearchRequest.model_validate(
+        {
+            "request_id": "old-intent-cache",
+            "prompt_text": "RSI가 30 이하인 구간",
+            "search_options": {"search_profile": "fixed_window", "top_k": 10},
+        }
+    )
+    payload_hash, _ = canonical_payload_hash(
+        request.model_dump(mode="json", by_alias=True), image_bytes=CANDLE_PNG
+    )
+    key = _store(redis_client).redis_key(
+        "chart-search:old-intent-cache:input-pattern", "input-pattern"
+    )
+    previous_key = key.replace(":account-policy-v1:", ":image-analysis-v3:")
+    assert previous_key != key
+    old_record = json.dumps(
+        {
+            "status": "COMPLETED",
+            "payload_hash": payload_hash,
+            "response_json": '{"status":"ok","request_id":"old-intent-cache"}',
+        }
+    )
+    redis_client.values[previous_key] = old_record
+    client = _idempotent_client(monkeypatch, AnalysisService(), redis_client)
+    response = _input_pattern_call(client, "old-intent-cache", request.prompt_text)
+    assert response.status_code == 200
+    assert response.json()["status"] == "ok"
+    assert any(
+        warning["code"] == "account_tier_restricted"
+        for warning in response.json()["warnings"]
+    )
+    assert redis_client.values[previous_key] == old_record
+    cached_response = json.loads(json.loads(redis_client.values[key])["response_json"])
+    assert cached_response == response.json()
+
+
+@pytest.mark.integration
+def test_real_redis_unsupported_intent_warning_reuse(monkeypatch):
+    from uuid import uuid4
+
+    from app.services.analysis_service import AnalysisService
+
+    host = os.getenv("SEARCH_IDEMPOTENCY_REDIS_TEST_HOST")
+    if not host:
+        pytest.skip("requires isolated live Redis")
+    redis_client = RedisClient(
+        Settings(
+            search_idempotency_redis_host=host,
+            search_idempotency_redis_port=int(
+                os.getenv("SEARCH_IDEMPOTENCY_REDIS_TEST_PORT", "6380")
+            ),
+            search_idempotency_redis_password=os.getenv(
+                "SEARCH_IDEMPOTENCY_REDIS_TEST_PASSWORD"
+            ),
+            search_idempotency_redis_database=int(
+                os.getenv("SEARCH_IDEMPOTENCY_REDIS_TEST_DATABASE", "0")
+            ),
+        )
+    )
+    request_ids = [f"intent-test-{uuid4().hex}" for _ in range(2)]
+    store = _store(redis_client)
+    keys = [
+        store.redis_key(f"chart-search:{request_id}:input-pattern", "input-pattern")
+        for request_id in request_ids
+    ]
+    client = _idempotent_client(monkeypatch, AnalysisService(), redis_client)
+    try:
+        first = _input_pattern_call(client, request_ids[0], "RSI가 30 이하")
+        retry = _input_pattern_call(client, request_ids[0], "RSI가 30 이하")
+        assert first.status_code == retry.status_code == 200
+        assert first.content == retry.content
+        assert first.json()["status"] == "ok"
+        assert any(
+            warning["code"] == "account_tier_restricted"
+            for warning in first.json()["warnings"]
+        )
+        record = json.loads(redis_client.raw_client.get(keys[0]))
+        assert record["status"] == "COMPLETED"
+        assert json.loads(record["response_json"]) == first.json()
+        assert 0 < redis_client.raw_client.ttl(keys[0]) <= 3600
+        changed = _input_pattern_call(client, request_ids[0], "RSI가 50 이하")
+        assert changed.status_code == 409
+        assert changed.json()["error"]["code"] == "IDEMPOTENCY_KEY_REUSED"
+        new_request = _input_pattern_call(client, request_ids[1], "RSI가 50 이하")
+        assert new_request.status_code == 200
+        assert new_request.json()["status"] == "ok"
+        assert any(
+            warning["code"] == "account_tier_restricted"
+            for warning in new_request.json()["warnings"]
+        )
+    finally:
+        redis_client.raw_client.delete(
+            *keys, *(store.account_tier_key(rid) for rid in request_ids)
+        )
         redis_client.close()
         client.close()

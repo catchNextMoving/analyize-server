@@ -30,6 +30,8 @@ The Korean pair document is `DOCS/ko/search-engine/IMPLEMENTATION_PLAN_ko.md`.
 - PostgreSQL source OHLCV coverage selection
 - Recent DB-tail patching from image structure when coverage is otherwise usable
 - Image-extracted fixed-window fallback for charts that are absent from the crypto source database
+- Account-tier request validation (default FREE), provider gates, PAID advanced interpretation when configured, and Redis tier binding without changing response DTOs or effective-options hashing
+- Local expression coverage with `account_tier_restricted` warnings, preservation of explicit options, failure-response warnings and versioned Redis response reuse; Spring retains input warnings through final presentation
 - Supported intervals: `5m`, `15m`, `30m`, `1h`, `4h`, `1d`, `3d`, `1w`
 - Supported window sizes: `12`, `24`, `48`, `72`, `96`, `120`, `144`
 - Feature version `chart-window-v1` with four values per candle
@@ -99,6 +101,8 @@ Production activation requirements:
 4. Keep `hybrid` or `openai` metadata extraction disabled unless image transfer is allowed and credentials are configured.
 
 ## 4. Remaining Work
+
+Measure unnecessary local-intent warnings against representative Korean/English requests before expanding supported expressions.
 
 1. Generate and verify fixed-window feature tables against representative live market data.
 2. Measure response size, latency, candidate exclusion/backfill frequency, and search quality with production-like datasets.

@@ -300,7 +300,7 @@ Progressive UX에서는 `/input-pattern`, `/results` 단계별 endpoint 사용�
 
 ## 7. Idempotency 및 오류 계약
 
-두 progressive endpoint는 같은 `request_id`의 기술적 재호출에 대해 `Idempotency-Key`를 사용한다. 물리 Redis key는 key prefix, stage, 현재 feature/context version, 검색 실행 version(`image-analysis-v3`), `Idempotency-Key`의 SHA-256으로 구성한다. 이전 분석 pipeline의 완료 응답을 재사용하면 안 되는 변경에서는 검색 실행 version을 올린다. 또한 canonical payload hash와 `/input-pattern` 이미지 bytes hash는 Redis value에 저장해 비교한다. payload hash를 물리 key에 넣지 않으므로 같은 key의 다른 payload를 `IDEMPOTENCY_KEY_REUSED`로 판정할 수 있다.
+두 progressive endpoint는 같은 `request_id`의 기술적 재호출에 대해 `Idempotency-Key`를 사용한다. 물리 Redis key는 key prefix, stage, 현재 feature/context version, 검색 실행 version(`account-policy-v1`), `Idempotency-Key`의 SHA-256으로 구성한다. 이전 분석 pipeline의 완료 응답을 재사용하면 안 되는 변경에서는 검색 실행 version을 올린다. 또한 canonical payload hash와 `/input-pattern` 이미지 bytes hash는 Redis value에 저장해 비교한다. payload hash를 물리 key에 넣지 않으므로 같은 key의 다른 payload를 `IDEMPOTENCY_KEY_REUSED`로 판정할 수 있다.
 
 - 최초 요청은 OpenAI/검색 연산 전에 원자적 Lua script로 `IN_PROGRESS` 실행권을 획득한다.
 - 같은 key와 payload가 실행 중이면 HTTP 409 `REQUEST_IN_PROGRESS`와 `Retry-After: 5`를 반환한다.
@@ -335,3 +335,13 @@ Progressive V2 checkpoint 필드와 HTTP 409 version/options 오류 계약은 �
 두 progressive endpoint는 stage별 `Idempotency-Key`를 항상 필수로 요구한다. Header가 없거나 일치하지 않으면 OpenAI 호출 또는 주요 검색 작업 전에 거절하며, 수락된 모든 요청은 Redis 멱등성을 사용한다.
 
 기존 통합 endpoint `/api/v1/searches`는 이 멱등성 header 계약 대상이 아니다.
+
+Spring은 입력 단계의 `account_tier_restricted` 경고를 checkpoint와 함께 저장하고 최종 결과 표시에서도 유지한다. 이 경고만으로 `/results` 호출을 중단하지 않는다. 해당 endpoint는 원문을 받지 않아 입력 경고를 재생성하지 않는다. prompt를 변경하면 새 논리 요청 ID가 필요하다. 자세한 계약은 `backend-integration_ko.md`를 따른다.
+
+### Progressive 등급 고정
+
+각 progressive 단계의 실행이나 캐시 응답 재사용 전에 검색 전용 Redis에서 `request_id`와 접수 등급을 원자적으로 고정·검사한다. 초기 기록은 `/input-pattern`만 만들 수 있다. 프로세스와 단계 사이에서 공유하며 prompt나 옵션 변경으로 승급할 수 없다. 요청 payload hash는 정규화된 최상위 등급을 포함하므로 누락과 명시적 FREE는 동일하다.
+
+등급 불일치는 공급자 호출·검색·캐시 재사용 전에 HTTP 409 `ACCOUNT_TIER_MISMATCH`를 반환한다. `/results`에서 기록이 없거나 만료되면 HTTP 409 `ACCOUNT_TIER_CONTEXT_MISSING`, 기록 손상이나 Redis 장애는 HTTP 503 `IDEMPOTENCY_STORE_UNAVAILABLE`을 반환한다. 결과 요청의 값으로 누락된 기록을 다시 만들지 않는다. 기록이 없으면 새 논리 요청으로 입력 단계를 다시 시작한다. prompt 수정이나 접수 등급 변경도 새 요청 ID를 사용한다.
+
+기록 TTL은 완료 응답 TTL과 진행 중 TTL의 합이며 동일 등급 검사 시 갱신한다. 사용자·계정·결제 상태는 저장하지 않는다. 계산용 checkpoint는 자체 완결성을 유지하고, 권한 일관성 확인에는 이 Redis 기록이 추가로 필요하다. 실행 버전 `account-policy-v1`로 이전 응답 캐시를 격리한다. Spring이 필드를 보내기 전에 검색서버의 수신 지원을 배포한다. 전환 시 진행 중 검색을 마치고, 등급 기록이 없는 이전 checkpoint는 새 입력 단계 요청으로 다시 만든다.

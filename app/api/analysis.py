@@ -94,6 +94,8 @@ async def create_input_pattern(
     try:
         response_json = await _search_task_runner(http_request).run(
             executor.execute,
+            request_id=parsed_request.request_id,
+            account_tier=parsed_request.account_tier,
             idempotency_key=idempotency_key,
             stage="input-pattern",
             payload_hash=payload_hash,
@@ -158,6 +160,8 @@ async def create_search_results(
     try:
         response_json = await _search_task_runner(http_request).run(
             executor.execute,
+            request_id=request.request_id,
+            account_tier=request.account_tier,
             idempotency_key=idempotency_key,
             stage="results",
             payload_hash=payload_hash,

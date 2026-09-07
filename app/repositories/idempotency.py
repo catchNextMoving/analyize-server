@@ -7,6 +7,7 @@ from uuid import uuid4
 from app.core.canonical import canonical_json
 from app.core.deadline import current_request_id
 from app.core.idempotency import (
+    AccountTierCheck,
     ClaimDecision,
     IdempotencyClaim,
     IdempotencyCompletionLost,
@@ -14,7 +15,7 @@ from app.core.idempotency import (
 )
 from app.domain.models import CONTEXT_SCHEMA_VERSION, FEATURE_VERSION
 
-_IDEMPOTENCY_EXECUTION_VERSION = "image-analysis-v3"
+_IDEMPOTENCY_EXECUTION_VERSION = "account-policy-v1"
 
 
 logger = logging.getLogger(__name__)
@@ -81,6 +82,20 @@ return 'NOT_OWNER'
 """
 
 
+ACCOUNT_TIER_SCRIPT = """
+local tier = redis.call('GET', KEYS[1])
+if not tier then
+    if ARGV[2] ~= '1' then return 'MISSING' end
+    redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[3])
+    return 'MATCH'
+end
+if tier ~= 'FREE' and tier ~= 'PAID' then return 'INVALID' end
+if tier ~= ARGV[1] then return 'MISMATCH' end
+redis.call('EXPIRE', KEYS[1], ARGV[3])
+return 'MATCH'
+"""
+
+
 class RedisIdempotencyStore:
     def __init__(
         self,
@@ -94,6 +109,30 @@ class RedisIdempotencyStore:
         self.key_prefix = key_prefix.rstrip(":")
         self.in_progress_ttl_seconds = in_progress_ttl_seconds
         self.completed_ttl_seconds = completed_ttl_seconds
+
+    def account_tier_key(self, request_id: str) -> str:
+        # Shared across stages/processes; no account data or raw IDs in the key.
+        digest = sha256(request_id.encode("utf-8")).hexdigest()
+        return (
+            f"{self.key_prefix}:account-tier:{_IDEMPOTENCY_EXECUTION_VERSION}:{digest}"
+        )
+
+    def check_account_tier(
+        self, request_id: str, account_tier: str, *, initialize: bool
+    ) -> AccountTierCheck:
+        result = _text(
+            self._eval(
+                ACCOUNT_TIER_SCRIPT,
+                self.account_tier_key(request_id),
+                account_tier,
+                "1" if initialize else "0",
+                str(self.completed_ttl_seconds + self.in_progress_ttl_seconds),
+            )
+        )
+        try:
+            return AccountTierCheck(result)
+        except ValueError as exc:
+            raise IdempotencyStoreUnavailable("invalid account tier binding") from exc
 
     def claim(
         self,

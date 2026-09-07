@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import ValidationError
 
 from app.clients.openai_client import OpenAIClient
-from app.domain.enums import WarningCode
+from app.domain.enums import AccountTier, WarningCode
 from app.external_io import ProviderError, ProviderInvalidResponse
 from app.features.chart_metadata import ExtractedChartMetadata
 from app.features.search_intent import (
@@ -39,13 +39,12 @@ date ranges, quote-volume floors, and volume-spike floors.
 Use rerank_weights for similarity preferences such as price shape, candle shape,
 wick position, volume pattern, and volatility.
 
-Qualitative defaults:
-- "volume spike", "거래량이 터진", "거래량 터짐" -> set min_volume_spike_ratio to 2.0 unless a numeric ratio is stated
-- "similar volume shape", "거래량 모양도 비슷" -> set volume_pattern to at least 0.3
-- "similar rise", "비슷하게 오른", "가격 흐름" -> set price_shape to at least 0.4
-- "last/end volume spike" cannot be hard-filtered by exact position in the MVP schema.
-  Still apply the approximate volume-spike filter and volume_pattern reranking, and
-  put only the unsupported positional part in unsupported_conditions.
+Apply only conditions that the execution schema can actually express.
+Do not invent numerical thresholds for qualitative phrases or approximate a
+positional, indicator, or sequence condition with an unrelated filter.
+Report unrepresentable conditions in unsupported_conditions.
+Shape-emphasis preferences may adjust the corresponding rerank_weights.
+Account permissions are enforced by the server, never by this prompt or output.
 
 Supported MVP values:
 - search_profile: fixed_window
@@ -86,7 +85,7 @@ class OpenAISearchIntentResolver(SearchIntentResolver):
         metadata: ExtractedChartMetadata,
     ) -> SearchIntentResolution:
         fallback = self.fallback_resolver.resolve(request, metadata)
-        if not request.prompt_text:
+        if request.account_tier == AccountTier.FREE or not request.prompt_text:
             return fallback
         started_at = perf_counter()
         try:
@@ -116,10 +115,9 @@ class OpenAISearchIntentResolver(SearchIntentResolver):
                 request=fallback.request,
                 metadata=fallback.metadata,
                 warnings=[
-                    *fallback.warnings,
                     WarningMessage(
                         code=WarningCode.SEARCH_INTENT_INTERPRETATION_FAILED,
-                        message="OpenAI search intent interpretation failed",
+                        message="고급 자연어 조건을 해석하지 못해 해당 조건은 검색에 반영되지 않았습니다.",
                     ),
                 ],
             )
@@ -127,7 +125,7 @@ class OpenAISearchIntentResolver(SearchIntentResolver):
         return SearchIntentResolution(
             request=resolved.request,
             metadata=resolved.metadata,
-            warnings=[*fallback.warnings, *resolved.warnings],
+            warnings=resolved.warnings,
         )
 
     def _request_intent(
