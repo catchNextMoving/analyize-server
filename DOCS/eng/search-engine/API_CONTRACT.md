@@ -436,6 +436,8 @@ image_fallback
 ## 7. Warning Codes Spring Should Handle
 
 ```text
+image_replacement_required
+image_validation_failed
 low_image_quality
 missing_chart_metadata
 metadata_extraction_failed
@@ -443,6 +445,7 @@ search_intent_interpretation_failed
 low_metadata_confidence
 low_search_intent_confidence
 unsupported_search_intent
+account_tier_restricted
 unsupported_symbol
 partial_date_range
 invalid_search_option
@@ -522,3 +525,42 @@ Optional `GET /metrics` is outside the versioned search API. `MONITORING_ENABLED
 credentials are required; disabled returns 404 and missing/invalid credentials return 401. It returns Prometheus
 text exposition, is not listed in OpenAPI, and does not change search payloads or existing health endpoints.
 Operational access, web-process topology limits and scrape/log contracts are defined in [monitoring configuration](../monitoring/CONFIGURATION.md) and [main-server integration](../monitoring/MAIN_SERVER_INTEGRATION.md).
+
+## Local chart image admission
+
+Every supplied image is checked locally before metadata/intent resolution or market DB access in both `/searches` and `/searches/input-pattern`. Complete request fields or a chart-looking filename cannot bypass this check. JSON requests with no image retain their existing metadata-based flow. Progressive execution ownership is acquired before validation; completed rejection responses use the existing idempotency cache. No external AI call is made by the validator.
+
+These are HTTP 200 domain responses, not multipart-format or infrastructure HTTP errors:
+
+| Condition | status | warnings[].code | Client action |
+| --- | --- | --- | --- |
+| Insufficient local candle evidence, including uniform, non-chart or ambiguous images | needs_clarification | image_replacement_required | Show “차트정보를 인식할 수 없습니다. 다른 이미지를 첨부해 주세요.” |
+| Image bytes cannot be decoded | needs_clarification | image_candle_extraction_failed | Request a readable replacement image |
+| Local validation dependency/runtime failure | failed | image_validation_failed | Offer retry; do not label the user's image as invalid |
+| Candlesticks confirmed, but subsequent image feature extraction fails/is low quality | needs_clarification | image_candle_extraction_failed / low_image_quality | Explain that chart features could not be read; request a clearer image |
+
+Image replacement responses contain `missing_fields=["image"]`; validation runtime failures have no missing fields. Rejections have no input pattern, checkpoint or results and stop before OCR, intent resolution, DB lookup and ranking. A confirmed image may still use authoritative DB candles when metadata is sufficient; identity validation does not demand that image features be usable when they are not needed.
+
+The local structural detector checks repeated bodies with centered wicks, or dense narrow two-color candle evidence in a detected plot. All images without sufficient candle evidence use the same replacement response; there is no separate “not a chart” versus “uncertain” classification. Color themes, compression, overlays and extremely narrow candles can also require a replacement. Synthetic tests and the local chart corpus do not establish production-wide accuracy. OpenCV is required for image admission; processing is bounded by a 2400-pixel longest edge and a candidate limit. Validation elapsed time is recorded under `image_validation`.
+
+Spring should preserve `status`, `missing_fields` and warning codes for the frontend and stop the progressive flow on a non-`ok` input-pattern response. The frontend should branch on codes, not parse message text, and must not offer/issue `/results` without a successful checkpoint.
+
+## Account-tier natural-language policy
+
+All search request bodies accept top-level `account_tier: "FREE" | "PAID"`, including the multipart `request` JSON for `/searches` and `/searches/input-pattern`, JSON `/analysis/search`, and JSON `/searches/results`. Omission means `FREE`; explicit null, lowercase, and other values are rejected by request validation. Tier is supplied by trusted Spring orchestration, never inferred from prompt text, provider output, or search options.
+
+`FREE` always uses local metadata/intent processing, even if OpenAI adapters are configured. A prompt outside basic local expression coverage returns one `account_tier_restricted` warning: “무료 계정에서는 복잡한 자연어 검색 조건을 이용할 수 없어 해당 조건은 검색에 반영되지 않았습니다.” This warning does not stop search: ordinary chart-shape results are returned when required inputs are present. Simple metadata hints remain available; mixed complex prompts do not override any requested filters or weights. Explicit `search_options` remain effective.
+
+`PAID` permits configured external AI and advanced interpretation; it does not require a call or enable a disabled backend. With a local-only backend, uncovered conditions return `search_intent_interpretation_failed` with an inactive-feature message. Provider failure and low confidence use their respective warning codes. Successful advanced interpretation replaces the provisional local warning. Conditions that cannot be expressed by the execution schema still use `unsupported_search_intent`; paid access does not create arbitrary indicator/sequence filters. Qualitative thresholds and unsupported positional filters must not be guessed.
+
+Local expression coverage is deterministic, not semantic understanding. Unregistered simple wording may produce a restriction warning; combinations of recognized words can also escape detection. Supported expressions include symbol, candle interval, a valid ISO date pair, existing market/exclusion/shape-emphasis hints, and ordinary search-request wording.
+
+Integrated responses and `/input-pattern` return input warnings. Spring persists them alongside its checkpoint and retains them in final results and subsequent reads. `/results` has no original prompt and does not regenerate input warnings. Response DTOs, `search_context`, and the effective-options hash formula remain unchanged; account tier is not a search option.
+
+## Progressive tier binding
+
+Before executing or replaying either progressive stage, the dedicated search Redis atomically binds/checks `request_id` and the accepted tier. Only `/input-pattern` can initialize the binding. It is shared across processes and stages; a prompt or options change cannot upgrade it. Request payload hashes include the normalized top-level tier, so omission and explicit FREE are equivalent.
+
+A mismatch returns HTTP 409 `ACCOUNT_TIER_MISMATCH` before provider/search work or cached-response reuse. An absent/expired binding at `/results` returns HTTP 409 `ACCOUNT_TIER_CONTEXT_MISSING`; corrupt records or Redis failure return HTTP 503 `IDEMPOTENCY_STORE_UNAVAILABLE`. A missing binding is not reconstructed from the result request. Start a new input-pattern logical request when the context is missing. Editing a prompt or changing an accepted tier also requires a new request ID.
+
+The binding TTL is completed-response TTL plus in-progress TTL and is refreshed on a matching check. No user/account/billing state is stored here. The calculation checkpoint stays self-contained; authorization consistency additionally requires this Redis record. Execution version `account-policy-v1` isolates earlier response caches. Deploy search-server reception before Spring starts sending the field. Drain old in-flight searches at rollout; old checkpoints have no tier binding and require a fresh input-pattern request.

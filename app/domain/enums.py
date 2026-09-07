@@ -1,6 +1,11 @@
 from enum import StrEnum
 
 
+class AccountTier(StrEnum):
+    FREE = "FREE"
+    PAID = "PAID"
+
+
 class SearchStatus(StrEnum):
     OK = "ok"
     NEEDS_CLARIFICATION = "needs_clarification"
@@ -88,6 +93,8 @@ class ExtractionMethod(StrEnum):
 
 
 class WarningCode(StrEnum):
+    IMAGE_REPLACEMENT_REQUIRED = "image_replacement_required"
+    IMAGE_VALIDATION_FAILED = "image_validation_failed"
     LOW_IMAGE_QUALITY = "low_image_quality"
     MISSING_CHART_METADATA = "missing_chart_metadata"
     METADATA_EXTRACTION_FAILED = "metadata_extraction_failed"
@@ -112,3 +119,4 @@ class WarningCode(StrEnum):
     SEARCH_INTENT_INTERPRETATION_FAILED = "search_intent_interpretation_failed"
     LOW_SEARCH_INTENT_CONFIDENCE = "low_search_intent_confidence"
     UNSUPPORTED_SEARCH_INTENT = "unsupported_search_intent"
+    ACCOUNT_TIER_RESTRICTED = "account_tier_restricted"

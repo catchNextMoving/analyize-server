@@ -3,6 +3,7 @@ from dataclasses import dataclass, replace
 from app.core.monitoring import measure_stage
 from app.domain.enums import DistanceMetric, SearchProfile, SearchStatus, WarningCode
 from app.external_io import ProviderError, RepositoryError
+from app.features.chart_image_validation import ChartImageKind, LocalChartImageValidator
 from app.features.chart_metadata import ChartMetadataExtractor, ExtractedChartMetadata
 from app.features.search_intent import SearchIntentResolver
 from app.repositories.market_symbol import MarketSymbolRepository
@@ -33,8 +34,10 @@ class SearchRequestResolver:
         metadata_extractor: ChartMetadataExtractor,
         search_intent_resolver: SearchIntentResolver,
         market_symbol_repository: MarketSymbolRepository,
+        image_validator: LocalChartImageValidator | None = None,
     ) -> None:
         self.metadata_extractor = metadata_extractor
+        self.image_validator = image_validator or LocalChartImageValidator()
         self.search_intent_resolver = search_intent_resolver
         self.market_symbol_resolver = MarketSymbolResolver(market_symbol_repository)
 
@@ -44,6 +47,10 @@ class SearchRequestResolver:
         image_bytes: bytes | None = None,
         image_filename: str | None = None,
     ) -> ResolvedSearchRequest | AnalysisSearchResponse:
+        if image_bytes is not None:
+            validation = self.image_validator.validate(image_bytes)
+            if validation.kind != ChartImageKind.CANDLESTICK:
+                return _image_validation_response(request, validation.kind)
         try:
             with measure_stage("metadata_extraction"):
                 metadata = self.metadata_extractor.extract(
@@ -95,6 +102,10 @@ class SearchRequestResolver:
 
         validation_response = _validate_search_request(request, metadata)
         if validation_response is not None:
+            validation_response.warnings = [
+                *metadata.warnings,
+                *validation_response.warnings,
+            ]
             return validation_response
 
         market_symbol = None
@@ -222,3 +233,36 @@ def _failure_response(
 
 def _warning(code: WarningCode, message: str | None = None) -> WarningMessage:
     return WarningMessage(code=code, message=message)
+
+
+def _image_validation_response(
+    request: AnalysisSearchRequest, kind: ChartImageKind
+) -> AnalysisSearchResponse:
+    codes = {
+        ChartImageKind.REPLACEMENT_REQUIRED: (
+            WarningCode.IMAGE_REPLACEMENT_REQUIRED,
+            "차트정보를 인식할 수 없습니다. 다른 이미지를 첨부해 주세요.",
+        ),
+        ChartImageKind.UNREADABLE: (
+            WarningCode.IMAGE_CANDLE_EXTRACTION_FAILED,
+            "이미지 파일을 읽을 수 없습니다. 이미지를 다시 첨부해 주세요.",
+        ),
+        ChartImageKind.FAILED: (
+            WarningCode.IMAGE_VALIDATION_FAILED,
+            "이미지 검증 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.",
+        ),
+    }
+    code, message = codes[kind]
+    status = (
+        SearchStatus.FAILED
+        if kind == ChartImageKind.FAILED
+        else SearchStatus.NEEDS_CLARIFICATION
+    )
+    return AnalysisSearchResponse(
+        status=status,
+        request_id=request.request_id,
+        search_profile=request.search_options.search_profile,
+        search_options=request.search_options,
+        missing_fields=[] if kind == ChartImageKind.FAILED else ["image"],
+        warnings=[WarningMessage(code=code, message=message)],
+    )

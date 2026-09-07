@@ -9,7 +9,9 @@ from dataclasses import replace
 import pytest
 from fastapi.testclient import TestClient
 from prometheus_client import generate_latest
-from test_progressive_idempotency import FakeRedisClient, _input_pattern_call, _store
+from redis_idempotency_support import FakeRedisClient
+from redis_idempotency_support import make_idempotency_store as _store
+from test_progressive_idempotency import _input_pattern_call
 
 import app.main as main
 from app.core.concurrency import SearchTaskRunner

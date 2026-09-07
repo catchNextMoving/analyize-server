@@ -1,12 +1,17 @@
 import re
+import unicodedata
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, TypeVar
 
 from pydantic import BaseModel
 
-from app.domain.enums import CandleInterval, SearchProfile, WarningCode
+from app.domain.enums import AccountTier, CandleInterval, SearchProfile, WarningCode
 from app.features.chart_metadata import ExtractedChartMetadata
+from app.features.local_search_intent import (
+    extract_local_interval_hint,
+    has_unsupported_local_intent,
+)
 from app.schemas.analysis import (
     AnalysisSearchRequest,
     DateRange,
@@ -15,6 +20,9 @@ from app.schemas.analysis import (
     SearchOptionRequest,
     WarningMessage,
 )
+
+FREE_SEARCH_INTENT_MESSAGE = "무료 계정에서는 복잡한 자연어 검색 조건을 이용할 수 없어 해당 조건은 검색에 반영되지 않았습니다."
+PAID_SEARCH_INTENT_UNAVAILABLE_MESSAGE = "고급 자연어 조건 처리가 현재 활성화되어 있지 않아 해당 조건은 검색에 반영되지 않았습니다."
 
 ModelT = TypeVar("ModelT", bound=BaseModel)
 
@@ -48,9 +56,8 @@ class SearchIntentResolver:
 class HeuristicSearchIntentResolver(SearchIntentResolver):
     """Small, deterministic resolver for explicit slots only.
 
-    This is not a general natural-language understanding layer. It handles
-    low-risk explicit hints while the OpenAI resolver handles richer market
-    intent through structured output.
+    Recognized local expressions can supply explicit hints. Uncovered text
+    produces a warning and does not change filters or ranking weights.
     """
 
     def resolve(
@@ -58,19 +65,38 @@ class HeuristicSearchIntentResolver(SearchIntentResolver):
         request: AnalysisSearchRequest,
         metadata: ExtractedChartMetadata,
     ) -> SearchIntentResolution:
-        prompt = request.prompt_text or ""
+        prompt = unicodedata.normalize("NFKC", request.prompt_text or "")
         if not prompt.strip():
             return SearchIntentResolution(
                 request=request, metadata=metadata, warnings=[]
             )
 
         resolved_metadata = _metadata_with_prompt_hints(metadata, prompt)
-        resolved_options = _options_with_prompt_hints(request.search_options, prompt)
+        unsupported = has_unsupported_local_intent(prompt)
+        resolved_options = (
+            request.search_options
+            if unsupported
+            else _options_with_prompt_hints(request.search_options, prompt)
+        )
         return SearchIntentResolution(
             request=_validated_update(request, {"search_options": resolved_options}),
             metadata=resolved_metadata,
-            warnings=[],
+            warnings=[_local_intent_warning(request.account_tier)]
+            if unsupported
+            else [],
         )
+
+
+def _local_intent_warning(account_tier: AccountTier) -> WarningMessage:
+    if account_tier == AccountTier.FREE:
+        return WarningMessage(
+            code=WarningCode.ACCOUNT_TIER_RESTRICTED,
+            message=FREE_SEARCH_INTENT_MESSAGE,
+        )
+    return WarningMessage(
+        code=WarningCode.SEARCH_INTENT_INTERPRETATION_FAILED,
+        message=PAID_SEARCH_INTENT_UNAVAILABLE_MESSAGE,
+    )
 
 
 def resolution_from_payload(
@@ -118,7 +144,7 @@ def _metadata_with_prompt_hints(
     prompt: str,
 ) -> ExtractedChartMetadata:
     symbol = metadata.symbol or _extract_symbol_hint(prompt)
-    interval = metadata.interval or _extract_interval_hint(prompt)
+    interval = metadata.interval or extract_local_interval_hint(prompt)
     return replace(metadata, symbol=symbol, interval=interval)
 
 
@@ -134,17 +160,11 @@ def _options_with_prompt_hints(
     exclude_symbols = sorted(
         {*filters.exclude_symbols, *_extract_excluded_symbols(prompt)}
     )
-    min_volume_spike_ratio = (
-        filters.min_volume_spike_ratio
-        if filters.min_volume_spike_ratio is not None
-        else _volume_spike_floor_from_prompt(prompt)
-    )
     updated_filters = _validated_update(
         filters,
         update={
             "market_types": market_types,
             "exclude_symbols": exclude_symbols,
-            "min_volume_spike_ratio": min_volume_spike_ratio,
         },
     )
 
@@ -263,31 +283,6 @@ def _extract_symbol_hint(prompt: str) -> str | None:
     return None
 
 
-def _extract_interval_hint(prompt: str) -> CandleInterval | None:
-    lower = prompt.lower()
-    mapping = {
-        "30m": CandleInterval.THIRTY_MINUTES,
-        "15m": CandleInterval.FIFTEEN_MINUTES,
-        "5m": CandleInterval.FIVE_MINUTES,
-        "1h": CandleInterval.ONE_HOUR,
-        "4h": CandleInterval.FOUR_HOURS,
-        "1d": CandleInterval.ONE_DAY,
-        "3d": CandleInterval.THREE_DAYS,
-        "1w": CandleInterval.ONE_WEEK,
-        "30분봉": CandleInterval.THIRTY_MINUTES,
-        "15분봉": CandleInterval.FIFTEEN_MINUTES,
-        "5분봉": CandleInterval.FIVE_MINUTES,
-        "1시간봉": CandleInterval.ONE_HOUR,
-        "4시간봉": CandleInterval.FOUR_HOURS,
-        "일봉": CandleInterval.ONE_DAY,
-        "주봉": CandleInterval.ONE_WEEK,
-    }
-    for key, value in mapping.items():
-        if key in lower or key in prompt:
-            return value
-    return None
-
-
 def _extract_market_types(prompt: str) -> list[str]:
     lower = prompt.lower()
     if "선물" in prompt or "futures" in lower:
@@ -305,7 +300,7 @@ def _extract_excluded_symbols(prompt: str) -> list[str]:
     ):
         base = match.group(1)
         suffix = match.group(2) or ""
-        symbols.append(base + suffix if suffix else base + "USDT")
+        symbols.append(base if base.endswith("USDT") else base + (suffix or "USDT"))
     if re.search(r"비트코인(?:은|는|을|를)?\s*(?:제외|빼고)", prompt) or re.search(
         r"BTC(?:USDT)?(?:는|은|를|을)?\s*(?:제외|빼고)",
         upper,
@@ -317,32 +312,15 @@ def _extract_excluded_symbols(prompt: str) -> list[str]:
 def _boost_weights_from_prompt(weights: RerankWeights, prompt: str) -> RerankWeights:
     update = {}
     lower = prompt.lower()
-    if (
-        "거래량 모양" in prompt
-        or "volume shape" in lower
-        or "거래량도" in prompt
-        or _volume_spike_floor_from_prompt(prompt)
-    ):
+    if re.search(r"거래량\s*모양|거래량도|volume\s+shape", lower):
         update["volume_pattern"] = max(weights.volume_pattern, 0.3)
     if "꼬리" in prompt or "wick" in lower:
         update["wick"] = max(weights.wick, 0.3)
     if "변동성" in prompt or "volatility" in lower:
         update["volatility"] = max(weights.volatility, 0.15)
-    if (
-        "가격" in prompt
-        or "흐름" in prompt
-        or "price shape" in lower
-        or "비슷하게 오른" in prompt
-    ):
+    if "가격" in prompt or "흐름" in prompt or re.search(r"price\s+shape", lower):
         update["price_shape"] = max(weights.price_shape, 0.4)
     return _validated_update(weights, update) if update else weights
-
-
-def _volume_spike_floor_from_prompt(prompt: str) -> float | None:
-    lower = prompt.lower()
-    if "volume spike" in lower or "거래량이 터" in prompt or "거래량 터" in prompt:
-        return 2.0
-    return None
 
 
 def _normalize_symbol(value: Any) -> str | None:

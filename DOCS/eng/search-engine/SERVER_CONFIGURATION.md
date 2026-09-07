@@ -95,3 +95,8 @@ Configuration precedence is process environment, then `.env.{APP_ENV}`, then `.e
 | Progressive idempotency | Dedicated Redis variables in section 2 |
 
 JDBC-style URLs are accepted and normalized by removing the `jdbc:` prefix. `auto` uses PostgreSQL when a database URL resolves and otherwise uses memory only in non-deployment environments. Staging and production reject `auto` without a database URL at startup.
+
+
+## Account policy
+
+Backend selection defines available implementations, not account eligibility. FREE requests always stay local even with OpenAI backends configured. PAID requests may use the configured providers; local-only configuration remains valid. Keep current local-only settings unless external calls are explicitly enabled operationally. Progressive Redis additionally retains an accepted-tier binding for completed TTL plus in-progress TTL; missing bindings require a new input stage.

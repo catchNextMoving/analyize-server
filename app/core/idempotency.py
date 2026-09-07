@@ -8,6 +8,12 @@ from app.core.monitoring import record_idempotency
 R = TypeVar("R")
 
 
+class AccountTierCheck(StrEnum):
+    MATCH = "MATCH"
+    MISMATCH = "MISMATCH"
+    MISSING = "MISSING"
+
+
 class ClaimDecision(StrEnum):
     ACQUIRED = "ACQUIRED"
     IN_PROGRESS = "IN_PROGRESS"
@@ -40,6 +46,10 @@ class IdempotencyCompletionLost(RuntimeError):
 
 
 class IdempotencyStore(Protocol):
+    def check_account_tier(
+        self, request_id: str, account_tier: str, *, initialize: bool
+    ) -> AccountTierCheck: ...
+
     def claim(
         self,
         *,

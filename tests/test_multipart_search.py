@@ -4,13 +4,12 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 from idempotency_support import install_passthrough_idempotency
+from image_support import CANDLE_PNG
 
 from app.core.config import get_settings
 from app.main import create_app
 
-_VALID_PNG = (
-    b"\x89PNG\r\n\x1a\n" + b"\x00" * 8 + (1).to_bytes(4, "big") + (1).to_bytes(4, "big")
-)
+_VALID_PNG = CANDLE_PNG
 
 
 def test_multipart_search_extracts_metadata_from_filename(monkeypatch) -> None:

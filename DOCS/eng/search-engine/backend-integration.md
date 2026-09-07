@@ -21,7 +21,7 @@ The multipart part names are exactly `request` and `image`. The image is optiona
 
 ## 3. Progressive Checkpoint Contract
 
-`/input-pattern` always returns the progressive V2 checkpoint fields:
+A successful `/input-pattern` response returns the progressive V2 checkpoint fields:
 
 ```text
 input_pattern
@@ -79,3 +79,18 @@ Detailed contracts:
 - `PROGRESSIVE_ENDPOINTS_FOR_SPRING.md`
 - [Search-server configuration](SERVER_CONFIGURATION.md)
 - [Monitoring integration](../monitoring/MAIN_SERVER_INTEGRATION.md)
+
+
+## Image replacement outcome
+
+`needs_clarification` with `image_replacement_required` and `missing_fields=["image"]` means the image could not be recognized. Forward the reattachment message; do not persist a successful checkpoint or call `/results`. Spring owns any request/message status persistence. The search server stores the rejection response in its dedicated idempotency Redis, not as a successful search result.
+
+An identical technical retry reuses that response. A replacement image is a new logical request: use a new `request_id` and its corresponding stage key. Reusing the old key with changed image bytes returns `IDEMPOTENCY_KEY_REUSED`. Redis execution version `account-policy-v1` isolates responses produced before the current image-admission and local-intent warning policy; existing keys expire normally. Deployments should drain in-flight requests when switching execution versions, since different versions do not share execution ownership.
+
+## Account tier and condition notices
+
+Send top-level `account_tier: "FREE" | "PAID"` in both progressive stages and integrated requests. Omission means FREE; explicit null and any other value are rejected. Spring owns eligibility and must persist the tier accepted at reception for all stages/retries.
+
+FREE never calls external AI. Complex text returns `account_tier_restricted` while ordinary chart-shape search continues; those conditions were not applied. PAID permits configured advanced processing without requiring an external call. Preserve warnings with final results and subsequent reads; `/results` does not regenerate input warnings.
+
+Result DTOs, `search_context`, and effective-options hashing stay unchanged. Search Redis holds the accepted request tier. HTTP 409 `ACCOUNT_TIER_MISMATCH` rejects changed tiers; `ACCOUNT_TIER_CONTEXT_MISSING` means the tier record expired/is absent and requires a new input-pattern logical request. Redis faults fail closed with HTTP 503. Roll out search-server reception first, drain in-flight requests at transition, and recreate old checkpoints through the input stage.

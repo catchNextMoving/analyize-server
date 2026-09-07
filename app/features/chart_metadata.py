@@ -107,8 +107,11 @@ def _extract_date_range(text: str) -> DateRange | None:
     matches = re.findall(r"(?<!\d)(\d{4}-\d{2}-\d{2})(?!\d)", text)
     if len(matches) < 2:
         return None
-    start = datetime.fromisoformat(matches[0]).replace(tzinfo=timezone.utc)
-    end = datetime.fromisoformat(matches[1]).replace(tzinfo=timezone.utc)
+    try:
+        start = datetime.fromisoformat(matches[0]).replace(tzinfo=timezone.utc)
+        end = datetime.fromisoformat(matches[1]).replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
     if end <= start:
         return None
     return DateRange(start_time=start, end_time=end)
