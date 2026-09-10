@@ -39,7 +39,7 @@ GET  /api/v1/health
 GET  /api/v1/health/readiness
 ```
 
-외부 계약을 변경하기 전에 `DOCS/ko/search-engine/API_CONTRACT_ko.md`와 `DOCS/ko/search-engine/PROGRESSIVE_ENDPOINTS_FOR_SPRING_ko.md`를 확인한다.
+외부 계약을 변경하기 전에 `DOCS/ko/search-engine/application/integration/API_CONTRACT_ko.md`와 `DOCS/ko/search-engine/application/integration/PROGRESSIVE_ENDPOINTS_ko.md`를 확인한다.
 
 ## 로컬 Runtime
 
@@ -63,12 +63,12 @@ PostgreSQL: .env profile 변수로 설정
 
 ## 문서 지도
 
-- `DOCS/ko/search-engine/CORE_ko.md`: 확정된 검색 설계와 ranking 정책
+- `DOCS/ko/search-engine/INDEX_ko.md`: 현재 기능별 정책과 문서 안내
 - `DOCS/ko/search-engine/PIPELINE_ko.md`: 현재 내부 flow
-- `DOCS/ko/search-engine/API_CONTRACT_ko.md`: 공개 request/response 계약
-- `DOCS/ko/search-engine/backend-integration_ko.md`: Spring/Search 프로젝트 간 계약
-- `DOCS/ko/search-engine/SERVER_OPERATIONS_ko.md`: 로컬·배포 운영
-- `DOCS/ko/search-engine/IMPLEMENTATION_PLAN_ko.md`: 현재 상태와 남은 작업
+- `DOCS/ko/search-engine/application/integration/API_CONTRACT_ko.md`: 공개 request/response 계약
+- `DOCS/ko/search-engine/application/integration/SPRING_INTEGRATION_ko.md`: Spring/Search 프로젝트 간 계약
+- `DOCS/ko/search-engine/operations/SERVER_OPERATIONS_ko.md`: 로컬·배포 운영
+- `DOCS/ko/search-engine/ROADMAP_ko.md`: 현재 상태와 남은 작업
 - `DOCS/ko/refactoring/FULL_CODEBASE_REFACTORING_ko.md`: 완료된 리팩토링 감사 기록
 
 영문·한국어 쌍 문서를 동기화한다. `README.md`는 명시적으로 요청받은 경우에만 변경한다.

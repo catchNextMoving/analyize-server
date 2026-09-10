@@ -10,14 +10,20 @@ This living document records the maintainability and code-quality audit of the e
 | --- | --- |
 | Project | `catchnexttrading` / `analyze` |
 | Service | Search Engine Server |
-| Working branch | `refactor/search-contract-hardening` |
-| Progress | Primary Phases 1-6 and the Phase 1-4 follow-up remediation are complete |
-| Completed | Contract/domain hardening, provider and timeout boundaries, candidate/ranking correctness, image/OCR failure boundaries, service-layer restructuring, and API/application assembly hardening |
-| Next | No active code-refactoring finding; representative production measurements and inactive OpenAI paths require separate policy |
-| Latest full verification | `319 passed, 1 skipped` |
-| Last updated | 2026-08-24 |
+| Working branch | `refactor/cohesive-subpackages` |
+| Progress | Primary Phases 1-6, follow-up remediation, functional module packaging, and mixed-responsibility class separation are complete locally |
+| Completed | Contract/domain hardening, provider and timeout boundaries, candidate/ranking correctness, image/OCR failure boundaries, service-layer restructuring, API/application assembly hardening, feature-owned models/ports/adapters, and calculation/mapping/checkpoint/assembly boundaries |
+| Next | No remaining finding in the scoped responsibility separation; representative production measurements and inactive OpenAI paths require separate policy |
+| Latest full verification | `567 passed, 5 skipped, 1 warning` |
+| Last updated | 2026-09-11 |
 
-Phase 4-A, 4-B, and the first Phase 5 lifecycle batch are recorded in commits `7165cc8`, `e9fd1ff`, and `79fa2d7`. The remaining Phase 5 service split and Phase 6 application assembly are recorded in `811e715` and `85952d5`. Final candidate backfill, invalid-candle failure conversion, and compatibility-delegate removal are recorded in `33bfab8`. The branch is pushed and tracked in pull request #8 against `develop`.
+Current package boundaries, model ownership, inputs/outputs and dependency rules are defined in [the code structure guide](../search-engine/code/CODE_STRUCTURE.md). Functional packaging and responsibility separation have passed local verification. Deployment and live integration validation remain separate from these results.
+
+The final full suite passed 567 tests; five live PostgreSQL/Redis tests were skipped because their isolated-service variables were not configured. The one warning is the pre-existing pytest cache-directory warning. Ruff lint/format checks passed. The complete OpenAPI definition and 11 captured integrated/input/results response snapshots match the pre-class-refactor baseline. Calculation formulas, identity/option policy and SQL bodies remain unchanged. Five package-boundary tests guard adapter direction, shared-value independence, import cycles, ranking independence from wire contracts and orchestration independence from concrete adapters. Nineteen additional test cases cover these new boundaries, response mapping, weight validation, checkpoint binding/restoration, early failure and response isolation.
+
+The responsibility split moves external result construction out of `RankingService` into application mapping; request resolution now returns an internal failure outcome. `SearchCheckpointBuilder` owns context/input-pattern construction and V2 option binding, while `QueryCandleLoader` owns deferred DB candle restoration. `AnalysisService` and `QueryPreparationService` receive their collaborators explicitly; default construction and adapter selection live in `bootstrap.py`. Query-source selection, feature assembly and candidate execution retain their cohesive responsibilities without additional wrappers.
+
+Historical phase record (2026-08-24): Phase 4-A, 4-B, and the first Phase 5 lifecycle batch are recorded in commits `7165cc8`, `e9fd1ff`, and `79fa2d7`. The remaining Phase 5 service split and Phase 6 application assembly are recorded in `811e715` and `85952d5`. Final candidate backfill, invalid-candle failure conversion, and compatibility-delegate removal are recorded in `33bfab8`. That earlier branch was pushed and tracked in pull request #8 against `develop`.
 
 ## 2. Goals and Principles
 
@@ -40,6 +46,8 @@ Risk levels are interpreted as follows.
 | Low | Duplication, naming ambiguity, unclear ownership, or increased test/debugging difficulty |
 
 ## 3. Original Six-Phase Plan
+
+The directory names in this historical plan reflect the original layout; use the code structure guide for current locations.
 
 The order follows data from the external boundary through foundation and orchestration layers into search algorithms. Later quality decisions are trustworthy only after earlier contracts and invariants are stable.
 
@@ -110,7 +118,7 @@ The order follows data from the external boundary through foundation and orchest
 
 Current disposition: all Phase 1 findings, including the follow-up blank-`request_id` contract, are resolved. Request identifiers are trimmed and empty values are rejected across integrated and progressive contracts.
 
-Primary code: [analysis.py](../../../app/schemas/analysis.py), [models.py](../../../app/domain/models.py), [canonical.py](../../../app/core/canonical.py), [search_intent.py](../../../app/features/search_intent.py)
+Primary code: [analysis.py](../../../app/contracts/search.py), [market models](../../../app/market_data/models.py), [pattern models](../../../app/patterns/models.py), [search models](../../../app/similarity_search/models.py), [canonical.py](../../../app/core/canonical.py), [search_intent.py](../../../app/search_intent/resolution.py)
 
 Verification covers unknown fields, result limits, timezone/range errors, non-finite values, feature dimensions, domain invariants, and validation after internal updates.
 
@@ -141,14 +149,14 @@ Tests: [test_contract_validation.py](../../../tests/test_contract_validation.py)
 - Added startup validation in `Settings.__post_init__` for backends, prefixes, timezone, timeouts, ratios, TTLs, and resource limits.
 - Required OpenAI timeouts below the 60-second overall budget and idempotency in-progress TTLs of at least 60 seconds.
 - Marked secret fields `repr=False`, normalized empty strings, and separated local/production database environment precedence.
-- Added typed provider/repository timeout, unavailable, invalid-response, and result-limit errors in [external_io.py](../../../app/external_io.py).
-- Added a reusable app-scoped [OpenAIClient](../../../app/clients/openai_client.py) managed by application lifespan.
+- Added typed provider/repository timeout, unavailable, invalid-response, and result-limit errors in [external_io.py](../../../app/shared/external_io.py).
+- Added a reusable app-scoped [OpenAIClient](../../../app/adapters/openai_client.py) managed by application lifespan.
 - Converted missing output, invalid JSON, and non-object OpenAI payloads to `ProviderInvalidResponse`.
 - Opened PostgreSQL connections read-only and bounded connection/query timeouts by the remaining request budget.
 - Translated driver failures to `RepositoryTimeout` or `RepositoryUnavailable`.
 - Limited source candle reads to `DATABASE_MAX_SOURCE_CANDLES + 1` and explicitly failed above the default limit of 3000.
 - Checked the remaining budget before Redis commands and added structured idempotency failure logs.
-- Consolidated interval lengths in [intervals.py](../../../app/domain/intervals.py).
+- Consolidated interval lengths in [intervals.py](../../../app/market_data/intervals.py).
 - Source-candle reads now require the catalog-resolved symbol, exchange, and market type in both integrated and progressive flows; PostgreSQL no longer applies a symbol-only market priority.
 - Replaced remaining `NotImplementedError` repository bases with structural `Protocol` contracts and added direct PostgreSQL market-symbol SQL/row and source-market identity tests.
 - `APP_ENV` now accepts only the settled values and aliases. `staging` and `production` use production database precedence and require a database URL for the auto backend.
@@ -157,7 +165,7 @@ Tests: [test_contract_validation.py](../../../tests/test_contract_validation.py)
 
 Current disposition: timeout, secret redaction, canonical JSON, provider reuse, error boundaries, exact source-candle market identity, structural repository contracts, `APP_ENV` validation, and PostgreSQL pooling are all resolved. PostgreSQL and Redis runtime readiness both probe their real shared connections. The inactive OpenAI adapters still contain a defensive invalid-timezone fallback, but active application construction rejects an invalid timezone before adapter creation; changing that inactive path remains deferred.
 
-Primary code: [config.py](../../../app/core/config.py), [openai_client.py](../../../app/clients/openai_client.py), [postgres.py](../../../app/repositories/postgres.py), [redis.py](../../../app/repositories/redis.py), [market_data.py](../../../app/repositories/market_data.py)
+Primary code: [config.py](../../../app/core/config.py), [openai_client.py](../../../app/adapters/openai_client.py), [postgres.py](../../../app/adapters/postgres.py), [redis.py](../../../app/adapters/redis.py), [market read contracts](../../../app/market_data/ports.py), [PostgreSQL candle adapter](../../../app/market_data/adapters/postgres_candles.py)
 
 Verification covers setting boundaries and secret repr, OpenAI reuse/error translation, PostgreSQL timeout/read-only/close behavior, row limits, and Redis fail-closed behavior.
 
@@ -188,7 +196,7 @@ Tests: [test_config.py](../../../tests/test_config.py), [test_openai_client.py](
 - Provider/repository logs include `request_id`, `failure_stage`, `error_type`, and `elapsed_ms`.
 - Idempotency payloads reject non-standard JSON and Redis ownership failure remains fail-closed.
 
-Primary code: [concurrency.py](../../../app/core/concurrency.py), [deadline.py](../../../app/core/deadline.py), [main.py](../../../app/main.py), [analysis.py](../../../app/api/analysis.py), [analysis_service.py](../../../app/services/analysis_service.py)
+Primary code: [concurrency.py](../../../app/core/concurrency.py), [deadline.py](../../../app/core/deadline.py), [main.py](../../../app/main.py), [analysis.py](../../../app/api/analysis.py), [analysis_service.py](../../../app/application/analysis_service.py)
 
 Verification covers deadline lifecycle, remaining time, concurrency limits, context propagation, child-I/O budgets, expected repository failures versus programming defects, and progressive idempotency regressions.
 
@@ -223,7 +231,7 @@ Phase 3 cumulative suite: `228 passed, 1 skipped`.
 
 #### Low-Quality Search Stop
 
-- Centralized the policy in [shape_quality.py](../../../app/features/shape_quality.py).
+- Centralized the policy in [shape_quality.py](../../../app/chart_interpretation/shape/shape_quality.py).
 - `quality_score < 0.35` or the absence of both an actual region detection and an explicit layout fallback makes the result unusable. A fallback remains separately identified and is usable only when its extraction evidence passes the same quality threshold.
 - Full image fallback stops before candidate search and returns `needs_clarification`, `missing_fields=["image"]`, `low_image_quality`, and `이미지 품질이 저조합니다. 다른 이미지를 선택해 주세요.`
 - Low-quality tail patches are skipped while usable database input is preserved.
@@ -257,15 +265,15 @@ The first split still left roughly 1194 lines and several responsibilities, so a
 
 | Module | Responsibility | Size |
 | --- | --- | --- |
-| [chart_shape.py](../../../app/features/chart_shape.py) | Safe runtime boundary, image decode, strategy order, window selection, quality calculation, public API | 263 lines |
-| [candle_detection.py](../../../app/features/candle_detection.py) | Shared color preparation, mask sufficiency, monochrome foreground | ~109 lines |
-| [image_candle_count.py](../../../app/features/image_candle_count.py) | Colored, monochrome, x-profile, periodic counts and visible x-range | ~366 lines |
-| [shape_sampling.py](../../../app/features/shape_sampling.py) | Binned sampling, point models, buckets, outliers, interpolation, normalization | ~582 lines |
-| [shape_fallbacks.py](../../../app/features/shape_fallbacks.py) | Legacy colored and monochrome fallback strategies | ~345 lines |
-| [candle_masks.py](../../../app/features/candle_masks.py) | Color candidates, polarity, component/overlay cleanup, explicit package API | ~422 lines |
-| [candle_count.py](../../../app/features/candle_count.py) | Merge pixel, badge, and temporal count evidence | ~101 lines |
-| [shape_normalization.py](../../../app/features/shape_normalization.py) | Feature-point interpolation and the shared image price curve | ~110 lines |
-| [shape_quality.py](../../../app/features/shape_quality.py) | Quality threshold, region telemetry, usability, and user message | 42 lines |
+| [chart_shape.py](../../../app/chart_interpretation/shape/chart_shape.py) | Safe runtime boundary, image decode, strategy order, window selection, quality calculation, public API | 263 lines |
+| [candle_detection.py](../../../app/chart_interpretation/image/candle_detection.py) | Shared color preparation, mask sufficiency, monochrome foreground | ~109 lines |
+| [image_candle_count.py](../../../app/chart_interpretation/image/image_candle_count.py) | Colored, monochrome, x-profile, periodic counts and visible x-range | ~366 lines |
+| [shape_sampling.py](../../../app/chart_interpretation/shape/shape_sampling.py) | Binned sampling, point models, buckets, outliers, interpolation, normalization | ~582 lines |
+| [shape_fallbacks.py](../../../app/chart_interpretation/shape/shape_fallbacks.py) | Legacy colored and monochrome fallback strategies | ~345 lines |
+| [candle_masks.py](../../../app/chart_interpretation/image/candle_masks.py) | Color candidates, polarity, component/overlay cleanup, explicit package API | ~422 lines |
+| [candle_count.py](../../../app/chart_interpretation/shape/candle_count.py) | Merge pixel, badge, and temporal count evidence | ~101 lines |
+| [shape_normalization.py](../../../app/chart_interpretation/shape/shape_normalization.py) | Feature-point interpolation and the shared image price curve | ~110 lines |
+| [shape_quality.py](../../../app/chart_interpretation/shape/shape_quality.py) | Quality threshold, region telemetry, usability, and user message | 42 lines |
 
 - Removed re-export of more than 20 mask-private helpers from `chart_shape.py` and added a small explicit package API to `candle_masks.py`.
 - Updated OCR and unit tests to depend on the module that owns each behavior instead of facade-private implementation details.
@@ -308,7 +316,7 @@ Regression coverage includes complete and incomplete PostgreSQL candidate window
 - Candidate/ranking/API/progressive verification after tie-policy correction: `84 passed, 1 skipped`
 - Full suite after this batch: `249 passed, 1 skipped`
 
-The Phase 4-A follow-up compared edge-case semantics. Identical `clamp` and linear `slope` implementations now live in [numeric.py](../../../app/domain/numeric.py). Min-max normalization remains separate because the candle-feature path rejects empty input while ranking returns an empty list. OpenAI intent wording remains explicitly deferred while the active backends are `local_ocr` and heuristic.
+The Phase 4-A follow-up compared edge-case semantics. Identical `clamp` and linear `slope` implementations now live in [numeric.py](../../../app/shared/numeric.py). Min-max normalization remains separate because the candle-feature path rejects empty input while ranking returns an empty list. OpenAI intent wording remains explicitly deferred while the active backends are `local_ocr` and heuristic.
 
 ## 10. Phase 5 Service-Layer Audit and Implementation
 
@@ -367,11 +375,11 @@ The third Phase 5 batch removes the duplicated integrated/progressive candidate 
 The fourth Phase 5 batch validates scope earlier, centralizes shared policy mapping, and splits the service orchestrator by responsibility.
 
 - Integrated search and progressive `/input-pattern` validate required scope after metadata, intent, and catalog resolution but before market-candle reads or image-feature extraction. Metadata interpretation remains before this check because image, prompt, filename, and catalog evidence can supply required scope values.
-- [SearchRequestResolver](../../../app/services/search_request_resolver.py) owns metadata extraction, intent application, request validation, and market-symbol resolution.
-- [QueryPreparationService](../../../app/services/query_preparation.py) is the façade that coordinates source resolution and feature assembly.
-- [QuerySourceResolver](../../../app/services/query_source_resolver.py) owns DB/image query-source selection, coverage evaluation, fallback, and tail-patch source preparation. [QueryFeatureAssembler](../../../app/services/query_feature_assembler.py) owns fixed-window feature construction, hybrid-tail alignment, confidence calculation, and frontend price-level projection.
-- [SearchExecutionService](../../../app/services/search_execution.py) continues to own candidate lookup and reranking, while [SearchResponseMapper](../../../app/services/search_response_mapper.py) owns external response construction.
-- [search_options.py](../../../app/services/search_options.py) uses one integrated/progressive `SearchOptions` builder and shared scope rules. [market_policy.py](../../../app/domain/market_policy.py) is the single source for quote-asset and market-type priority; interval duration remains centralized in `domain/intervals.py`.
+- [SearchRequestResolver](../../../app/application/request.py) owns metadata extraction, intent application, request validation, and market-symbol resolution.
+- [QueryPreparationService](../../../app/query_pattern/preparation.py) is the façade that coordinates source resolution and feature assembly.
+- [QuerySourceResolver](../../../app/query_pattern/source.py) owns DB/image query-source selection, coverage evaluation, fallback, and tail-patch source preparation. [QueryFeatureAssembler](../../../app/query_pattern/assembly.py) owns fixed-window feature construction, hybrid-tail alignment, confidence calculation, and frontend price-level projection.
+- [SearchExecutionService](../../../app/similarity_search/execution.py) continues to own candidate lookup and reranking, while [SearchResponseMapper](../../../app/application/responses.py) owns external response construction.
+- [search_options.py](../../../app/search_intent/options.py) uses one integrated/progressive `SearchOptions` builder and shared scope rules. [market_policy.py](../../../app/market_data/policy.py) is the single source for quote-asset and market-type priority; interval duration remains centralized in `market_data/intervals.py`.
 - `AnalysisService` is now a thin flow coordinator. Source-resolution and feature-assembly behaviors are tested against their owning components, while `QueryPreparationService` retains a focused façade-coordination test. The temporary private compatibility delegates have been removed.
 
 - Service-split/policy/API focused verification: `97 passed`

@@ -39,7 +39,7 @@ GET  /api/v1/health
 GET  /api/v1/health/readiness
 ```
 
-See `DOCS/eng/search-engine/API_CONTRACT.md` and `DOCS/eng/search-engine/PROGRESSIVE_ENDPOINTS_FOR_SPRING.md` before changing an external contract.
+See `DOCS/eng/search-engine/application/integration/API_CONTRACT.md` and `DOCS/eng/search-engine/application/integration/PROGRESSIVE_ENDPOINTS.md` before changing an external contract.
 
 ## Local Runtime
 
@@ -63,12 +63,12 @@ Safe defaults remain `local_ocr`, heuristic intent, and staged progressive/idemp
 
 ## Documentation Map
 
-- `DOCS/eng/search-engine/CORE.md`: settled search design and ranking policy
+- `DOCS/eng/search-engine/INDEX.md`: current feature policies and documentation map
 - `DOCS/eng/search-engine/PIPELINE.md`: current internal flow
-- `DOCS/eng/search-engine/API_CONTRACT.md`: public request/response contract
-- `DOCS/eng/search-engine/backend-integration.md`: Spring/Search cross-project contract
-- `DOCS/eng/search-engine/SERVER_OPERATIONS.md`: local and deployment operations
-- `DOCS/eng/search-engine/IMPLEMENTATION_PLAN.md`: current status and remaining work
+- `DOCS/eng/search-engine/application/integration/API_CONTRACT.md`: public request/response contract
+- `DOCS/eng/search-engine/application/integration/SPRING_INTEGRATION.md`: Spring/Search cross-project contract
+- `DOCS/eng/search-engine/operations/SERVER_OPERATIONS.md`: local and deployment operations
+- `DOCS/eng/search-engine/ROADMAP.md`: current status and remaining work
 - `DOCS/eng/refactoring/FULL_CODEBASE_REFACTORING.md`: completed refactor audit record
 
 English and Korean document pairs must remain synchronized. `README.md` is changed only when explicitly requested.

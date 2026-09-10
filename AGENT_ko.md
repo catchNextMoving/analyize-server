@@ -18,21 +18,28 @@ Spring 백엔드는 인증, 권한, 사용자 대상 데이터 저장, 결제 �
 
 ## 2) 디렉터리 안내
 
-- `app/main.py`: FastAPI 애플리케이션 생성, 미들웨어, 라우터 등록.
-- `app/api`: Spring이 사용하는 health 및 검색 HTTP 엔드포인트.
-- `app/schemas`: 외부 Pydantic 요청·응답 계약.
-- `app/services`: 분석 흐름 조율과 랭킹.
-- `app/domain`: HTTP와 독립적인 enum, 모델, listing, 검색 상수.
-- `app/features`: 차트 이미지와 candle window feature 추출.
-- `app/search`: 후보 조회와 유사도 검색 로직.
-- `app/clients`: OpenAI 및 기타 외부 provider 연동.
-- `app/repositories`: PostgreSQL/read model과 Redis 접근.
-- `app/core`: 환경 설정, 동시성 제어, 멱등성 조율.
+- `app/main.py`: FastAPI 생성, 공유 자원 수명 주기, 미들웨어와 라우터 등록.
+- `app/api`: Spring 대상 HTTP 엔드포인트, multipart 해석과 HTTP 오류 변환.
+- `app/application`: 통합·단계별 흐름 조율, 응답 매핑, 체크포인트와 `bootstrap.py`의 의존성 조립.
+- `app/chart_interpretation`: 이미지 판별, OCR·메타데이터·형상 추출과 기능 소유 외부 메타데이터 어댑터.
+- `app/search_intent`: 지원 자연어 의도·유효 옵션 해석과 기능 소유 의도 해석 어댑터.
+- `app/query_pattern`: DB·이미지 원본 선택, 꼬리 구간 준비, feature 조립과 입력 패턴 투영.
+- `app/similarity_search`: 검색 옵션·후보, 내부 랭킹 가중치·점수·결과, 조회 인터페이스, 필터, 점수·재정렬, 실행과 PostgreSQL·메모리 어댑터. 외부 결과 매핑은 `app/application`에 둔다.
+- `app/market_data`: 캔들·listing·시장 모델, 식별 정책, 조회 인터페이스와 PostgreSQL·메모리 어댑터.
+- `app/patterns`: 차트 해석과 검색이 공유하는 구간 feature 모델·버전·상수와 순수 인코딩.
+- `app/contracts`: 공통 Pydantic 요청·응답 스키마와 체크포인트 스키마 버전. 직렬화 계약 유지.
+- `app/adapters`: 공유 PostgreSQL·Redis·OpenAI 연결과 Redis 조율 저장소.
+- `app/core`: 환경 설정, 동시성, deadline, 모니터링과 멱등 실행 조율.
+- `app/shared`: 작은 공통 enum, 제한, 수치·검증 함수와 I/O 오류 타입.
 - `tests`: API 계약, 서비스, feature, 랭킹, 동시성, Redis, provider client 테스트.
-- `DOCS/eng/search-engine`: 검색엔진 영문 기준 문서.
-- `DOCS/ko/search-engine`: `_ko` 접미사를 사용하는 한국어 번역 문서.
-- `DOCS/eng/monitoring`: 모니터링 설정과 메인서버 계측 연동 계약 문서.
-- `DOCS/ko/monitoring`: `_ko` 접미사를 사용하는 한국어 모니터링 대응 문서.
+- `DOCS/eng/search-engine/INDEX.md`: 문서 진입점. `OVERVIEW.md`는 서비스 범위, `PIPELINE.md`는 전체 처리 흐름을 소유한다.
+- `DOCS/eng/search-engine/{feature}/POLICY.md`: 현재 기능별 정책. 구현이나 프로젝트 간 내용이 있을 때만 `code`, `integration` 하위 폴더를 둔다.
+- `DOCS/eng/search-engine/application/integration`: HTTP 계약, Spring 소유권과 단계별 호출 예시.
+- `DOCS/eng/search-engine/code`: 공통 패키지·클래스 구조와 실행 환경 구현.
+- `DOCS/eng/search-engine/operations`: 설정, 실행 안내, 중앙 배포와 날짜가 있는 측정 기록.
+- `DOCS/eng/search-engine/monitoring`: 모니터링 설정과 `integration` 계측 계약.
+- `DOCS/ko`: `_ko` 접미사를 사용하는 대칭 한국어 문서.
+- `DOCS/{eng,ko}/refactoring`: 과거 검수 근거. 보관한 MVP 설계는 현재 계약이 아니다.
 - `scripts`: 로컬 데이터 준비 및 운영 보조 스크립트.
 
 ## 3) 현재 상태(주기적으로 갱신)
@@ -58,7 +65,7 @@ Spring 백엔드는 인증, 권한, 사용자 대상 데이터 저장, 결제 �
 ## 4) 개발 규칙
 
 - 기존 코드 스타일, 계층 경계, 명명 방식을 우선한다.
-- 라우터는 얇게 유지한다. HTTP parsing과 응답 변환은 `app/api`, 흐름 조율은 `app/services`, 순수 계산은 `app/features`와 `app/search`에 둔다. `app/clients`와 `app/repositories`는 분석 판단이 아니라 외부 I/O와 영속성 책임으로 제한한다.
+- router는 얇게 유지한다. HTTP는 `app/api`, 사용 사례 조율·조립은 `app/application`, 계산·정책은 소유 기능 모듈에 둔다. 기능 로직은 조회 인터페이스·모델을 사용하고 HTTP·애플리케이션 코드나 구체 어댑터를 import하지 않는다. 기능별 외부 I/O는 해당 기능의 `adapters`에, 공유 연결은 `app/adapters`에 둔다.
 - HTTP 경계 자체를 다루는 경우가 아니라면 service가 FastAPI `Request`, `Response`, `Depends`에 의존하지 않게 한다.
 - 외부 요청과 응답 payload는 Pydantic 모델로 정의하고 내부 계산 객체를 그대로 노출하지 않는다.
 - 자유 형식 오류 문자열보다 구조화된 JSON 상태와 machine-readable 오류 코드를 우선한다.
@@ -95,7 +102,7 @@ Spring 백엔드는 인증, 권한, 사용자 대상 데이터 저장, 결제 �
 
 - PostgreSQL은 이 서버가 사용하는 market candle, feature table, 검색 read model의 원본이다.
 - 검색 전용 멱등성 Redis는 Spring Session/SSE Redis와 분리한다. 별도 설정이 없으면 로컬 개발에서는 `127.0.0.1:6380`을 사용한다.
-- OpenAI 연동은 `app/clients`에 두고 테스트에서 항상 대체할 수 있어야 한다. 자동화 테스트에서 과금되는 provider 호출을 하지 않는다.
+- OpenAI 메타데이터·의도 연동은 각 기능의 `adapters`에 두고 `app/adapters/openai_client.py`를 공유한다. 테스트에서 항상 mock 가능해야 하며 자동 테스트는 유료 provider를 호출하지 않는다.
 - 로컬 개발에서는 `.env`를 사용한다. 운영에서는 Docker, Kubernetes, secret manager 같은 배포 환경을 통해 환경변수와 secret을 주입한다. `.env.example`에는 안전한 변수 예시만 둔다.
 - API key, 인증 token, 비공개 첨부 URL 원문, 민감한 prompt 전문, 개인 식별 정보를 로그에 남기지 않는다.
 - 사용자-facing 데이터 쓰기는 Spring을 통해 처리한다. 이 서버가 직접 쓰는 데이터는 분석 서버가 소유한 cache, feature index, read model, 멱등성 또는 coordination state로 제한한다.
@@ -151,6 +158,7 @@ Spring 백엔드는 인증, 권한, 사용자 대상 데이터 저장, 결제 �
 - 문서는 일상적인 편집 이력이 아니라 현재 동작, 확정된 계약, 구조, 실행 가능한 남은 작업을 설명한다.
 - 관련 동작이 바뀌면 API 계약, 파이프라인 설명, 구현 계획, 운영 가이드를 갱신한다.
 - 기존 기준 문서를 갱신할 수 있다면 중복 문서를 만들지 않는다.
+- 정책, 코드 구현, 연동 계약, 운영과 과거 측정은 각 소유 문서에 둔다. 문서 안내를 탐색 기준으로 사용하고, 파이프라인과 남은 작업 문서에는 현재 규칙을 복제하지 않고 연결한다.
 
 ## 12) 에이전트 작업 원칙
 

@@ -1,0 +1,21 @@
+# Runtime Code and Shared Resources
+
+[Operator settings](../operations/CONFIGURATION.md) owns environment values and limits; this document owns object lifecycle and execution wiring.
+
+## Search execution
+
+`SearchTaskRunner` runs blocking searches through AnyIO `CapacityLimiter` and `to_thread.run_sync`. The request deadline starts before slot acquisition; deadline-aware provider and repository calls receive the remaining budget. This does not forcibly terminate CPU work at the deadline.
+
+## Shared clients
+
+Each FastAPI process creates one Redis client/pool for idempotency Lua operations and closes it during shutdown. Claim, completion and release reuse that client.
+
+Each process also shares a PostgreSQL pool across repositories and readiness checks. The application lifespan owns opening and closing it.
+
+When an OpenAI provider is active, one SDK client and HTTP pool are shared across metadata and intent calls, then closed on shutdown. Expected timeout/API/structured-response failures become typed failures with the documented local fallback. Programming errors are not swallowed. Diagnostic logs include request ID, stage, time and error type, never credentials, raw prompts or image data.
+
+## Configuration in tests
+
+Configuration is cached. Tests or setup code that deliberately changes environment inputs must call `clear_settings_cache()` before constructing an application with the new settings.
+
+[Korean counterpart](../../../ko/search-engine/code/RUNTIME_ko.md)
