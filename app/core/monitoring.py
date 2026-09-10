@@ -21,7 +21,7 @@ from prometheus_client import (
 
 from app.core.config import Settings
 from app.core.deadline import current_request_id
-from app.domain.enums import SearchStatus, WarningCode
+from app.shared.enums import SearchStatus, WarningCode
 
 P = ParamSpec("P")
 R = TypeVar("R")

@@ -6,14 +6,14 @@ import numpy as np
 import pytest
 from image_support import CANDLE_PNG, candle_image, encode_image
 
-from app.domain.enums import SearchStatus
-from app.features.chart_image_validation import (
+from app.application.bootstrap import build_analysis_service
+from app.chart_interpretation.image.chart_image_validation import (
     ChartImageKind,
     LocalChartImageValidator,
 )
-from app.features.chart_metadata import ChartMetadataExtractor
-from app.schemas.analysis import AnalysisSearchRequest
-from app.services.analysis_service import AnalysisService
+from app.chart_interpretation.metadata.chart_metadata import ChartMetadataExtractor
+from app.contracts.search import AnalysisSearchRequest
+from app.shared.enums import SearchStatus
 
 
 @pytest.mark.parametrize(
@@ -126,7 +126,7 @@ def test_image_validation_precedes_metadata_and_db_even_with_complete_hints(
     method, content, expected, code
 ):
     metadata = Mock(spec=ChartMetadataExtractor)
-    service = AnalysisService(metadata_extractor=metadata)
+    service = build_analysis_service(metadata_extractor=metadata)
     request = AnalysisSearchRequest.model_validate(
         {
             "request_id": "image-validation",
@@ -198,12 +198,16 @@ def test_nearly_uniform_image_requests_replacement_and_empty_file_is_unreadable(
 
 @pytest.mark.parametrize("method", ["search", "extract_input_pattern"])
 def test_validator_runtime_failure_is_retryable_and_stops_metadata(method):
-    from app.features.chart_image_validation import ChartImageValidation
+    from app.chart_interpretation.image.chart_image_validation import (
+        ChartImageValidation,
+    )
 
     validator = Mock(spec=LocalChartImageValidator)
     validator.validate.return_value = ChartImageValidation(ChartImageKind.FAILED)
     metadata = Mock(spec=ChartMetadataExtractor)
-    service = AnalysisService(metadata_extractor=metadata, image_validator=validator)
+    service = build_analysis_service(
+        metadata_extractor=metadata, image_validator=validator
+    )
     response = getattr(service, method)(
         AnalysisSearchRequest(request_id="validation-failed"), image_bytes=CANDLE_PNG
     )
@@ -239,7 +243,7 @@ def test_http_image_rejection_contract_without_external_ai(
     from fastapi.testclient import TestClient
     from idempotency_support import install_passthrough_idempotency
 
-    from app.clients.openai_client import OpenAIClient
+    from app.adapters.openai_client import OpenAIClient
     from app.core.config import get_settings
     from app.main import create_app
 

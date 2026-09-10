@@ -8,16 +8,18 @@ from image_support import CANDLE_PNG
 from redis_idempotency_support import FakeRedisClient
 from redis_idempotency_support import make_idempotency_store as _store
 
-from app.clients.openai_metadata import OpenAIChartMetadataExtractor
-from app.clients.openai_search_intent import OpenAISearchIntentResolver
+from app.chart_interpretation.adapters.openai_metadata import (
+    OpenAIChartMetadataExtractor,
+)
+from app.chart_interpretation.metadata.models import ExtractedChartMetadata
+from app.contracts.search import AnalysisSearchRequest
 from app.core.config import get_settings
 from app.core.idempotency import IdempotencyStoreUnavailable
-from app.domain.enums import AccountTier
-from app.external_io import ProviderTimeout
-from app.features.chart_metadata import ExtractedChartMetadata
-from app.features.search_intent import HeuristicSearchIntentResolver
 from app.main import create_app
-from app.schemas.analysis import AnalysisSearchRequest
+from app.search_intent.adapters.openai_search_intent import OpenAISearchIntentResolver
+from app.search_intent.resolution import HeuristicSearchIntentResolver
+from app.shared.enums import AccountTier
+from app.shared.external_io import ProviderTimeout
 
 
 def _payload(tier="FREE"):
@@ -320,8 +322,8 @@ def test_live_redis_tier_binding_and_cache_enforcement(client):
     import os
     from uuid import uuid4
 
+    from app.adapters.redis import RedisClient
     from app.core.config import Settings
-    from app.repositories.redis import RedisClient
 
     host = os.getenv("SEARCH_IDEMPOTENCY_REDIS_TEST_HOST")
     if not host:
@@ -390,8 +392,8 @@ def test_live_redis_tier_binding_and_cache_enforcement(client):
 def test_unknown_policy_check_result_cannot_start_search_or_replay_cache(
     invalid_result,
 ):
-    from app.schemas.analysis import InputPatternResponse
-    from app.services.progressive_search import ProgressiveSearchExecutor
+    from app.application.progressive.progressive_search import ProgressiveSearchExecutor
+    from app.contracts.search import InputPatternResponse
 
     store = Mock()
     store.check_account_tier.return_value = invalid_result

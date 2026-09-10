@@ -2,8 +2,8 @@ import os
 
 import pytest
 
+from app.adapters.postgres import PostgresConnectionFactory
 from app.core.config import Settings
-from app.repositories.postgres import PostgresConnectionFactory
 
 pytestmark = pytest.mark.integration
 

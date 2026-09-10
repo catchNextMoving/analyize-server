@@ -1,7 +1,7 @@
 from contextlib import contextmanager
 
 from app.core.config import Settings
-from app.repositories.market_symbol import PostgresMarketSymbolRepository
+from app.market_data.adapters.postgres_symbols import PostgresMarketSymbolRepository
 
 
 class ScriptedConnection:

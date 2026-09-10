@@ -1,4 +1,4 @@
-from app.features.shape_quality import ImageExtractionQuality
+from app.chart_interpretation.shape.shape_quality import ImageExtractionQuality
 
 
 def test_shape_quality_accepts_exact_threshold() -> None:

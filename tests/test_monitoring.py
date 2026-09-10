@@ -14,6 +14,11 @@ from redis_idempotency_support import make_idempotency_store as _store
 from test_progressive_idempotency import _input_pattern_call
 
 import app.main as main
+from app.contracts.search import (
+    AnalysisSearchResponse,
+    ResultSet,
+    SearchResultsResponse,
+)
 from app.core.concurrency import SearchTaskRunner
 from app.core.config import Settings
 from app.core.deadline import search_operation_deadline
@@ -25,12 +30,7 @@ from app.core.monitoring import (
     observed_search,
 )
 from app.core.monitoring_logging import MonitoringJsonFormatter
-from app.domain.enums import SearchStatus
-from app.schemas.analysis import (
-    AnalysisSearchResponse,
-    ResultSet,
-    SearchResultsResponse,
-)
+from app.shared.enums import SearchStatus
 
 
 @pytest.fixture
@@ -515,7 +515,7 @@ def test_effective_route_prefix_and_path_parameters(monitored_app, monkeypatch):
 
 
 def test_concurrent_progressive_duplicates_count_one_operation(monitored_app):
-    from app.schemas.analysis import InputPatternResponse
+    from app.contracts.search import InputPatternResponse
 
     started = threading.Event()
     release = threading.Event()
@@ -570,7 +570,9 @@ def test_concurrent_progressive_duplicates_count_one_operation(monitored_app):
 
 def test_contract_rejection_is_observed_before_execution(monitored_app):
     from app.api.progressive import progressive_exception_response
-    from app.services.progressive_search import ProgressiveSearchContractError
+    from app.application.progressive.progressive_search import (
+        ProgressiveSearchContractError,
+    )
 
     with monitoring_scope(monitored_app.state.monitoring):
         response = progressive_exception_response(

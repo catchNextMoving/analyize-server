@@ -1,12 +1,15 @@
-from app.core.canonical import canonical_json_hash
-from app.domain.models import CONTEXT_SCHEMA_VERSION, FEATURE_VERSION
-from app.schemas.analysis import (
+from app.application.progressive.progressive_contract import (
+    ProgressiveContractValidator,
+)
+from app.contracts.search import (
     EffectiveSearchOptionRequest,
     InputPattern,
     SearchContext,
     SearchResultsRequest,
 )
-from app.services.progressive_contract import ProgressiveContractValidator
+from app.contracts.versions import CONTEXT_SCHEMA_VERSION
+from app.core.canonical import canonical_json_hash
+from app.patterns.models import FEATURE_VERSION
 
 
 def _valid_request() -> SearchResultsRequest:

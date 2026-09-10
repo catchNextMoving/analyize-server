@@ -4,20 +4,17 @@ from math import inf, nan
 import pytest
 from pydantic import ValidationError
 
-from app.domain.enums import DistanceMetric, QuerySourceType, SearchProfile
-from app.domain.models import (
-    FEATURE_VERSION,
-    Candle,
-    SearchOptions,
-    WindowFeature,
-)
-from app.schemas.analysis import (
+from app.contracts.search import (
     AnalysisSearchRequest,
     DateRange,
     RerankWeights,
     SearchContext,
     SearchOptionRequest,
 )
+from app.market_data.models import Candle
+from app.patterns.models import FEATURE_VERSION, WindowFeature
+from app.shared.enums import DistanceMetric, QuerySourceType, SearchProfile
+from app.similarity_search.models import SearchOptions
 
 
 def test_request_contract_rejects_unknown_fields_at_every_input_level() -> None:

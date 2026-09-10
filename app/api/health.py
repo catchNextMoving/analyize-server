@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Request, Response, status
 
 from app import __version__
-from app.schemas.health import HealthResponse, ReadinessResponse
+from app.contracts.health import HealthResponse, ReadinessResponse
 
 router = APIRouter(tags=["health"])
 

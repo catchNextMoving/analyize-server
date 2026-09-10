@@ -5,34 +5,35 @@ from fastapi.testclient import TestClient
 from idempotency_support import install_passthrough_idempotency
 from image_support import CANDLE_PNG
 
-from app.core.config import get_settings
-from app.domain.enums import CandleInterval, TimeframeMode
-from app.domain.intervals import interval_duration
-from app.domain.models import CandleFeaturePoint, SearchOptions, WindowFeature
-from app.external_io import RepositoryResultLimitExceeded
-from app.features.chart_image import (
-    ExtractedChartMetadata,
+from app.application.bootstrap import build_analysis_service
+from app.chart_interpretation.metadata.models import ExtractedChartMetadata
+from app.chart_interpretation.shape.chart_shape import ImageShapeExtractor
+from app.chart_interpretation.shape.shape_quality import (
     ImageExtractionQuality,
     ImageShapeExtractionResult,
-    ImageShapeExtractor,
 )
+from app.contracts.search import AnalysisSearchRequest, DateRange, SearchResultsRequest
+from app.core.config import get_settings
 from app.main import create_app
-from app.repositories.market_data import (
+from app.market_data.adapters.memory_candles import (
     InMemoryMarketDataRepository,
-    MarketDataRepository,
     build_fixture_candles,
 )
-from app.repositories.market_symbol import InMemoryMarketSymbolRepository
-from app.schemas.analysis import AnalysisSearchRequest, DateRange, SearchResultsRequest
-from app.search.candidates import (
+from app.market_data.adapters.memory_symbols import InMemoryMarketSymbolRepository
+from app.market_data.intervals import interval_duration
+from app.market_data.ports import MarketDataRepository
+from app.market_data.resolver import MarketSymbolResolver
+from app.patterns.models import CandleFeaturePoint, WindowFeature
+from app.query_pattern.models import PreparationFailure
+from app.search_intent.options import candidate_intervals, candidate_pool_size
+from app.shared.enums import CandleInterval, TimeframeMode
+from app.shared.external_io import RepositoryResultLimitExceeded
+from app.similarity_search.adapters.postgres import _feature_table_name
+from app.similarity_search.models import SearchOptions
+from app.similarity_search.ports import (
     CandidateSearchRepository,
     FeatureTableNotFoundError,
-    _feature_table_name,
 )
-from app.services.analysis_service import AnalysisService
-from app.services.market_symbol_resolver import MarketSymbolResolver
-from app.services.query_preparation_models import PreparationFailure
-from app.services.search_options import candidate_intervals, candidate_pool_size
 
 _VALID_PNG = CANDLE_PNG
 
@@ -53,7 +54,9 @@ def test_database_extraction_confidence_is_independent_from_metadata_confidence(
                 warnings=[],
             )
 
-    service = AnalysisService(metadata_extractor=LowConfidenceMetadataExtractor())
+    service = build_analysis_service(
+        metadata_extractor=LowConfidenceMetadataExtractor()
+    )
 
     response = service.extract_input_pattern(
         AnalysisSearchRequest.model_validate(
@@ -174,7 +177,7 @@ def test_external_chart_image_search_does_not_require_crypto_metadata() -> None:
                 warnings=[],
             )
 
-    service = AnalysisService(
+    service = build_analysis_service(
         market_data=ForbiddenMarketDataRepository(),
         image_shape_extractor=FixtureImageShapeExtractor(),
     )
@@ -744,7 +747,7 @@ def test_integrated_scope_validation_skips_query_preparation() -> None:
                 "scope validation must run before image feature extraction"
             )
 
-    service = AnalysisService(
+    service = build_analysis_service(
         metadata_extractor=MissingSymbolMetadataExtractor(),
         market_data=UnexpectedMarketDataRepository(),
         image_shape_extractor=UnexpectedImageShapeExtractor(),
@@ -800,7 +803,7 @@ def test_input_pattern_scope_validation_skips_query_preparation() -> None:
                 "scope validation must run before image feature extraction"
             )
 
-    service = AnalysisService(
+    service = build_analysis_service(
         metadata_extractor=MissingSymbolMetadataExtractor(),
         market_data=UnexpectedMarketDataRepository(),
         image_shape_extractor=UnexpectedImageShapeExtractor(),
@@ -917,7 +920,7 @@ def test_feature_table_missing_returns_structured_not_found() -> None:
         ) -> list:
             raise FeatureTableNotFoundError("chart_window_feature_fixed_48")
 
-    service = AnalysisService(
+    service = build_analysis_service(
         market_data=InMemoryMarketDataRepository(),
         candidate_search=MissingFeatureTableCandidateSearch(),
     )
@@ -957,7 +960,7 @@ def test_input_pattern_uses_catalog_identity_when_exchange_is_not_market() -> No
                 exchange="TRADINGVIEW",
             )
 
-    service = AnalysisService(metadata_extractor=TradingViewMetadataExtractor())
+    service = build_analysis_service(metadata_extractor=TradingViewMetadataExtractor())
 
     response = service.extract_input_pattern(
         AnalysisSearchRequest.model_validate(
@@ -979,7 +982,7 @@ def test_input_pattern_uses_catalog_identity_when_exchange_is_not_market() -> No
 
 
 def test_input_pattern_normalizes_bare_crypto_base_symbol() -> None:
-    service = AnalysisService()
+    service = build_analysis_service()
 
     response = service.extract_input_pattern(
         AnalysisSearchRequest.model_validate(
@@ -1020,7 +1023,7 @@ def test_typed_market_data_failure_returns_structured_failed_response() -> None:
         ):
             raise RepositoryResultLimitExceeded("source candle limit exceeded")
 
-    service = AnalysisService(market_data=LimitedMarketDataRepository())
+    service = build_analysis_service(market_data=LimitedMarketDataRepository())
 
     response = service.search(
         AnalysisSearchRequest.model_validate(
@@ -1060,7 +1063,7 @@ def test_unexpected_market_data_error_is_not_swallowed() -> None:
         ):
             raise RuntimeError("programming bug")
 
-    service = AnalysisService(market_data=BrokenMarketDataRepository())
+    service = build_analysis_service(market_data=BrokenMarketDataRepository())
     request = AnalysisSearchRequest.model_validate(
         {
             "request_id": "req-market-data-programming-error",
@@ -1124,7 +1127,7 @@ def test_db_miss_can_use_image_shape_points_without_fake_ohlcv() -> None:
                 warnings=[],
             )
 
-    service = AnalysisService(
+    service = build_analysis_service(
         market_data=EmptyMarketDataRepository(),
         image_shape_extractor=FixtureImageShapeExtractor(),
     )
@@ -1202,7 +1205,7 @@ def test_image_shape_fallback_auto_selects_window_when_request_omits_window_size
                 warnings=[],
             )
 
-    service = AnalysisService(
+    service = build_analysis_service(
         market_data=EmptyMarketDataRepository(),
         image_shape_extractor=FixtureImageShapeExtractor(),
     )
@@ -1275,7 +1278,7 @@ def test_partial_db_coverage_falls_back_to_image_shape_points() -> None:
                 warnings=[],
             )
 
-    service = AnalysisService(
+    service = build_analysis_service(
         market_data=PartialMarketDataRepository(),
         image_shape_extractor=FixtureImageShapeExtractor(),
     )
@@ -1350,7 +1353,7 @@ def test_db_coverage_at_threshold_patches_large_tail_from_image() -> None:
                 warnings=[],
             )
 
-    service = AnalysisService(
+    service = build_analysis_service(
         market_data=RecentLagMarketDataRepository(),
         image_shape_extractor=FixtureImageShapeExtractor(),
     )
@@ -1429,7 +1432,7 @@ def test_recent_tail_patch_failure_does_not_full_image_fallback() -> None:
                 warnings=[],
             )
 
-    service = AnalysisService(
+    service = build_analysis_service(
         market_data=RecentLagMarketDataRepository(),
         image_shape_extractor=InsufficientImageShapeExtractor(),
     )
@@ -1499,7 +1502,7 @@ def test_low_quality_image_shape_requires_replacement_image() -> None:
                 warnings=[],
             )
 
-    service = AnalysisService(
+    service = build_analysis_service(
         market_data=EmptyMarketDataRepository(),
         image_shape_extractor=LowQualityImageShapeExtractor(),
     )
@@ -1540,7 +1543,7 @@ def test_unknown_image_candle_count_requests_image_reattachment() -> None:
                 warnings=[],
             )
 
-    service = AnalysisService(
+    service = build_analysis_service(
         image_shape_extractor=UnknownCountImageShapeExtractor(),
     )
     metadata = ExtractedChartMetadata(
@@ -1606,7 +1609,7 @@ def test_low_quality_image_shape_is_not_used_for_tail_patch() -> None:
                 count=46,
             )
 
-    service = AnalysisService(
+    service = build_analysis_service(
         market_data=RecentLagMarketDataRepository(),
         image_shape_extractor=LowQualityImageShapeExtractor(),
     )

@@ -1,18 +1,19 @@
 from datetime import datetime, timedelta, timezone
 
-from app.domain.enums import CandleInterval
-from app.domain.models import CandleFeaturePoint
-from app.features.chart_metadata import ExtractedChartMetadata
-from app.features.chart_shape import (
+from app.chart_interpretation.metadata.models import ExtractedChartMetadata
+from app.chart_interpretation.shape.chart_shape import (
     ImageExtractionQuality,
     ImageShapeExtractionResult,
     ImageShapeExtractor,
 )
-from app.repositories.market_data import MarketDataRepository, build_fixture_candles
-from app.schemas.analysis import DateRange
-from app.services.market_symbol_resolver import ResolvedMarketSymbol
-from app.services.query_preparation_models import PreparationFailure
-from app.services.query_source_resolver import QuerySourceResolver
+from app.contracts.search import DateRange
+from app.market_data.adapters.memory_candles import build_fixture_candles
+from app.market_data.models import ResolvedMarketSymbol
+from app.market_data.ports import MarketDataRepository
+from app.patterns.models import CandleFeaturePoint
+from app.query_pattern.models import PreparationFailure
+from app.query_pattern.source import QuerySourceResolver
+from app.shared.enums import CandleInterval
 
 
 class EmptyMarketDataRepository(MarketDataRepository):

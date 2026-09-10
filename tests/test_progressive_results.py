@@ -2,12 +2,12 @@ from fastapi.testclient import TestClient
 from idempotency_support import install_passthrough_idempotency
 from image_support import CANDLE_PNG
 
+from app.application.bootstrap import build_analysis_service
+from app.contracts.search import AnalysisSearchRequest, SearchResultsRequest
 from app.core.config import get_settings
 from app.main import create_app
-from app.repositories.market_data import InMemoryMarketDataRepository
-from app.schemas.analysis import AnalysisSearchRequest, SearchResultsRequest
-from app.services.analysis_service import AnalysisService
-from app.services.ranking_service import RankingService
+from app.market_data.adapters.memory_candles import InMemoryMarketDataRepository
+from app.similarity_search.ranking import RankingService
 
 _VALID_PNG = CANDLE_PNG
 
@@ -107,7 +107,7 @@ def test_search_results_endpoint_requires_search_context(monkeypatch) -> None:
 
 
 def test_search_results_rejects_mismatched_search_context_options() -> None:
-    service = AnalysisService()
+    service = build_analysis_service()
     input_response = service.extract_input_pattern(
         AnalysisSearchRequest.model_validate(
             {
@@ -153,7 +153,7 @@ def test_search_results_rejects_mismatched_search_context_options() -> None:
 
 
 def test_search_results_rejects_incompatible_feature_version() -> None:
-    service = AnalysisService()
+    service = build_analysis_service()
     input_response = service.extract_input_pattern(
         AnalysisSearchRequest.model_validate(
             {
@@ -240,7 +240,7 @@ def test_search_results_uses_search_context_source_and_reloads_query_candles() -
 
     ranking_service = SpyRankingService()
     market_data = SpyMarketDataRepository()
-    service = AnalysisService(
+    service = build_analysis_service(
         market_data=market_data,
         ranking_service=ranking_service,
     )

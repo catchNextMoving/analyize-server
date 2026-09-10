@@ -1,8 +1,6 @@
-from app.repositories.market_symbol import (
-    InMemoryMarketSymbolRepository,
-    MarketSymbol,
-)
-from app.services.market_symbol_resolver import MarketSymbolResolver
+from app.market_data.adapters.memory_symbols import InMemoryMarketSymbolRepository
+from app.market_data.models import MarketSymbol
+from app.market_data.resolver import MarketSymbolResolver
 
 
 def test_market_symbol_resolver_prefers_catalog_over_hardcoded_usdt() -> None:

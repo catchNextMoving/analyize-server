@@ -5,9 +5,10 @@ from zoneinfo import ZoneInfo
 import cv2
 from PIL import Image, ImageDraw, ImageFont
 
-from app.domain.enums import CandleInterval
-from app.features.chart_image import ExtractedChartMetadata, ImageShapeExtractor
-from app.schemas.analysis import DateRange
+from app.chart_interpretation.metadata.models import ExtractedChartMetadata
+from app.chart_interpretation.shape.chart_shape import ImageShapeExtractor
+from app.contracts.search import DateRange
+from app.shared.enums import CandleInterval
 
 
 def main() -> None:
