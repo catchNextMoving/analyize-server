@@ -10,14 +10,20 @@
 | --- | --- |
 | 프로젝트 | `catchnexttrading` / `analyze` |
 | 서비스 | Search Engine Server |
-| 작업 브랜치 | `refactor/search-contract-hardening` |
-| 진행 상태 | 1~6단계 주요 구현과 1~4단계 후속 보완 완료 |
-| 완료 단계 | 계약·도메인 강화, provider·timeout 경계, 후보/랭킹 정확성, 이미지/OCR 실패 경계, 서비스 계층 재구성, API·앱 조립 강화 |
-| 다음 단계 | 활성 코드 리팩터링 안건 없음; 대표 운영 데이터 측정과 비활성 OpenAI 경로는 별도 정책 시 진행 |
-| 최근 전체 검증 | `319 passed, 1 skipped` |
-| 최종 수정일 | 2026-08-24 |
+| 작업 브랜치 | `refactor/cohesive-subpackages` |
+| 진행 상태 | 1~6단계 주요 구현, 후속 보완, 기능 중심 모듈 재구성과 혼합 책임 클래스 분리를 로컬에서 완료 |
+| 완료 단계 | 계약·도메인 강화, provider·timeout 경계, 후보/랭킹 정확성, 이미지/OCR 실패 경계, 서비스 계층 재구성, API·앱 조립 강화, 기능별 모델·조회 계약·어댑터 분리, 계산·매핑·체크포인트·조립 책임 분리 |
+| 다음 단계 | 이번 책임 분리 범위에 남은 지적 없음; 대표 운영 데이터 측정과 비활성 OpenAI 경로는 별도 정책 시 진행 |
+| 최근 검증 | 회귀: `567 passed, 5 skipped`; 격리 PostgreSQL·Redis 연동: `5 passed`; 각 실행에서 기존 캐시 경고 1개 |
+| 최종 수정일 | 2026-09-11 |
 
-4-A, 4-B와 5단계 첫 lifecycle 묶음은 커밋 `7165cc8`, `e9fd1ff`, `79fa2d7`에 기록했다. 5단계 나머지 서비스 분리와 6단계 앱 조립은 `811e715`, `85952d5`에 기록했다. 최종 후보 보충, 잘못된 candle 실패 변환, 호환 delegation 제거는 `33bfab8`에 기록했다. Branch는 push됐고 `develop` 대상 pull request #8에서 추적한다.
+현재 패키지 경계, 모델 소유권, 입출력과 의존 규칙은 [코드 구조 안내](../search-engine/code/CODE_STRUCTURE_ko.md)에 정의한다. 기능 중심 재구성과 책임 분리는 로컬 검증을 마쳤다. 이 로컬 결과만으로 배포 준비나 프론트·Spring·검색서버 전체 흐름이 검증된 것은 아니다.
+
+기본 전체 테스트는 567개 통과이며 격리 서비스 환경 변수가 없는 연동 테스트 5개를 건너뛰었다. 이어서 `scripts/run_integration_tests.py`로 PostgreSQL 18과 Redis 8.2 임시 컨테이너를 생성해 연동 테스트 5개를 모두 통과했고, 컨테이너도 정리했다. 각 실행에서 기존 pytest 캐시 디렉터리 경고 1개가 발생했다. Ruff 정적·서식 검사가 통과했다. 전체 OpenAPI 정의와 통합·입력·결과 응답 11개 스냅샷이 클래스 분리 전과 동일하다. 계산식, 식별자·옵션 정책과 SQL 본문은 유지한다. 패키지 경계 테스트 5개는 어댑터 의존 방향, 공통 값 독립성, 순환 import 부재, 랭킹의 교환 계약 독립성과 흐름 조정의 구체 어댑터 독립성을 검사한다. 추가한 테스트 사례 19개는 새 경계, 응답 매핑, 가중치 검증, 체크포인트 결합·복원, 조기 실패와 응답 간 독립성을 다룬다.
+
+이번 책임 분리에서는 `RankingService`의 외부 결과 생성을 application 매핑으로 옮기고, 요청 해석은 내부 실패 결과를 반환하도록 변경했다. `SearchCheckpointBuilder`가 컨텍스트·입력 패턴 생성과 V2 옵션 결합을, `QueryCandleLoader`가 지연 DB 캔들 복원을 맡는다. `AnalysisService`와 `QueryPreparationService`는 협력 객체를 명시적으로 주입받으며 기본 객체 생성과 어댑터 선택은 `bootstrap.py`에 둔다. 쿼리 소스 선택, feature 조립과 후보 실행은 현재 응집된 책임을 유지하며 추가 래퍼를 만들지 않는다.
+
+이전 단계 기록(2026-08-24): 4-A, 4-B와 5단계 첫 lifecycle 묶음은 커밋 `7165cc8`, `e9fd1ff`, `79fa2d7`에 기록했다. 5단계 나머지 서비스 분리와 6단계 앱 조립은 `811e715`, `85952d5`에 기록했다. 최종 후보 보충, 잘못된 candle 실패 변환, 호환 delegation 제거는 `33bfab8`에 기록했다. 해당 과거 브랜치는 push됐고 `develop` 대상 pull request #8에서 추적했다.
 
 ## 2. 검수 목표와 원칙
 
@@ -40,6 +46,8 @@
 | 낮음 | 중복 코드, 이름 충돌, 불명확한 책임, 테스트와 디버깅 난이도 증가 |
 
 ## 3. 최초 6단계 검수 계획
+
+이전 계획의 디렉터리 이름은 당시 구조를 나타낸다. 현재 위치는 코드 구조 안내를 따른다.
 
 검수 순서는 외부 입력에서 내부 기반 계층과 실행 흐름을 거쳐 검색 알고리즘으로 들어가도록 정했다. 앞 단계의 계약과 불변식이 안정돼야 뒤 단계의 품질 판단을 신뢰할 수 있기 때문이다.
 
@@ -110,7 +118,7 @@
 
 현재 처리 상태: 빈 `request_id` 후속 계약을 포함해 1단계 발견 사항을 모두 해결했다. integrated와 progressive 계약 전체에서 request identifier를 trim하고 빈 값을 거절한다.
 
-주요 코드: [analysis.py](../../../app/schemas/analysis.py), [models.py](../../../app/domain/models.py), [canonical.py](../../../app/core/canonical.py), [search_intent.py](../../../app/features/search_intent.py)
+주요 코드: [analysis.py](../../../app/contracts/search.py), [시장 모델](../../../app/market_data/models.py), [패턴 모델](../../../app/patterns/models.py), [검색 모델](../../../app/similarity_search/models.py), [canonical.py](../../../app/core/canonical.py), [search_intent.py](../../../app/search_intent/resolution.py)
 
 검증: 알 수 없는 필드, 허용되지 않은 결과 수, timezone·기간, NaN/Infinity, feature 차원, domain 불변식과 내부 update 재검증을 추가했다.
 
@@ -141,14 +149,14 @@
 - `Settings.__post_init__`에서 backend, prefix, timezone, timeout, ratio, TTL과 자원 한도를 검증한다.
 - OpenAI timeout은 60초 전체 예산보다 작게, idempotency in-progress TTL은 최소 60초로 제한했다.
 - 비밀 설정을 `repr=False`로 만들고 빈 문자열과 local/production DB 변수 우선순위를 정규화했다.
-- [external_io.py](../../../app/external_io.py)에 provider/repository timeout, unavailable, invalid response, result-limit 오류 계층을 만들었다.
-- 앱 전체에서 재사용하는 [OpenAIClient](../../../app/clients/openai_client.py)를 만들고 lifespan에서 열고 닫는다.
+- [external_io.py](../../../app/shared/external_io.py)에 provider/repository timeout, unavailable, invalid response, result-limit 오류 계층을 만들었다.
+- 앱 전체에서 재사용하는 [OpenAIClient](../../../app/adapters/openai_client.py)를 만들고 lifespan에서 열고 닫는다.
 - OpenAI empty text, invalid JSON, non-object payload를 `ProviderInvalidResponse`로 변환한다.
 - PostgreSQL은 read-only로 연결하고 connect/query timeout을 전체 잔여 예산에 맞춘다.
 - DB driver 오류는 `RepositoryTimeout` 또는 `RepositoryUnavailable`로 변환한다.
 - 원본 candle query에 `DATABASE_MAX_SOURCE_CANDLES + 1` limit을 적용하고 기본 3000개 초과를 명시적으로 실패시킨다.
 - Redis command 전에 잔여 예산을 확인하고 idempotency 장애를 구조화 로그로 기록한다.
-- 시간봉 길이 계산을 [intervals.py](../../../app/domain/intervals.py)로 통합했다.
+- 시간봉 길이 계산을 [intervals.py](../../../app/market_data/intervals.py)로 통합했다.
 - integrated와 progressive 원본 candle 조회가 catalog에서 확정한 symbol, exchange와 market type을 요구하게 했고 PostgreSQL의 symbol-only market 우선순위를 제거했다.
 - 남은 `NotImplementedError` repository 기반을 구조적 `Protocol` 계약으로 교체하고 PostgreSQL market-symbol SQL·row 및 source-market identity 직접 테스트를 추가했다.
 - `APP_ENV`를 확정된 값과 alias로만 허용하고 `staging`/`production`은 production DB 우선순위 및 auto backend의 DB URL 필수 검증을 적용했다.
@@ -157,7 +165,7 @@
 
 현재 처리 상태: timeout, 비밀값 은폐, canonical JSON, provider 재사용, 오류 경계, 원본 candle의 정확한 market identity, 구조적 repository 계약, `APP_ENV` 검증과 PostgreSQL pool까지 모두 해결했다. PostgreSQL·Redis runtime readiness도 실제 공유 연결을 확인한다. 비활성 OpenAI adapter에는 잘못된 timezone 방어 fallback이 남아 있지만 활성 application 구성은 adapter 생성 전에 잘못된 timezone을 거절하므로 해당 비활성 경로 변경은 보류한다.
 
-주요 코드: [config.py](../../../app/core/config.py), [openai_client.py](../../../app/clients/openai_client.py), [postgres.py](../../../app/repositories/postgres.py), [redis.py](../../../app/repositories/redis.py), [market_data.py](../../../app/repositories/market_data.py)
+주요 코드: [config.py](../../../app/core/config.py), [openai_client.py](../../../app/adapters/openai_client.py), [postgres.py](../../../app/adapters/postgres.py), [redis.py](../../../app/adapters/redis.py), [시장 조회 계약](../../../app/market_data/ports.py), [PostgreSQL 캔들 어댑터](../../../app/market_data/adapters/postgres_candles.py)
 
 검증: 설정 경계·비밀 repr, OpenAI client 재사용과 오류 변환, PostgreSQL timeout/read-only/close, row 상한, Redis fail-closed 회귀 테스트를 추가했다.
 
@@ -188,7 +196,7 @@
 - provider/repository 로그에 `request_id`, `failure_stage`, `error_type`, `elapsed_ms`를 추가한다.
 - idempotency canonical payload에서 비표준 JSON을 거절하고 Redis 소유권 실패는 fail-closed를 유지한다.
 
-주요 코드: [concurrency.py](../../../app/core/concurrency.py), [deadline.py](../../../app/core/deadline.py), [main.py](../../../app/main.py), [analysis.py](../../../app/api/analysis.py), [analysis_service.py](../../../app/services/analysis_service.py)
+주요 코드: [concurrency.py](../../../app/core/concurrency.py), [deadline.py](../../../app/core/deadline.py), [main.py](../../../app/main.py), [analysis.py](../../../app/api/analysis.py), [analysis_service.py](../../../app/application/analysis_service.py)
 
 검증: deadline 생성·해제, 잔여 시간, concurrency limit, context 전파, 하위 I/O budget, repository 예상 오류와 코드 오류의 구분, progressive idempotency 회귀를 확인했다.
 
@@ -223,7 +231,7 @@
 
 #### 저품질 이미지 중단
 
-- 품질 정책을 [shape_quality.py](../../../app/features/shape_quality.py)에 단일 정의했다.
+- 품질 정책을 [shape_quality.py](../../../app/chart_interpretation/shape/shape_quality.py)에 단일 정의했다.
 - `quality_score < 0.35`이거나 실제 region detection과 명시적 layout fallback이 모두 없으면 `is_usable=False`다. fallback은 별도 표시하며 동일한 품질 임계값을 통과한 추출 근거가 있을 때만 사용할 수 있다.
 - 전체 image fallback은 후보 검색을 하지 않고 `needs_clarification`, `missing_fields=["image"]`, `low_image_quality`와 `이미지 품질이 저조합니다. 다른 이미지를 선택해 주세요.`를 반환한다.
 - tail patch가 저품질이면 patch만 건너뛰고 사용 가능한 DB source를 유지한다.
@@ -257,15 +265,15 @@
 
 | 모듈 | 책임 | 규모 |
 | --- | --- | --- |
-| [chart_shape.py](../../../app/features/chart_shape.py) | 안전한 runtime 경계, image decode, 전략 순서, window 선택, 품질 계산과 공개 API | 263줄 |
-| [candle_detection.py](../../../app/features/candle_detection.py) | 공통 color detection 준비, mask 충분성, monochrome foreground | 약 109줄 |
-| [image_candle_count.py](../../../app/features/image_candle_count.py) | colored·monochrome·x-profile·periodic candle 수와 visible x-range | 약 366줄 |
-| [shape_sampling.py](../../../app/features/shape_sampling.py) | binned sampling, point model, bucket·outlier·보간·정규화 | 약 582줄 |
-| [shape_fallbacks.py](../../../app/features/shape_fallbacks.py) | legacy colored 및 monochrome fallback 전략 | 약 345줄 |
-| [candle_masks.py](../../../app/features/candle_masks.py) | 색상 후보, polarity, component·overlay 정리와 명시적 package API | 약 422줄 |
-| [candle_count.py](../../../app/features/candle_count.py) | pixel·badge·시간축 candle 수 evidence 병합 정책 | 약 101줄 |
-| [shape_normalization.py](../../../app/features/shape_normalization.py) | feature point 보간과 공통 image 가격 곡선 | 약 110줄 |
-| [shape_quality.py](../../../app/features/shape_quality.py) | 품질 임계값, region telemetry, 결과 사용 가능 여부와 안내문 | 42줄 |
+| [chart_shape.py](../../../app/chart_interpretation/shape/chart_shape.py) | 안전한 runtime 경계, image decode, 전략 순서, window 선택, 품질 계산과 공개 API | 263줄 |
+| [candle_detection.py](../../../app/chart_interpretation/image/candle_detection.py) | 공통 color detection 준비, mask 충분성, monochrome foreground | 약 109줄 |
+| [image_candle_count.py](../../../app/chart_interpretation/image/image_candle_count.py) | colored·monochrome·x-profile·periodic candle 수와 visible x-range | 약 366줄 |
+| [shape_sampling.py](../../../app/chart_interpretation/shape/shape_sampling.py) | binned sampling, point model, bucket·outlier·보간·정규화 | 약 582줄 |
+| [shape_fallbacks.py](../../../app/chart_interpretation/shape/shape_fallbacks.py) | legacy colored 및 monochrome fallback 전략 | 약 345줄 |
+| [candle_masks.py](../../../app/chart_interpretation/image/candle_masks.py) | 색상 후보, polarity, component·overlay 정리와 명시적 package API | 약 422줄 |
+| [candle_count.py](../../../app/chart_interpretation/shape/candle_count.py) | pixel·badge·시간축 candle 수 evidence 병합 정책 | 약 101줄 |
+| [shape_normalization.py](../../../app/chart_interpretation/shape/shape_normalization.py) | feature point 보간과 공통 image 가격 곡선 | 약 110줄 |
+| [shape_quality.py](../../../app/chart_interpretation/shape/shape_quality.py) | 품질 임계값, region telemetry, 결과 사용 가능 여부와 안내문 | 42줄 |
 
 - `chart_shape.py`의 mask private helper 20여 개 재노출을 제거하고 `candle_masks.py`에 작은 명시적 package API를 만들었다.
 - OCR과 단위 테스트는 facade의 private 구현이 아니라 실제 소유 모듈을 직접 사용하도록 변경했다.
@@ -308,7 +316,7 @@
 - tie 정책 보정 후 candidate/ranking/API/progressive 검증: `84 passed, 1 skipped`
 - 이번 묶음 이후 전체 suite: `249 passed, 1 skipped`
 
-4-A 후속에서 edge case 의미를 대조한 결과 `clamp`와 선형 `slope`는 완전히 같아 [numeric.py](../../../app/domain/numeric.py)로 중앙화했다. min-max normalize는 candle feature 경로가 빈 입력을 거절하고 ranking 경로는 빈 목록을 반환하므로 의미가 달라 별도 구현을 유지한다. 활성 backend가 `local_ocr`와 heuristic인 동안 OpenAI intent 문구 변경은 명시적으로 보류한다.
+4-A 후속에서 edge case 의미를 대조한 결과 `clamp`와 선형 `slope`는 완전히 같아 [numeric.py](../../../app/shared/numeric.py)로 중앙화했다. min-max normalize는 candle feature 경로가 빈 입력을 거절하고 ranking 경로는 빈 목록을 반환하므로 의미가 달라 별도 구현을 유지한다. 활성 backend가 `local_ocr`와 heuristic인 동안 OpenAI intent 문구 변경은 명시적으로 보류한다.
 
 ## 10. 5단계 서비스 계층 검수 및 구현
 
@@ -367,11 +375,11 @@
 네 번째 5단계 묶음에서는 scope를 조기에 검증하고 공통 정책 mapping을 중앙화했으며 서비스 orchestrator를 책임별로 분리했다.
 
 - integrated 검색과 progressive `/input-pattern`은 metadata, intent, catalog 해석 직후이면서 market candle 조회와 이미지 feature 추출 전 필수 scope를 검증한다. 이미지·prompt·파일명·catalog가 필수 scope 값을 채울 수 있으므로 metadata 해석 자체는 이 검증보다 먼저 유지한다.
-- [SearchRequestResolver](../../../app/services/search_request_resolver.py)가 metadata 추출, intent 반영, 요청 검증과 market symbol 해석을 담당한다.
-- [QueryPreparationService](../../../app/services/query_preparation.py)는 source resolution과 feature assembly를 조정하는 façade다.
-- [QuerySourceResolver](../../../app/services/query_source_resolver.py)가 DB/image query source 선택, coverage 판정, fallback과 tail patch source 준비를 담당한다. [QueryFeatureAssembler](../../../app/services/query_feature_assembler.py)는 fixed-window feature 생성, hybrid tail 정렬, confidence 계산과 frontend price-level projection을 담당한다.
-- [SearchExecutionService](../../../app/services/search_execution.py)는 후보 조회와 reranking을 계속 담당하고, [SearchResponseMapper](../../../app/services/search_response_mapper.py)가 외부 응답 조립을 담당한다.
-- [search_options.py](../../../app/services/search_options.py)는 integrated/progressive가 하나의 `SearchOptions` builder와 scope 규칙을 공유하게 한다. [market_policy.py](../../../app/domain/market_policy.py)는 quote asset 및 market type 우선순위의 단일 출처이며 interval duration은 계속 `domain/intervals.py`에 중앙화되어 있다.
+- [SearchRequestResolver](../../../app/application/request.py)가 metadata 추출, intent 반영, 요청 검증과 market symbol 해석을 담당한다.
+- [QueryPreparationService](../../../app/query_pattern/preparation.py)는 source resolution과 feature assembly를 조정하는 façade다.
+- [QuerySourceResolver](../../../app/query_pattern/source.py)가 DB/image query source 선택, coverage 판정, fallback과 tail patch source 준비를 담당한다. [QueryFeatureAssembler](../../../app/query_pattern/assembly.py)는 fixed-window feature 생성, hybrid tail 정렬, confidence 계산과 frontend price-level projection을 담당한다.
+- [SearchExecutionService](../../../app/similarity_search/execution.py)는 후보 조회와 reranking을 계속 담당하고, [SearchResponseMapper](../../../app/application/responses.py)가 외부 응답 조립을 담당한다.
+- [search_options.py](../../../app/search_intent/options.py)는 integrated/progressive가 하나의 `SearchOptions` builder와 scope 규칙을 공유하게 한다. [market_policy.py](../../../app/market_data/policy.py)는 quote asset 및 market type 우선순위의 단일 출처이며 interval duration은 계속 `market_data/intervals.py`에 중앙화되어 있다.
 - `AnalysisService`는 얇은 흐름 coordinator가 됐다. Source resolution과 feature assembly 동작은 각 책임 component를 직접 테스트하고, `QueryPreparationService`에는 façade 조정에 집중한 테스트만 둔다. 임시 private 호환 위임 메서드는 제거했다.
 
 - 서비스 분리/정책/API 집중 검증: `97 passed`

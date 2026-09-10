@@ -1,13 +1,16 @@
 from datetime import datetime, timedelta, timezone
 
-from app.domain.enums import CandleInterval, QuerySourceType
-from app.features.chart_metadata import ExtractedChartMetadata
-from app.features.chart_shape import ImageShapeExtractor
-from app.repositories.market_data import MarketDataRepository, build_fixture_candles
-from app.schemas.analysis import DateRange
-from app.services.market_symbol_resolver import ResolvedMarketSymbol
-from app.services.query_preparation import QueryPreparationService
-from app.services.query_preparation_models import PreparedQuery
+from app.chart_interpretation.metadata.models import ExtractedChartMetadata
+from app.chart_interpretation.shape.chart_shape import ImageShapeExtractor
+from app.contracts.search import DateRange
+from app.market_data.adapters.memory_candles import build_fixture_candles
+from app.market_data.models import ResolvedMarketSymbol
+from app.market_data.ports import MarketDataRepository
+from app.query_pattern.assembly import QueryFeatureAssembler
+from app.query_pattern.models import PreparedQuery
+from app.query_pattern.preparation import QueryPreparationService
+from app.query_pattern.source import QuerySourceResolver
+from app.shared.enums import CandleInterval, QuerySourceType
 
 
 class CompleteMarketDataRepository(MarketDataRepository):
@@ -37,10 +40,13 @@ class ForbiddenImageShapeExtractor(ImageShapeExtractor):
 
 def test_prepare_coordinates_resolver_and_assembler_through_public_contract() -> None:
     service = QueryPreparationService(
-        market_data=CompleteMarketDataRepository(),
-        image_shape_extractor=ForbiddenImageShapeExtractor(),
-        db_min_coverage_ratio=0.7,
-        db_start_tolerance_intervals=2,
+        source_resolver=QuerySourceResolver(
+            market_data=CompleteMarketDataRepository(),
+            image_shape_extractor=ForbiddenImageShapeExtractor(),
+            db_min_coverage_ratio=0.7,
+            db_start_tolerance_intervals=2,
+        ),
+        feature_assembler=QueryFeatureAssembler(),
     )
 
     prepared = service.prepare(

@@ -2,7 +2,9 @@ import argparse
 import json
 from pathlib import Path
 
-from app.features.chart_metadata_ocr import extract_local_chart_metadata
+from app.chart_interpretation.metadata.chart_metadata_ocr import (
+    extract_local_chart_metadata,
+)
 
 
 def main() -> None:

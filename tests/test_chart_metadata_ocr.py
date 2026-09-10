@@ -4,37 +4,42 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-import app.features.chart_metadata_ocr as chart_metadata_ocr
-import app.features.chart_ocr_debug as chart_ocr_debug
-from app.clients.openai_metadata import OpenAIChartMetadataExtractor
-from app.core.config import Settings
-from app.domain.enums import CandleInterval, ProductForm
-from app.features.chart_layout_recognition import (
+import app.chart_interpretation.metadata.chart_metadata_ocr as chart_metadata_ocr
+import app.chart_interpretation.metadata.chart_ocr_debug as chart_ocr_debug
+from app.application.bootstrap import _metadata_extractor
+from app.chart_interpretation.adapters.openai_metadata import (
+    OpenAIChartMetadataExtractor,
+)
+from app.chart_interpretation.metadata.chart_layout_recognition import (
     selected_mobile_timeframe_candidate,
 )
-from app.features.chart_metadata_ocr import (
+from app.chart_interpretation.metadata.chart_metadata_ocr import (
     LocalChartMetadataExtractor,
     LocalMetadataExtraction,
     extract_local_chart_metadata,
 )
-from app.features.chart_metadata_types import OcrTextCandidate, ParsedTimeTick
-from app.features.chart_ocr_candidates import (
+from app.chart_interpretation.metadata.chart_metadata_types import (
+    OcrTextCandidate,
+    ParsedTimeTick,
+)
+from app.chart_interpretation.metadata.chart_ocr_candidates import (
     candle_count_badge_hint,
     classify_instrument,
     interval_candidates,
     symbol_candidates,
 )
-from app.features.chart_ocr_candidates import (
+from app.chart_interpretation.metadata.chart_ocr_candidates import (
     parse_interval as parse_ocr_interval,
 )
-from app.features.chart_time_axis import (
+from app.chart_interpretation.metadata.chart_time_axis import (
     infer_interval_from_date_range_and_candle_count,
     infer_visible_date_range,
     looks_like_time_tick,
     visible_time_ticks,
 )
-from app.schemas.analysis import AnalysisSearchRequest, DateRange
-from app.services.analysis_service import _metadata_extractor
+from app.contracts.search import AnalysisSearchRequest, DateRange
+from app.core.config import Settings
+from app.shared.enums import CandleInterval, ProductForm
 
 _LOCAL_CHART_REGRESSION_EXPECTATIONS = {
     "test4.jpg": ("LABUSDT", CandleInterval.ONE_DAY),

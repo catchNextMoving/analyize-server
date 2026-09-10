@@ -14,6 +14,19 @@ from redis_idempotency_support import FakeRedisClient
 from redis_idempotency_support import make_idempotency_store as _store
 
 import app.main as main
+from app.adapters.idempotency import RedisIdempotencyStore
+from app.adapters.redis import RedisClient
+from app.application.bootstrap import build_analysis_service
+from app.application.progressive.progressive_search import (
+    ProgressiveResponseValidationError,
+    validate_progressive_response_json,
+)
+from app.contracts.search import (
+    EffectiveSearchOptionRequest,
+    InputPatternResponse,
+    SearchResultsResponse,
+)
+from app.contracts.versions import CONTEXT_SCHEMA_VERSION
 from app.core.canonical import canonical_json_hash
 from app.core.concurrency import SearchTaskRunner
 from app.core.config import Settings, get_settings
@@ -24,20 +37,9 @@ from app.core.idempotency import (
     IdempotencyKeyReused,
     IdempotencyRequestInProgress,
 )
-from app.domain.enums import SearchStatus
-from app.domain.models import CONTEXT_SCHEMA_VERSION, FEATURE_VERSION
 from app.main import create_app
-from app.repositories.idempotency import RedisIdempotencyStore
-from app.repositories.redis import RedisClient
-from app.schemas.analysis import (
-    EffectiveSearchOptionRequest,
-    InputPatternResponse,
-    SearchResultsResponse,
-)
-from app.services.progressive_search import (
-    ProgressiveResponseValidationError,
-    validate_progressive_response_json,
-)
+from app.patterns.models import FEATURE_VERSION
+from app.shared.enums import SearchStatus
 
 _VALID_PNG = CANDLE_PNG
 
@@ -713,8 +715,9 @@ def test_rejected_image_is_validated_once_and_reused_after_claim(monkeypatch):
     import numpy as np
     from image_support import encode_image
 
-    from app.features.chart_image_validation import LocalChartImageValidator
-    from app.services.analysis_service import AnalysisService
+    from app.chart_interpretation.image.chart_image_validation import (
+        LocalChartImageValidator,
+    )
 
     redis_client = FakeRedisClient()
     validator = LocalChartImageValidator()
@@ -725,7 +728,7 @@ def test_rejected_image_is_validated_once_and_reused_after_claim(monkeypatch):
         return original_validate(image_bytes)
 
     validator.validate = Mock(side_effect=validate_after_claim)
-    service = AnalysisService(image_validator=validator)
+    service = build_analysis_service(image_validator=validator)
     client = _idempotent_client(monkeypatch, service, redis_client)
     content = encode_image(np.zeros((420, 760, 3), np.uint8))
     responses = [
@@ -749,10 +752,11 @@ def test_previous_execution_cache_cannot_bypass_image_validation(monkeypatch):
     import numpy as np
     from image_support import encode_image
 
+    from app.chart_interpretation.image.chart_image_validation import (
+        LocalChartImageValidator,
+    )
+    from app.contracts.search import AnalysisSearchRequest
     from app.core.canonical import canonical_payload_hash
-    from app.features.chart_image_validation import LocalChartImageValidator
-    from app.schemas.analysis import AnalysisSearchRequest
-    from app.services.analysis_service import AnalysisService
 
     redis_client = FakeRedisClient()
     request = AnalysisSearchRequest(request_id="old-cache")
@@ -776,7 +780,7 @@ def test_previous_execution_cache_cannot_bypass_image_validation(monkeypatch):
     validator = LocalChartImageValidator()
     validator.validate = Mock(wraps=validator.validate)
     client = _idempotent_client(
-        monkeypatch, AnalysisService(image_validator=validator), redis_client
+        monkeypatch, build_analysis_service(image_validator=validator), redis_client
     )
     response = client.post(
         "/api/v1/searches/input-pattern",
@@ -795,9 +799,7 @@ def test_replacement_image_requires_new_request_and_can_then_proceed(monkeypatch
     import numpy as np
     from image_support import encode_image
 
-    from app.services.analysis_service import AnalysisService
-
-    client = _idempotent_client(monkeypatch, AnalysisService())
+    client = _idempotent_client(monkeypatch, build_analysis_service())
 
     def send(request_id, content):
         return client.post(
@@ -836,8 +838,6 @@ def test_real_redis_replacement_response_reuse_and_new_image(monkeypatch):
     import numpy as np
     from image_support import encode_image
 
-    from app.services.analysis_service import AnalysisService
-
     host = os.getenv("SEARCH_IDEMPOTENCY_REDIS_TEST_HOST")
     if not host:
         pytest.skip("requires isolated live Redis")
@@ -861,7 +861,7 @@ def test_real_redis_replacement_response_reuse_and_new_image(monkeypatch):
         store.redis_key(f"chart-search:{request_id}:input-pattern", "input-pattern")
         for request_id in request_ids
     ]
-    client = _idempotent_client(monkeypatch, AnalysisService(), redis_client)
+    client = _idempotent_client(monkeypatch, build_analysis_service(), redis_client)
 
     def send(request_id, content):
         return client.post(
@@ -911,9 +911,7 @@ def test_unsupported_intent_warning_is_cached_and_prompt_change_requires_new_key
 ):
     from unittest.mock import Mock
 
-    from app.services.analysis_service import AnalysisService
-
-    service = AnalysisService()
+    service = build_analysis_service()
     resolver = service.request_resolver.search_intent_resolver
     resolver.resolve = Mock(wraps=resolver.resolve)
     client = _idempotent_client(monkeypatch, service)
@@ -943,9 +941,8 @@ def test_unsupported_intent_warning_is_cached_and_prompt_change_requires_new_key
 
 
 def test_previous_intent_cache_cannot_hide_unsupported_warning(monkeypatch):
+    from app.contracts.search import AnalysisSearchRequest
     from app.core.canonical import canonical_payload_hash
-    from app.schemas.analysis import AnalysisSearchRequest
-    from app.services.analysis_service import AnalysisService
 
     redis_client = FakeRedisClient()
     request = AnalysisSearchRequest.model_validate(
@@ -971,7 +968,7 @@ def test_previous_intent_cache_cannot_hide_unsupported_warning(monkeypatch):
         }
     )
     redis_client.values[previous_key] = old_record
-    client = _idempotent_client(monkeypatch, AnalysisService(), redis_client)
+    client = _idempotent_client(monkeypatch, build_analysis_service(), redis_client)
     response = _input_pattern_call(client, "old-intent-cache", request.prompt_text)
     assert response.status_code == 200
     assert response.json()["status"] == "ok"
@@ -987,8 +984,6 @@ def test_previous_intent_cache_cannot_hide_unsupported_warning(monkeypatch):
 @pytest.mark.integration
 def test_real_redis_unsupported_intent_warning_reuse(monkeypatch):
     from uuid import uuid4
-
-    from app.services.analysis_service import AnalysisService
 
     host = os.getenv("SEARCH_IDEMPOTENCY_REDIS_TEST_HOST")
     if not host:
@@ -1013,7 +1008,7 @@ def test_real_redis_unsupported_intent_warning_reuse(monkeypatch):
         store.redis_key(f"chart-search:{request_id}:input-pattern", "input-pattern")
         for request_id in request_ids
     ]
-    client = _idempotent_client(monkeypatch, AnalysisService(), redis_client)
+    client = _idempotent_client(monkeypatch, build_analysis_service(), redis_client)
     try:
         first = _input_pattern_call(client, request_ids[0], "RSI가 30 이하")
         retry = _input_pattern_call(client, request_ids[0], "RSI가 30 이하")

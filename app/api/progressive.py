@@ -1,6 +1,10 @@
 from fastapi import Request
 from starlette.responses import JSONResponse
 
+from app.application.progressive.progressive_search import (
+    ProgressiveSearchContractError,
+)
+from app.contracts.search import ProgressiveErrorDetail, ProgressiveErrorResponse
 from app.core.idempotency import (
     IdempotencyCompletionLost,
     IdempotencyKeyReused,
@@ -8,8 +12,6 @@ from app.core.idempotency import (
     IdempotencyStoreUnavailable,
 )
 from app.core.monitoring import record_progressive_error
-from app.schemas.analysis import ProgressiveErrorDetail, ProgressiveErrorResponse
-from app.services.progressive_search import ProgressiveSearchContractError
 
 PROGRESSIVE_ERROR_RESPONSES = {
     400: {

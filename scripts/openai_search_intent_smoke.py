@@ -2,16 +2,16 @@ import argparse
 import json
 from datetime import datetime
 
-from app.clients.openai_search_intent import OpenAISearchIntentResolver
+from app.chart_interpretation.metadata.models import ExtractedChartMetadata
+from app.contracts.search import AnalysisSearchRequest, DateRange, SearchOptionRequest
 from app.core.config import get_settings
-from app.domain.enums import CandleInterval, SearchProfile
-from app.features.chart_image import ExtractedChartMetadata
-from app.features.search_intent import (
+from app.search_intent.adapters.openai_search_intent import OpenAISearchIntentResolver
+from app.search_intent.resolution import (
     HeuristicSearchIntentResolver,
     SearchIntentResolver,
     resolution_from_payload,
 )
-from app.schemas.analysis import AnalysisSearchRequest, DateRange, SearchOptionRequest
+from app.shared.enums import CandleInterval, SearchProfile
 
 
 def main() -> None:

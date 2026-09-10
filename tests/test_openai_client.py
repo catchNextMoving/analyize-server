@@ -4,15 +4,17 @@ import pytest
 from fastapi.testclient import TestClient
 
 import app.main as main
-from app.clients.openai_client import OpenAIClient
-from app.clients.openai_metadata import OpenAIChartMetadataExtractor
-from app.clients.openai_search_intent import OpenAISearchIntentResolver
+from app.adapters.openai_client import OpenAIClient
+from app.application.bootstrap import create_analysis_service
+from app.chart_interpretation.adapters.openai_metadata import (
+    OpenAIChartMetadataExtractor,
+)
+from app.chart_interpretation.metadata.models import ExtractedChartMetadata
+from app.contracts.search import AnalysisSearchRequest
 from app.core.config import Settings
 from app.core.deadline import search_operation_deadline
-from app.external_io import ProviderTimeout
-from app.features.chart_metadata import ExtractedChartMetadata
-from app.schemas.analysis import AnalysisSearchRequest
-from app.services.analysis_service import create_analysis_service
+from app.search_intent.adapters.openai_search_intent import OpenAISearchIntentResolver
+from app.shared.external_io import ProviderTimeout
 
 
 class FakeResponses:

@@ -1,13 +1,13 @@
 import pytest
 from pydantic import ValidationError
 
-from app.domain.enums import CandleInterval
-from app.features.chart_image import ExtractedChartMetadata
-from app.features.search_intent import (
+from app.chart_interpretation.metadata.models import ExtractedChartMetadata
+from app.contracts.search import AnalysisSearchRequest
+from app.search_intent.resolution import (
     HeuristicSearchIntentResolver,
     resolution_from_payload,
 )
-from app.schemas.analysis import AnalysisSearchRequest
+from app.shared.enums import CandleInterval
 
 
 def test_heuristic_resolver_extracts_explicit_prompt_slots() -> None:
@@ -333,7 +333,7 @@ def test_existing_supported_quote_symbol_exclusion_is_not_duplicated():
 
 
 def test_malformed_prompt_date_is_not_a_metadata_runtime_failure():
-    from app.features.chart_metadata import ChartMetadataExtractor
+    from app.chart_interpretation.metadata.chart_metadata import ChartMetadataExtractor
 
     request = AnalysisSearchRequest(
         request_id="invalid-date",

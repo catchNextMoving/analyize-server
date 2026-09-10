@@ -1,8 +1,8 @@
-from app.clients.openai_metadata import (
+from app.chart_interpretation.adapters.openai_metadata import (
     OpenAIChartMetadataExtractor,
     _metadata_from_payload,
 )
-from app.schemas.analysis import AnalysisSearchRequest
+from app.contracts.search import AnalysisSearchRequest
 
 
 def test_metadata_from_payload_parses_structured_output() -> None:

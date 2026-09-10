@@ -1,0 +1,142 @@
+# 차트 해석 정책
+
+[문서 안내](../INDEX_ko.md) · [전체 처리 흐름](../PIPELINE_ko.md)
+
+## 이미지 검증 근거
+
+로컬 구조 검출기는 몸통과 중앙 꼬리가 반복되는 배치 또는 검출된 차트 영역의 조밀한 두 색상 세로 캔들 근거를 검사한다. 캔들 근거가 충분하지 않은 이미지는 모두 같은 이미지 교체 응답으로 처리하며 ‘차트 아님’과 ‘판별 불확실’을 따로 분류하지 않는다. 색상·압축·겹침·매우 가는 캔들 때문에 이미지 교체가 필요할 수도 있다. 합성 테스트와 로컬 차트 자료만으로 운영 전체 정확도를 보장하지 않는다. 이미지 검증에는 OpenCV가 필요하며 긴 변 2400픽셀과 후보 수 제한으로 처리량을 제한한다. 검증 시간은 `image_validation` 단계로 기록한다.
+
+## Chart Metadata Extraction
+
+이미지에서 먼저 찾아야 하는 값:
+
+```text
+symbol
+exchange
+interval
+visible_start_time
+visible_end_time
+chart_type
+confidence
+uncertain_fields
+```
+
+검색 파이프라인의 metadata extractor는 `METADATA_EXTRACTOR_BACKEND`로 선택한다. 안전한 기본값은 `local_ocr`다.
+
+```text
+local_ocr
+  - request field와 filename/prompt hint를 먼저 사용
+  - OpenCV로 이미지 decode/debug crop 생성
+  - RapidOCR ONNX runtime으로 symbol, interval, x축 tick 텍스트 OCR
+  - rule parser로 date_range 추정
+
+hybrid
+  - local_ocr 결과에 누락 필드가 있을 때만 OpenAI vision 호출
+  - OPENAI_API_KEY가 없으면 local_ocr로 안전하게 동작
+  - 이미지 외부 전송에 대한 서비스 정책과 사용자 동의가 마련된 경우에만 사용
+
+openai
+  - local_ocr 결과를 fallback으로 사용하고 OpenAI vision으로 누락 source metadata 보완
+  - OPENAI_API_KEY 필수
+```
+
+OpenAI vision prompt는 가상화폐뿐 아니라 주식, ETF, 지수, 원자재, 외환 원본 차트를 지원하며, 원본 종목명과 자산군을 가상화폐 symbol로 변환하지 않는다.
+
+로컬 OCR 원칙:
+
+```text
+request/UI 구조화 값과 prompt/filename hint를 먼저 신뢰한다.
+이미지에서 읽어야 하는 필드가 남아 있으면 local OCR로 보완한다.
+필수 metadata가 부족해도 이미지 형상 추출이 가능하면 image_extracted 검색을 진행한다.
+```
+
+서버 구현:
+
+```text
+ChartMetadataExtractor
+  - LocalChartMetadataExtractor의 fallback extractor
+  - request field > filename/prompt hint 순서로 보완
+
+OpenAIChartMetadataExtractor
+  - hybrid/openai backend에서 원본 종목명, 자산군, interval, 날짜 범위를 보완
+
+LocalChartMetadataExtractor
+  - 모든 metadata backend의 로컬 우선 단계
+  - request field > filename/prompt hint > OCR 결과 순서로 보완
+  - x축 tick 위치를 선형 보간해 visible date range 추정
+```
+
+이미지가 없거나 선택한 검색 범위가 누락 metadata를 실제로 요구할 때만 `needs_clarification`을 반환한다.
+
+```text
+missing_fields:
+- symbol
+- interval
+- date_range
+```
+
+로컬 OCR의 종합 confidence는 symbol, interval, 시간 tick, date range를 합친 진단용 요약값으로 유지한다. 필드 채택은 독립적으로 판단한다. 직접 읽은 interval은 일치하는 OCR/visual 후보의 confidence를 사용한다. 날짜 범위 길이와 candle 수로 interval을 추론한 경우 기간 오차·시간 tick confidence로 계산한 적합도 confidence를 로컬 결과에 기록하며, adapter는 존재하지 않는 OCR interval 후보를 찾는 대신 이 명시적 confidence를 평가한다. 추정 date range는 여전히 충분히 신뢰할 수 있는 시간 tick이 최소 두 개 있어야 한다. 종합 점수가 낮으면 `low_metadata_confidence` warning을 추가하지만 자체 근거가 임계값을 넘은 다른 필드까지 폐기하지 않는다. hybrid mode는 여전히 누락된 필드만 OpenAI backend로 보낸다.
+
+`symbol + interval + date_range`가 모두 있고 원본 종목이 지원되는 가상화폐이면 DB OHLCV 조회 단계로 넘어간다. 메타데이터가 일부 누락됐거나 원본이 주식 등 외부 자산이어도 이미지 형상 추출에 성공하면 `query_source=image_extracted`로 검색을 계속한다. 외부 catalog의 nullable `exchange`, `market_type`은 Binance로 강제 변환하지 않고 미확정 상태로 유지하며, 심볼에서 지원되는 가상화폐 identity를 확인할 수 있을 때만 Binance fallback을 사용한다. 이미지가 없거나, 검색 범위가 `SAME_SYMBOL_ONLY`, `EXACT_TIMEFRAME`, `SAME_TIME_UNIT`처럼 누락 필드를 실제로 필요로 할 때만 `needs_clarification`을 반환한다.
+
+날짜 구간은 예외적으로 추정값을 허용한다. 이미지에서 봉 interval과 하나 이상의 x축 날짜 tick을 확인할 수 있고, 보이는 candle spacing/count로 좌우 구간을 합리적으로 복원할 수 있으면 `visible_start_time`, `visible_end_time`을 대략 추정한다. 이 경우 `date_range_is_inferred=true`와 `date_range_inference_reason`을 함께 반환한다.
+
+한국 모바일 주식 차트의 `일`/`주` 선택 탭은 각각 `1d`/`1w`로 해석한다. 날짜축의 `YY/MM/DD`, `MM/DD` 형식을 지원하고, 월 순서가 12월에서 1월로 바뀌는 지점에서 연도를 증가시킨다. 고점·저점 주석 날짜가 날짜축으로 섞이지 않도록 동일한 하단 행에 모인 tick만 사용한다.
+
+원본 차트 정보는 `input_pattern.sourceChart`와 `search_context.sourceChart`에 보존한다. `sourceChart`에는 `assetClass`, `instrumentName`, `symbol`, `exchange`, `interval`, `dateRange`, `instrumentType`, `chartType`, `confidence`, `visibleTimeTicks`, `dateRangeIsInferred`가 포함된다. 원본 차트의 symbol과 검색 후보 symbol은 서로 다른 개념이며, 기본 `ANY_SYMBOL` 검색에서 원본 symbol 누락은 차단 사유가 아니다.
+
+차트 이미지에 timezone이 명시되지 않으면 기본 timezone은 `OPENAI_METADATA_TIMEZONE`을 사용한다. 기본값은 `Asia/Seoul`이다. Binance 모바일 앱처럼 날짜축이 `09:00`으로 표시되는 daily candle은 이 기본 timezone을 기준으로 해석한다.
+
+
+## Image Fallback Shape Extraction
+
+OpenCV extractor의 목표는 원본 DB candle을 대체하는 가격 데이터 생성이 아니라, embedding에 필요한 normalized 구조를 복원하는 것이다.
+
+반환 단위:
+
+```text
+CandleFeaturePoint
+- price_level
+- signed_body_ratio
+- upper_wick_ratio
+- lower_wick_ratio
+- volume_ratio(optional)
+```
+
+품질 정보:
+
+- chart_region_method
+- chart_region_confidence
+- chart_region_fallback_used
+```text
+ImageExtractionQuality
+- chart_region_detected
+- candle_count_estimate
+- body_detection_ratio
+- wick_detection_ratio
+- quality_score
+```
+
+shape point를 만들지 못하면 전체 image fallback은 후보 검색 전에 중단하고 `needs_clarification`, `missing_fields=["image"]`, `image_candle_extraction_failed`, `이미지로부터 차트 특징을 추출하지 못했습니다. 이미지를 다시 첨부해 주세요.`를 반환한다. 보간 후 target point 수가 모두 채워졌더라도 직접 검출 coverage가 낮으면 낮은 품질로 판정한다. shape `quality_score`가 `0.35` 미만이면 전체 검색과 최근 tail patch에 사용하지 않는다. 이 저품질 경로는 같은 clarification 상태와 `low_image_quality`, `이미지 품질이 저조합니다. 다른 이미지를 선택해 주세요.`를 반환한다. 저품질 tail patch는 건너뛰고 사용 가능한 DB 원본은 그대로 유지한다.
+
+가격 패널 검출은 candle 추출 전에 가격 panel 경계를 결정한다. 세로형 모바일 화면에서는 반복되는 긴 세로 grid line을 먼저 사용하고 colored foreground를 두 번째 초기 탐지 방식으로 사용하며, 둘 다 실패할 때만 `layout_fallback`으로 초기 후보를 만든다. 그 후보 안에서 정리된 candle 색상 mask의 행별 활성도를 검사해 위쪽 가격 근거와 아래쪽 거래량 근거 사이에 충분히 긴 비활성 간격이 있는지 찾는다. 간격을 찾으면 그 위치에서 경계를 자르고 `price_volume_split`으로 기록하며, 없으면 초기 경계를 유지한다. `chart_region_detected`는 근거 기반 탐지가 성공했을 때만 true이고, `chart_region_fallback_used`는 정제되지 않은 layout 추정을 별도로 기록한다. fallback도 직접 candle 근거가 동일한 품질 임계값을 통과하면 사용할 수 있다. 이 단계에서 거래량 panel을 분리해 거래량 막대가 가짜 저점 candle로 해석되는 것을 방지한다.
+
+이미지 형상 추출은 검출된 가격 panel 안에서 candle 색상 mask를 target window bin으로 나눠 normalized 구조 point를 만든다. chart 상단 지표 범례 band, 가로 overlay, 우측 가격축을 제거한다. 몸통 행은 candle의 최대 행 밀도에 가까운 폭을 가져야 하므로 길고 더 얇은 꼬리가 몸통에 흡수되지 않으며, 정규화한 wick ratio가 검색 특징으로 유지된다. 가격/거래량 분리형 모바일 차트에서 chart 높이 기준으로 큰 vertical 후보가 있으면 길고 가는 overlay 색상보다 굵은 몸통 근거가 있는 candle 색상을 선택한다. 큰 vertical candle은 target bin 평균으로 희석하지 않고 그대로 보존한다. 144 point 출력에서도 전체 높이의 가는 선과 인접 몸통을 구분할 수 있도록 몸통 판별 범위를 추정 candle slot의 충분한 폭으로 유지한다. 같은 윗꼬리 또는 아랫꼬리를 바로 옆 sample이 전체 몸통으로 중복 해석하면 방향별 판정을 대칭적으로 적용해 중복 몸통을 제거하고 인접 sample의 지배적인 꼬리 근거를 유지한다. monochrome fallback에서는 같은 x 위치에 세로로 반복되는 고밀도 사각형 UI를 floating control로 판단해 제외한다. 빈 bin은 주변 feature point로 보간하되, 품질 점수는 최종 point 수가 아니라 직접 검출된 bin 비율, wick 증거 비율, chart region confidence, 출력 coverage를 함께 사용한다. contour 기반 candle 분리는 보조 fallback으로 유지한다.
+
+최초 요청은 `search_options.window_size`를 받지 않는다. image fallback은 항상 다음 차트 근거에서 candle 수를 먼저 결정한 뒤 내부 fixed-window 크기를 선택한다.
+
+1. 차트 우측 상단의 독립된 candle-count 숫자 badge OCR. 작고 정사각형에 가까운 가격축 또는 현재 candle 표시는 제외한다
+2. 가격 panel의 세로 경계 에너지에서 얻은 x축 반복 주기
+3. interval과 date range에서 계산한 calendar 또는 평일 candle 수
+4. 색상·monochrome 연결요소 기반 pixel 후보 수
+
+badge 값은 날짜 범위와 모순되지 않을 때 최우선으로 사용한다. badge가 없으면 x축 주기와 시간 범위 추정치를 결합한다. 시간 근거가 없는 가격/거래량 분리형 모바일 차트에서는 충분한 수의 candle run이 차트의 유의미한 폭을 덮고 중심 간격이 일관될 때만 검출 중심 사이 거리의 중앙값을 우선 물리 pitch로 사용한다. 몸통 폭은 candle pitch로 간주하지 않으며 중심 간격을 구할 수 없을 때만 낮은 신뢰도의 fallback 근거로 유지한다. 고주파 spectral 후보와 좌우 경계 쌍 후보는 이 물리 추정치의 신뢰도까지 반영해 점수화하므로 약한 몸통 폭 근거가 더 강한 주기 근거를 덮어쓰지 않는다. 따라서 fixture 전용 숫자를 넣지 않으면서 합쳐진 연결요소 수가 인위적인 상한이 되는 것을 막는다. 물리적 추정이 없거나 가까운 주기 근거가 없을 때만 연결요소 수를 하한으로 둔 bounded periodic fallback을 사용한다. 작은 candle이 서로 붙어 연결요소 수가 현저히 작아진 경우에는 연결요소 추정치를 폐기한다. 최종 candle 수는 지원 fixed-window 크기인 `12, 24, 48, 72, 96, 120, 144` 중 가장 가까운 값으로 매핑한다. 단순 이미지 확대는 정보량을 늘리지 않으므로 기본 경로에서 사용하지 않는다.
+
+모든 candle 수 근거가 없거나 신뢰할 수 없으면 extractor는 48개 window를 probe하거나 기본값으로 사용하지 않는다. shape 전략과 후보 검색 전에 중단하고 위의 이미지 특징 추출 실패 계약을 반환한다.
+
+추가 운영 보강 항목은 증권사별 panel layout 및 candle 색상 threshold 회귀 fixture 확장이다.
+
+
+[수동 이미지·OCR 검증](code/LOCAL_VERIFICATION_ko.md)
+
+[영문 문서](../../../eng/search-engine/chart_interpretation/POLICY.md)

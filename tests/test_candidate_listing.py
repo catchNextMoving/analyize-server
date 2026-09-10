@@ -1,10 +1,11 @@
 from datetime import datetime, timezone
 
-from app.domain.enums import CandleInterval, ProductForm, SearchProfile
-from app.domain.intervals import interval_duration
-from app.domain.listings import candidate_listing_from_market
-from app.domain.models import CandidateSegment, Candle, SearchOptions
-from app.search.candidates import _passes_filters
+from app.market_data.intervals import interval_duration
+from app.market_data.listings import candidate_listing_from_market
+from app.market_data.models import Candle
+from app.shared.enums import CandleInterval, ProductForm, SearchProfile
+from app.similarity_search.candidate_policy import passes_candidate_filters
+from app.similarity_search.models import CandidateSegment, SearchOptions
 
 
 def test_candidate_listing_keeps_identity_and_product_form_separate() -> None:
@@ -36,20 +37,20 @@ def test_candidate_listing_keeps_identity_and_product_form_separate() -> None:
     )
 
     cash_scope = SearchOptions(product_forms=(ProductForm.CASH,))
-    assert _passes_filters(stock, cash_scope)
-    assert _passes_filters(crypto_spot, cash_scope)
-    assert not _passes_filters(crypto_perpetual, cash_scope)
+    assert passes_candidate_filters(stock, cash_scope)
+    assert passes_candidate_filters(crypto_spot, cash_scope)
+    assert not passes_candidate_filters(crypto_perpetual, cash_scope)
 
     equity_cash_scope = SearchOptions(
         asset_classes=("equity",),
         product_forms=(ProductForm.CASH,),
     )
-    assert _passes_filters(stock, equity_cash_scope)
-    assert not _passes_filters(crypto_spot, equity_cash_scope)
+    assert passes_candidate_filters(stock, equity_cash_scope)
+    assert not passes_candidate_filters(crypto_spot, equity_cash_scope)
 
     exact_instrument_scope = SearchOptions(instrument_types=("common_stock",))
-    assert _passes_filters(stock, exact_instrument_scope)
-    assert not _passes_filters(crypto_spot, exact_instrument_scope)
+    assert passes_candidate_filters(stock, exact_instrument_scope)
+    assert not passes_candidate_filters(crypto_spot, exact_instrument_scope)
 
 
 def test_legacy_crypto_market_is_normalized_at_repository_boundary() -> None:
@@ -104,9 +105,9 @@ def test_short_interval_candidate_scope_is_enforced() -> None:
         interval=CandleInterval.THIRTY_MINUTES,
     )
 
-    assert _passes_filters(supported_spot, SearchOptions())
-    assert not _passes_filters(unsupported_symbol, SearchOptions())
-    assert not _passes_filters(unsupported_exchange, SearchOptions())
+    assert passes_candidate_filters(supported_spot, SearchOptions())
+    assert not passes_candidate_filters(unsupported_symbol, SearchOptions())
+    assert not passes_candidate_filters(unsupported_exchange, SearchOptions())
 
 
 def _candidate(

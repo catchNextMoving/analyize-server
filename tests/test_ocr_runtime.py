@@ -1,6 +1,9 @@
 import pytest
 
-from app.features.ocr_runtime import OcrExecutionFailed, RapidOcrEngine
+from app.chart_interpretation.metadata.ocr_runtime import (
+    OcrExecutionFailed,
+    RapidOcrEngine,
+)
 
 
 class FakeRapidOCR:

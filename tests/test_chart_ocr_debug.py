@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from app.features.chart_ocr_debug import write_debug_images
+from app.chart_interpretation.metadata.chart_ocr_debug import write_debug_images
 
 
 def test_debug_sink_uses_unique_request_directories(tmp_path: Path) -> None:
