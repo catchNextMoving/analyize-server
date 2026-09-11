@@ -48,6 +48,10 @@ class MonitoringJsonFormatter(logging.Formatter):
             "status",
             "response_bytes",
             "warning_codes",
+            "runtime",
+            "component",
+            "setting",
+            "value",
         ):
             value = getattr(record, key, None)
             if key == "request_id" and (

@@ -57,6 +57,60 @@ def test_metrics_are_opt_in(monkeypatch):
     assert TestClient(app).get("/metrics").status_code == 404
 
 
+def test_explicit_opencv_thread_setting_is_exposed_as_applied(monkeypatch):
+    settings = Settings(
+        app_env="test",
+        search_repository_backend="memory",
+        metadata_extractor_backend="heuristic",
+        monitoring_enabled=True,
+        monitoring_password="test-only-password",
+        opencv_num_threads=1,
+    )
+    monkeypatch.setattr(main, "get_settings", lambda: settings)
+    monkeypatch.setattr(main, "configure_opencv_threads", lambda value: value)
+
+    app = main.create_app()
+
+    assert app.state.applied_opencv_threads == 1
+    assert (
+        sample(
+            app,
+            "search_runtime_threads",
+            runtime="opencv",
+            component="global",
+            setting="num_threads",
+        )
+        == 1
+    )
+
+
+def test_observed_runtime_thread_setting_is_structured_in_json_logs():
+    monitoring = SearchMonitoring(
+        Settings(
+            search_repository_backend="memory",
+            monitoring_json_logs=True,
+        )
+    )
+    output = io.StringIO()
+    handler = logging.StreamHandler(output)
+    handler.setFormatter(MonitoringJsonFormatter(monitoring))
+    monitoring.logger.addHandler(handler)
+
+    monitoring.observe_runtime_threads(
+        runtime="onnxruntime",
+        component="det",
+        setting="intra_op_num_threads",
+        value=2,
+    )
+
+    row = json.loads(output.getvalue())
+    assert row["message"] == "runtime thread setting observed"
+    assert row["runtime"] == "onnxruntime"
+    assert row["component"] == "det"
+    assert row["setting"] == "intra_op_num_threads"
+    assert row["value"] == 2
+
+
 @pytest.mark.parametrize("password", [None, "", "   "])
 def test_enabled_metrics_require_credentials(password):
     with pytest.raises(ValueError, match="MONITORING_PASSWORD"):

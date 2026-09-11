@@ -24,6 +24,7 @@ from app.chart_interpretation.metadata.chart_metadata_types import (
 from app.chart_interpretation.metadata.models import ExtractedChartMetadata
 from app.chart_interpretation.metadata.ocr_runtime import (
     OcrRuntimeError,
+    RapidOcrEngine,
     get_rapid_ocr_engine,
 )
 from app.contracts.search import AnalysisSearchRequest, DateRange, WarningMessage
@@ -63,10 +64,12 @@ class LocalChartMetadataExtractor(ChartMetadataExtractor):
         fallback_extractor: ChartMetadataExtractor | None = None,
         default_timezone: str = "Asia/Seoul",
         min_confidence: float = 0.55,
+        ocr_engine: RapidOcrEngine | None = None,
     ) -> None:
         self.fallback_extractor = fallback_extractor or ChartMetadataExtractor()
         self.default_timezone = default_timezone
         self.min_confidence = min_confidence
+        self.ocr_engine = ocr_engine
 
     def extract(
         self,
@@ -85,6 +88,7 @@ class LocalChartMetadataExtractor(ChartMetadataExtractor):
         local = extract_local_chart_metadata(
             image_bytes=image_bytes,
             default_timezone=self.default_timezone,
+            ocr_engine=self.ocr_engine,
         )
         warnings = [*fallback.warnings, *local.warnings]
         if local.confidence < self.min_confidence:
@@ -196,6 +200,7 @@ def extract_local_chart_metadata(
     image_bytes: bytes,
     default_timezone: str = "Asia/Seoul",
     debug_dir: str | Path | None = None,
+    ocr_engine: RapidOcrEngine | None = None,
 ) -> LocalMetadataExtraction:
     started_at = perf_counter()
     try:
@@ -203,6 +208,7 @@ def extract_local_chart_metadata(
             image_bytes=image_bytes,
             default_timezone=default_timezone,
             debug_dir=debug_dir,
+            ocr_engine=ocr_engine,
         )
     except Exception as exc:
         logger.warning(
@@ -221,6 +227,7 @@ def _extract_local_chart_metadata(
     image_bytes: bytes,
     default_timezone: str = "Asia/Seoul",
     debug_dir: str | Path | None = None,
+    ocr_engine: RapidOcrEngine | None = None,
 ) -> LocalMetadataExtraction:
     try:
         import cv2
@@ -238,7 +245,7 @@ def _extract_local_chart_metadata(
     debug_images = chart_ocr_debug.write_debug_images(cv2, image, debug_dir)
     started_at = perf_counter()
     try:
-        raw_ocr_result = get_rapid_ocr_engine().run(image)
+        raw_ocr_result = (ocr_engine or get_rapid_ocr_engine()).run(image)
     except OcrRuntimeError as exc:
         logger.warning(
             "Local OCR metadata extraction failed",
