@@ -1,6 +1,9 @@
 import pytest
 
-from app.features.image_input import ImageInputViolation, validate_image_input
+from app.chart_interpretation.image.image_input import (
+    ImageInputViolation,
+    validate_image_input,
+)
 
 
 def test_image_input_rejects_bytes_above_limit() -> None:

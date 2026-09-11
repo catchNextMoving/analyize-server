@@ -14,6 +14,11 @@ from redis_idempotency_support import make_idempotency_store as _store
 from test_progressive_idempotency import _input_pattern_call
 
 import app.main as main
+from app.contracts.search import (
+    AnalysisSearchResponse,
+    ResultSet,
+    SearchResultsResponse,
+)
 from app.core.concurrency import SearchTaskRunner
 from app.core.config import Settings
 from app.core.deadline import search_operation_deadline
@@ -25,12 +30,7 @@ from app.core.monitoring import (
     observed_search,
 )
 from app.core.monitoring_logging import MonitoringJsonFormatter
-from app.domain.enums import SearchStatus
-from app.schemas.analysis import (
-    AnalysisSearchResponse,
-    ResultSet,
-    SearchResultsResponse,
-)
+from app.shared.enums import SearchStatus
 
 
 @pytest.fixture
@@ -55,6 +55,60 @@ def test_metrics_are_opt_in(monkeypatch):
     app = main.create_app()
     assert app.state.monitoring is None
     assert TestClient(app).get("/metrics").status_code == 404
+
+
+def test_explicit_opencv_thread_setting_is_exposed_as_applied(monkeypatch):
+    settings = Settings(
+        app_env="test",
+        search_repository_backend="memory",
+        metadata_extractor_backend="heuristic",
+        monitoring_enabled=True,
+        monitoring_password="test-only-password",
+        opencv_num_threads=1,
+    )
+    monkeypatch.setattr(main, "get_settings", lambda: settings)
+    monkeypatch.setattr(main, "configure_opencv_threads", lambda value: value)
+
+    app = main.create_app()
+
+    assert app.state.applied_opencv_threads == 1
+    assert (
+        sample(
+            app,
+            "search_runtime_threads",
+            runtime="opencv",
+            component="global",
+            setting="num_threads",
+        )
+        == 1
+    )
+
+
+def test_observed_runtime_thread_setting_is_structured_in_json_logs():
+    monitoring = SearchMonitoring(
+        Settings(
+            search_repository_backend="memory",
+            monitoring_json_logs=True,
+        )
+    )
+    output = io.StringIO()
+    handler = logging.StreamHandler(output)
+    handler.setFormatter(MonitoringJsonFormatter(monitoring))
+    monitoring.logger.addHandler(handler)
+
+    monitoring.observe_runtime_threads(
+        runtime="onnxruntime",
+        component="det",
+        setting="intra_op_num_threads",
+        value=2,
+    )
+
+    row = json.loads(output.getvalue())
+    assert row["message"] == "runtime thread setting observed"
+    assert row["runtime"] == "onnxruntime"
+    assert row["component"] == "det"
+    assert row["setting"] == "intra_op_num_threads"
+    assert row["value"] == 2
 
 
 @pytest.mark.parametrize("password", [None, "", "   "])
@@ -515,7 +569,7 @@ def test_effective_route_prefix_and_path_parameters(monitored_app, monkeypatch):
 
 
 def test_concurrent_progressive_duplicates_count_one_operation(monitored_app):
-    from app.schemas.analysis import InputPatternResponse
+    from app.contracts.search import InputPatternResponse
 
     started = threading.Event()
     release = threading.Event()
@@ -570,7 +624,9 @@ def test_concurrent_progressive_duplicates_count_one_operation(monitored_app):
 
 def test_contract_rejection_is_observed_before_execution(monitored_app):
     from app.api.progressive import progressive_exception_response
-    from app.services.progressive_search import ProgressiveSearchContractError
+    from app.application.progressive.progressive_search import (
+        ProgressiveSearchContractError,
+    )
 
     with monitoring_scope(monitored_app.state.monitoring):
         response = progressive_exception_response(

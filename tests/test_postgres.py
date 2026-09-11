@@ -3,16 +3,16 @@ from datetime import datetime, timezone
 
 import pytest
 
+from app.adapters.postgres import PostgresConnectionFactory
 from app.core.config import Settings
 from app.core.deadline import search_operation_deadline
-from app.domain.enums import CandleInterval
-from app.external_io import (
+from app.market_data.adapters.postgres_candles import PostgresMarketDataRepository
+from app.shared.enums import CandleInterval
+from app.shared.external_io import (
     RepositoryInvalidResponse,
     RepositoryResultLimitExceeded,
     RepositoryTimeout,
 )
-from app.repositories.market_data import PostgresMarketDataRepository
-from app.repositories.postgres import PostgresConnectionFactory
 
 
 class FakeConnection:

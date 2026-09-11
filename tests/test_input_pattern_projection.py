@@ -2,8 +2,8 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from app.domain.models import Candle
-from app.features.input_pattern_projection import (
+from app.market_data.models import Candle
+from app.query_pattern.projection import (
     project_db_input_pattern,
     project_feature_input_pattern,
     project_hybrid_input_pattern,

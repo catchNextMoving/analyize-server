@@ -1,8 +1,8 @@
-from app.domain.enums import CandleInterval, QuerySourceType
-from app.domain.models import CandleFeaturePoint
-from app.repositories.market_data import build_fixture_candles
-from app.services.query_feature_assembler import QueryFeatureAssembler
-from app.services.query_preparation_models import PreparedQuery, ResolvedQuerySource
+from app.market_data.adapters.memory_candles import build_fixture_candles
+from app.patterns.models import CandleFeaturePoint
+from app.query_pattern.assembly import QueryFeatureAssembler
+from app.query_pattern.models import PreparedQuery, ResolvedQuerySource
+from app.shared.enums import CandleInterval, QuerySourceType
 
 
 def _point(price_level: float, *, body: float = 0.25) -> CandleFeaturePoint:

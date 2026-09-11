@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 
 from app.core.config import get_settings
-from app.domain.enums import CandleInterval, SearchProfile
+from app.shared.enums import CandleInterval, SearchProfile
 
 
 def main() -> None:

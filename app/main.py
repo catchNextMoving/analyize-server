@@ -3,19 +3,20 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app import __version__
+from app.adapters.idempotency import RedisIdempotencyStore
+from app.adapters.openai_client import OpenAIClient
+from app.adapters.postgres import PostgresConnectionFactory
+from app.adapters.redis import RedisClient
 from app.api.analysis import router as analysis_router
 from app.api.analysis import searches_router
 from app.api.health import router as health_router
 from app.api.monitoring import MonitoringMiddleware, monitoring_router
-from app.clients.openai_client import OpenAIClient
+from app.application.bootstrap import create_analysis_service
 from app.core.concurrency import SearchTaskRunner
 from app.core.config import Settings, get_settings
 from app.core.monitoring import SearchMonitoring
 from app.core.monitoring_logging import start_monitoring_logging
-from app.repositories.idempotency import RedisIdempotencyStore
-from app.repositories.postgres import PostgresConnectionFactory
-from app.repositories.redis import RedisClient
-from app.services.analysis_service import create_analysis_service
+from app.core.native_runtime import configure_opencv_threads
 
 
 @asynccontextmanager
@@ -63,6 +64,7 @@ def _uses_postgres(settings: Settings) -> bool:
 
 def create_app() -> FastAPI:
     settings = get_settings()
+    applied_opencv_threads = configure_opencv_threads(settings.opencv_num_threads)
 
     app = FastAPI(
         title=settings.app_name,
@@ -73,9 +75,17 @@ def create_app() -> FastAPI:
     )
     app.state.search_task_runner = SearchTaskRunner(settings.search_max_concurrency)
     app.state.settings = settings
+    app.state.applied_opencv_threads = applied_opencv_threads
     app.state.monitoring = None
     if settings.monitoring_enabled or settings.monitoring_json_logs:
         monitoring = SearchMonitoring(settings)
+        if applied_opencv_threads is not None:
+            monitoring.observe_runtime_threads(
+                runtime="opencv",
+                component="global",
+                setting="num_threads",
+                value=applied_opencv_threads,
+            )
         app.state.monitoring = monitoring
         app.add_middleware(
             MonitoringMiddleware, monitoring=monitoring, routes=app.routes

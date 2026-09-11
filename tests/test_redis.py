@@ -4,11 +4,11 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-import app.repositories.redis as redis_module
+import app.adapters.redis as redis_module
+from app.adapters.redis import RedisClient
 from app.core.config import Settings, get_settings
 from app.core.deadline import SearchDeadlineExceeded
 from app.main import create_app
-from app.repositories.redis import RedisClient
 
 
 class FakeRedis:

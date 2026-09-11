@@ -9,21 +9,23 @@ from app.api.progressive import (
     progressive_exception_response,
     resolve_idempotency_key,
 )
-from app.core.canonical import canonical_payload_hash
-from app.core.concurrency import SearchTaskRunner
-from app.schemas.analysis import (
+from app.application.analysis_service import AnalysisService
+from app.application.progressive.progressive_contract import (
+    ProgressiveContractValidator,
+)
+from app.application.progressive.progressive_search import (
+    ProgressiveSearchContractError,
+    ProgressiveSearchExecutor,
+)
+from app.contracts.search import (
     AnalysisSearchRequest,
     AnalysisSearchResponse,
     InputPatternResponse,
     SearchResultsRequest,
     SearchResultsResponse,
 )
-from app.services.analysis_service import AnalysisService
-from app.services.progressive_contract import ProgressiveContractValidator
-from app.services.progressive_search import (
-    ProgressiveSearchContractError,
-    ProgressiveSearchExecutor,
-)
+from app.core.canonical import canonical_payload_hash
+from app.core.concurrency import SearchTaskRunner
 
 router = APIRouter(prefix="/analysis", tags=["analysis"])
 searches_router = APIRouter(tags=["analysis"])

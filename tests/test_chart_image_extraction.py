@@ -3,16 +3,16 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.domain.enums import CandleInterval
-from app.features import (
-    candle_masks,
-    chart_shape,
-    image_candle_count,
-    shape_sampling,
+from app.chart_interpretation.image import candle_masks, image_candle_count
+from app.chart_interpretation.image.chart_region import (
+    _price_volume_split_row,
+    detect_chart_region,
 )
-from app.features.chart_image import ExtractedChartMetadata, ImageShapeExtractor
-from app.features.chart_region import _price_volume_split_row, detect_chart_region
-from app.schemas.analysis import DateRange
+from app.chart_interpretation.metadata.models import ExtractedChartMetadata
+from app.chart_interpretation.shape import chart_shape, shape_sampling
+from app.chart_interpretation.shape.chart_shape import ImageShapeExtractor
+from app.contracts.search import DateRange
+from app.shared.enums import CandleInterval
 
 cv2 = pytest.importorskip("cv2")
 np = pytest.importorskip("numpy")

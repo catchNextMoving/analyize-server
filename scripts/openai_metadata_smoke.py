@@ -2,9 +2,11 @@ import argparse
 import json
 from pathlib import Path
 
-from app.clients.openai_metadata import OpenAIChartMetadataExtractor
+from app.chart_interpretation.adapters.openai_metadata import (
+    OpenAIChartMetadataExtractor,
+)
+from app.contracts.search import AnalysisSearchRequest
 from app.core.config import get_settings
-from app.schemas.analysis import AnalysisSearchRequest
 
 
 def main() -> None:

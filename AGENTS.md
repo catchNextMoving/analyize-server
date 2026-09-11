@@ -18,21 +18,28 @@ Service identity: `Historical Chart-Shape Similarity Search for All Charted Inve
 
 ## 2) Directory Notes
 
-- `app/main.py`: FastAPI application creation, middleware, and router registration.
-- `app/api`: health and search HTTP endpoints used by Spring.
-- `app/schemas`: external Pydantic request and response contracts.
-- `app/services`: analysis flow orchestration and ranking.
-- `app/domain`: HTTP-independent enums, models, listings, and search constants.
-- `app/features`: chart-image and candle-window feature extraction.
-- `app/search`: candidate lookup and similarity-search logic.
-- `app/clients`: OpenAI and other external-provider integrations.
-- `app/repositories`: PostgreSQL/read-model and Redis access.
-- `app/core`: environment configuration, concurrency control, and idempotency coordination.
+- `app/main.py`: FastAPI application creation, shared resource lifecycle, middleware, and router registration.
+- `app/api`: Spring-facing HTTP endpoints, multipart parsing, and HTTP error conversion.
+- `app/application`: integrated/progressive use-case orchestration, response mapping, checkpoints, and dependency assembly in `bootstrap.py`.
+- `app/chart_interpretation`: image admission, OCR/metadata and shape extraction; feature-owned external metadata adapters.
+- `app/search_intent`: supported natural-language intent and effective-option resolution; feature-owned intent adapters.
+- `app/query_pattern`: DB/image source selection, tail preparation, feature assembly, and input-pattern projection.
+- `app/similarity_search`: search options/candidates, internal ranking weights/scores/results, retrieval ports, filtering, scoring/reranking, execution, and PostgreSQL/memory adapters. External result mapping belongs to `app/application`.
+- `app/market_data`: candle/listing/market models, identity policies, read ports, and PostgreSQL/memory adapters.
+- `app/patterns`: shared window-feature models, version/constants, and pure encoding used by chart interpretation and search.
+- `app/contracts`: common Pydantic request/response schemas and checkpoint schema version; serialization remains stable.
+- `app/adapters`: shared PostgreSQL/Redis/OpenAI connections and Redis coordination storage.
+- `app/core`: environment configuration, concurrency, deadline, monitoring, and idempotency coordination.
+- `app/shared`: small common enums, limits, numeric/validation helpers, and typed I/O failures.
 - `tests`: API contract, service, feature, ranking, concurrency, Redis, and provider-client tests.
-- `DOCS/eng/search-engine`: authoritative English search-engine documents.
-- `DOCS/ko/search-engine`: paired Korean translations using the `_ko` suffix.
-- `DOCS/eng/monitoring`: monitoring configuration and main-server telemetry integration contracts.
-- `DOCS/ko/monitoring`: paired Korean monitoring documents using the `_ko` suffix.
+- `DOCS/eng/search-engine/INDEX.md`: documentation entry point; `OVERVIEW.md` owns service scope and `PIPELINE.md` owns end-to-end flow.
+- `DOCS/eng/search-engine/{feature}/POLICY.md`: current feature policies; add `code` or `integration` subfolders only for actual implementation or cross-project content.
+- `DOCS/eng/search-engine/application/integration`: HTTP contracts, Spring ownership and progressive call examples.
+- `DOCS/eng/search-engine/code`: shared package/class architecture and runtime implementation.
+- `DOCS/eng/search-engine/operations`: configuration, runbooks, central deployment and dated measurements.
+- `DOCS/eng/search-engine/monitoring`: monitoring setup and `integration` telemetry contracts.
+- `DOCS/ko`: mirrored Korean documents with the `_ko` suffix.
+- `DOCS/{eng,ko}/refactoring`: historical audit evidence; archived MVP designs are not current contracts.
 - `scripts`: local data preparation and operational helper scripts.
 
 ## 3) Current Status (Update Regularly)
@@ -58,7 +65,7 @@ Service identity: `Historical Chart-Shape Similarity Search for All Charted Inve
 ## 4) Development Rules
 
 - Prefer existing code style, boundaries, and naming patterns.
-- Keep routers thin. HTTP parsing and response conversion belong in `app/api`; flow orchestration belongs in `app/services`; pure calculation belongs in `app/features` and `app/search`. Keep `app/clients` and `app/repositories` limited to external I/O and persistence concerns rather than analysis decisions.
+- Keep routers thin: HTTP belongs in `app/api`, use-case orchestration and composition in `app/application`, and calculation/policy in its owning feature module. Feature logic uses read ports/models and must not import HTTP/application code or concrete adapters. Put feature-specific external I/O in that feature's `adapters` package; shared connections belong in `app/adapters`.
 - Keep services independent from FastAPI `Request`, `Response`, and `Depends` unless the HTTP boundary itself is the subject of the service.
 - Define external request and response payloads with Pydantic models. Do not expose internal calculation objects directly.
 - Prefer structured JSON states and machine-readable error codes over free-form error strings.
@@ -95,7 +102,7 @@ Service identity: `Historical Chart-Shape Similarity Search for All Charted Inve
 
 - PostgreSQL is the source for market candles, feature tables, and search read models used by this server.
 - Dedicated search-idempotency Redis is separate from Spring Session/SSE Redis. Local development uses `127.0.0.1:6380` unless configuration says otherwise.
-- OpenAI integrations live under `app/clients` and must always be mockable in tests. Never make paid provider calls from automated tests.
+- OpenAI metadata/intent integrations live in their feature-owned `adapters` packages and share `app/adapters/openai_client.py`. They must always be mockable; never make paid provider calls from automated tests.
 - Use `.env` for local development. In production, inject environment variables and secrets through the deployment environment, such as Docker, Kubernetes, or a secret manager. Keep `.env.example` limited to safe variable examples.
 - Never log API keys, authentication tokens, raw private attachment URLs, full sensitive prompts, or personally identifiable information.
 - User-facing writes must flow through Spring. Direct writes from this server are limited to analysis-owned caches, feature indexes, read models, and idempotency or coordination state.
@@ -151,6 +158,7 @@ Service identity: `Historical Chart-Shape Similarity Search for All Charted Inve
 - Documents describe current behavior, settled contracts, structure, and actionable remaining work rather than routine edit history.
 - Update API contracts, pipeline descriptions, implementation plans, and operations guides when behavior in those areas changes.
 - Do not create duplicate documents when an existing authoritative document can be updated.
+- Keep policy, code mechanics, integration contracts, operations and historical measurements in their owning documents. Use the documentation index for navigation; pipeline and roadmap documents link current rules instead of duplicating them.
 
 ## 12) Agent Working Principles
 

@@ -109,6 +109,57 @@ def test_search_max_concurrency_rejects_zero(monkeypatch) -> None:
         get_settings()
 
 
+def test_native_thread_settings_preserve_library_defaults(monkeypatch) -> None:
+    monkeypatch.delenv("OPENCV_NUM_THREADS", raising=False)
+    monkeypatch.delenv("OCR_ONNX_INTRA_OP_THREADS", raising=False)
+    monkeypatch.delenv("OCR_ONNX_INTER_OP_THREADS", raising=False)
+
+    settings = get_settings()
+
+    assert settings.opencv_num_threads is None
+    assert settings.ocr_onnx_intra_op_threads is None
+    assert settings.ocr_onnx_inter_op_threads is None
+
+
+def test_native_thread_settings_use_environment(monkeypatch) -> None:
+    monkeypatch.setattr(config.os, "cpu_count", lambda: 8)
+    monkeypatch.setenv("OPENCV_NUM_THREADS", "2")
+    monkeypatch.setenv("OCR_ONNX_INTRA_OP_THREADS", "3")
+    monkeypatch.setenv("OCR_ONNX_INTER_OP_THREADS", "1")
+
+    settings = get_settings()
+
+    assert settings.opencv_num_threads == 2
+    assert settings.ocr_onnx_intra_op_threads == 3
+    assert settings.ocr_onnx_inter_op_threads == 1
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "OPENCV_NUM_THREADS",
+        "OCR_ONNX_INTRA_OP_THREADS",
+        "OCR_ONNX_INTER_OP_THREADS",
+    ],
+)
+def test_native_thread_settings_reject_zero(monkeypatch, name) -> None:
+    monkeypatch.setenv(name, "0")
+
+    with pytest.raises(ValueError, match=f"{name} must be greater than or equal to 1"):
+        get_settings()
+
+
+def test_native_thread_settings_reject_values_above_logical_cpus(monkeypatch) -> None:
+    monkeypatch.setattr(config.os, "cpu_count", lambda: 4)
+    monkeypatch.setenv("OCR_ONNX_INTRA_OP_THREADS", "5")
+
+    with pytest.raises(
+        ValueError,
+        match="OCR_ONNX_INTRA_OP_THREADS must be less than or equal to 4",
+    ):
+        get_settings()
+
+
 def test_settings_rejects_invalid_integer_environment(monkeypatch) -> None:
     monkeypatch.setenv("DATABASE_CONNECT_TIMEOUT_SECONDS", "not-a-number")
     get_settings.cache_clear()

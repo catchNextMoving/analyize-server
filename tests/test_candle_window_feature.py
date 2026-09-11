@@ -2,18 +2,14 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from app.domain.models import (
-    FEATURE_VERSION,
-    WINDOW_STRIDES,
-    Candle,
-    CandleFeaturePoint,
-)
-from app.features.candle_window import (
+from app.market_data.models import Candle
+from app.patterns.encoding import (
     build_candle_window_feature,
     build_feature_point_window_feature,
     choose_window_size,
     embedding_dimension,
 )
+from app.patterns.models import FEATURE_VERSION, WINDOW_STRIDES, CandleFeaturePoint
 
 
 def test_choose_window_size_uses_nearest_supported_size() -> None:

@@ -1,0 +1,142 @@
+# Chart Interpretation Policy
+
+[Documentation map](../INDEX.md) · [End-to-end flow](../PIPELINE.md)
+
+## Image admission evidence
+
+The local structural detector checks repeated bodies with centered wicks, or dense narrow two-color candle evidence in a detected plot. All images without sufficient candle evidence use the same replacement response; there is no separate “not a chart” versus “uncertain” classification. Color themes, compression, overlays and extremely narrow candles can also require a replacement. Synthetic tests and the local chart corpus do not establish production-wide accuracy. OpenCV is required for image admission; processing is bounded by a 2400-pixel longest edge and a candidate limit. Validation elapsed time is recorded under `image_validation`.
+
+## Chart Metadata Extraction
+
+Fields to extract from the image:
+
+```text
+symbol
+exchange
+interval
+visible_start_time
+visible_end_time
+chart_type
+confidence
+uncertain_fields
+```
+
+The metadata extractor is selected with `METADATA_EXTRACTOR_BACKEND`. The safe default is `local_ocr`.
+
+```text
+local_ocr
+  - trusts request fields and filename/prompt hints first
+  - decodes images and writes debug crops with OpenCV
+  - reads symbol, interval, and x-axis tick text with RapidOCR ONNX runtime
+  - estimates date_range with a rule parser
+
+hybrid
+  - calls OpenAI vision only when local_ocr still has missing fields
+  - safely falls back to local_ocr when OPENAI_API_KEY is absent
+  - enable only after product policy and user consent allow external image transfer
+
+openai
+  - uses local_ocr as the fallback and fills missing source metadata with OpenAI vision
+  - requires OPENAI_API_KEY
+```
+
+The OpenAI vision prompt supports stock, ETF, index, commodity, forex, and cryptocurrency source charts and does not convert a source instrument name into a cryptocurrency symbol.
+
+Local OCR principles:
+
+```text
+Trust structured request/UI values and prompt/filename hints first.
+Use local OCR only for missing image-derived fields.
+When metadata remains incomplete but image-shape extraction is usable, continue with image_extracted search.
+```
+
+Server implementation:
+
+```text
+ChartMetadataExtractor
+  - fallback extractor used by LocalChartMetadataExtractor
+  - request field > filename/prompt hint precedence
+
+OpenAIChartMetadataExtractor
+  - fills source instrument name, asset class, interval, and date range in hybrid/openai modes
+
+LocalChartMetadataExtractor
+  - local-first stage used by every metadata backend
+  - fills metadata with request field > filename/prompt hint > OCR result precedence
+  - estimates the visible date range by linearly interpolating x-axis tick positions
+```
+
+The server returns `needs_clarification` only when no image is usable or the selected search scope truly requires missing metadata.
+
+```text
+missing_fields:
+- symbol
+- interval
+- date_range
+```
+
+The aggregate local OCR confidence remains a diagnostic summary across symbol, interval, time ticks, and date range. Field acceptance is evaluated independently. A directly read interval uses the confidence of its matching OCR/visual candidate. When the interval is inferred from date-range duration and candle count, the local extraction records a fit confidence derived from duration error and time-tick confidence; the adapter evaluates that explicit confidence instead of looking for a nonexistent OCR interval candidate. An inferred date range still requires at least two sufficiently confident time ticks. A low aggregate score adds `low_metadata_confidence` but does not discard another field whose own evidence passes the threshold. Hybrid mode routes only the still-missing fields to the OpenAI backend. Local-only mode continues with accepted fields and independently usable image-shape evidence or asks the user for clarification.
+
+When `symbol + interval + date_range` are all present and the source instrument is a supported cryptocurrency, the pipeline proceeds to DB OHLCV lookup. If metadata is incomplete or the source is an external asset such as a stock, successful image-shape extraction continues with `query_source=image_extracted`. Nullable external-catalog `exchange` and `market_type` values remain unresolved rather than being coerced to Binance; Binance fallback is used only for a recognized cryptocurrency symbol identity. The server returns `needs_clarification` only when there is no usable image or when an explicit scope such as `SAME_SYMBOL_ONLY`, `EXACT_TIMEFRAME`, or `SAME_TIME_UNIT` truly requires the missing field.
+
+Date ranges are the one field where approximate inference is allowed. If the chart interval and at least one x-axis date tick are visible, and candle spacing/count makes the visible range reasonably recoverable, the extractor may estimate `visible_start_time` and `visible_end_time`. In that case it returns `date_range_is_inferred=true` and includes `date_range_inference_reason`.
+
+For Korean mobile stock charts, selected `일` and `주` tabs map to `1d` and `1w`. The x-axis parser accepts `YY/MM/DD` and `MM/DD`, increments the year when the month order rolls from December to January, and selects the dominant bottom tick row so annotation dates on highs or lows are not mixed into the time axis.
+
+Source-chart metadata is preserved in both `input_pattern.sourceChart` and `search_context.sourceChart`. `sourceChart` includes `assetClass`, `instrumentName`, `symbol`, `exchange`, `interval`, `dateRange`, `instrumentType`, `chartType`, `confidence`, `visibleTimeTicks`, and `dateRangeIsInferred`. The source chart symbol and candidate search symbols are different concepts; a missing source symbol does not block the default `ANY_SYMBOL` search.
+
+When the chart image does not explicitly show a timezone, the default timezone is `OPENAI_METADATA_TIMEZONE`. The default is `Asia/Seoul`. Daily candles shown as `09:00` in mobile Binance-style screenshots are interpreted with this default timezone.
+
+
+## Image Fallback Shape Extraction
+
+The OpenCV extractor restores the normalized structure required by embedding, not a fake market price history.
+
+Returned unit:
+
+```text
+CandleFeaturePoint
+- price_level
+- signed_body_ratio
+- upper_wick_ratio
+- lower_wick_ratio
+- volume_ratio(optional)
+```
+
+Quality fields:
+
+- chart_region_method
+- chart_region_confidence
+- chart_region_fallback_used
+```text
+ImageExtractionQuality
+- chart_region_detected
+- candle_count_estimate
+- body_detection_ratio
+- wick_detection_ratio
+- quality_score
+```
+
+If shape points cannot be produced, full image fallback stops before candidate search and returns `needs_clarification`, `missing_fields=["image"]`, and `image_candle_extraction_failed` with `이미지로부터 차트 특징을 추출하지 못했습니다. 이미지를 다시 첨부해 주세요.` A fully populated target vector can still be low quality when direct detection coverage is poor and interpolation supplied most points. A shape `quality_score` below `0.35` is never used for a full search or a recent-tail patch. This low-quality case returns the same clarification state with `low_image_quality` and `이미지 품질이 저조합니다. 다른 이미지를 선택해 주세요.` A low-quality tail patch is skipped and the usable DB source remains unchanged.
+
+Price-panel detection resolves the price-panel boundary before candle extraction. On portrait mobile screenshots it first uses repeated long vertical grid lines; colored foreground is the second initial detection method, and `layout_fallback` supplies an initial candidate only when both fail. Within that candidate, cleaned candle-color row activity is checked for a sustained inactive gap with price evidence above and volume evidence below. When found, the boundary is trimmed at the gap and reported as `price_volume_split`; otherwise the initial boundary is retained. `chart_region_detected` is true only for evidence-backed detection, while `chart_region_fallback_used` records an unrefined layout estimate separately. A fallback can still be usable when direct candle evidence passes the same quality threshold. Separating the volume panel at this stage prevents volume bars from becoming false low-price candles.
+
+Image-shape extraction splits candle color masks inside the detected price panel into target-window bins and creates normalized structure points. It removes the indicator legend band, horizontal overlays, and the right price axis. Body-row detection requires width near the candle's peak row density, so a long thinner wick is not absorbed into the body and its normalized wick ratio remains available to search. On price/volume-split mobile charts, a chart-height major vertical candidate may switch from a long narrow overlay color to a wider body-supported candle color. A major vertical candle is retained instead of averaged away inside its target bin. The body-classification neighborhood spans enough of the inferred candle slot to distinguish a thin full-height line from the nearby body even at the 144-point output resolution. If an adjacent sample interprets the same upper or lower wick as a full body, duplicate suppression applies the same directional test symmetrically and retains the neighboring dominant wick evidence. In the monochrome fallback, vertically repeated dense square components at the same x position are treated as floating controls and excluded. Empty bins are interpolated from nearby feature points, but quality is based on directly detected bin coverage, wick evidence, chart-region confidence, and output coverage rather than final point count alone. Contour-based candle separation remains as a secondary fallback.
+
+Initial requests do not accept `search_options.window_size`. Image fallback always resolves candle count from the following chart evidence before choosing an internal fixed-window size:
+
+1. OCR of a standalone candle-count badge near the chart's upper-right corner; compact near-square price-axis or current-candle markers are excluded
+2. Repeating x-axis pitch derived from vertical edge energy in the price panel
+3. Calendar or weekday candle count derived from interval and date range
+4. Pixel candidates from colored and monochrome connected components
+
+A badge value wins when it is consistent with the recognized time range. Without a badge, the x-axis periodic estimate is combined with the temporal estimate. When temporal evidence is absent on a price/volume-split mobile chart, the median distance between detected candle centers is the primary physical pitch only when enough runs cover a material fraction of the visible chart and their gaps are consistent. Body width is not treated as candle pitch; it is retained only as a low-confidence fallback when center spacing cannot be established. Spectral and paired-edge candidates are scored against this physical estimate with its confidence, so weak width evidence cannot overrule stronger periodic evidence. This prevents merged connected components from imposing an artificial ceiling while avoiding a fixture-specific count constant. If the physical estimate is unavailable or has no nearby periodic support, the connected-component count remains a lower bound for the bounded periodic fallback. A connected-component estimate is discarded when dense candles have merged and it is materially smaller than the other evidence. The resolved count maps to the nearest supported fixed-window size among `12, 24, 48, 72, 96, 120, 144`. Plain image enlargement is not part of the default path because it does not add source information.
+
+If all count evidence is absent or unreliable, the extractor does not probe or default to a 48-candle window. It stops before running shape strategies or candidate search and returns the image-extraction clarification contract above.
+
+The remaining production hardening work is to expand regression fixtures for brokerage-specific panel layouts and candle color thresholds.
+
+
+[Manual image/OCR verification](code/LOCAL_VERIFICATION.md)
+
+[Korean counterpart](../../../ko/search-engine/chart_interpretation/POLICY_ko.md)

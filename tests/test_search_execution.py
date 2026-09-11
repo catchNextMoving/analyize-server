@@ -1,21 +1,25 @@
 import pytest
 
-from app.domain.enums import CandleInterval, QuerySourceType
-from app.domain.models import FEATURE_VERSION, SearchOptions, WindowFeature
-from app.external_io import RepositoryUnavailable
-from app.repositories.market_data import InMemoryMarketDataRepository
-from app.schemas.analysis import (
+from app.application.bootstrap import build_analysis_service
+from app.contracts.search import (
     AnalysisSearchRequest,
-    RerankWeights,
     SearchResultsRequest,
 )
-from app.search.candidates import (
+from app.market_data.adapters.memory_candles import InMemoryMarketDataRepository
+from app.patterns.models import FEATURE_VERSION, WindowFeature
+from app.shared.enums import CandleInterval, QuerySourceType
+from app.shared.external_io import RepositoryUnavailable
+from app.similarity_search.execution import (
+    SearchExecutionResult,
+    SearchExecutionService,
+)
+from app.similarity_search.models import SearchOptions
+from app.similarity_search.ports import (
     CandidateSearchRepository,
     FeatureTableNotFoundError,
 )
-from app.services.analysis_service import AnalysisService
-from app.services.ranking_service import RankingDataError, RankingService
-from app.services.search_execution import SearchExecutionResult, SearchExecutionService
+from app.similarity_search.ranking import RankingDataError, RankingService
+from app.similarity_search.ranking_models import RankingWeights
 
 
 @pytest.mark.parametrize(
@@ -119,7 +123,7 @@ def test_api_flows_share_empty_candidate_outcome_with_existing_outer_contracts()
         def search(self, query_feature, interval, options):
             return []
 
-    service = AnalysisService(
+    service = build_analysis_service(
         market_data=InMemoryMarketDataRepository(),
         candidate_search=EmptyCandidateSearch(),
     )
@@ -154,7 +158,7 @@ def _execute(
         query_candle_loader=query_candle_loader or (lambda: []),
         interval=CandleInterval.ONE_HOUR,
         options=SearchOptions(),
-        rerank_weights=RerankWeights(),
+        rerank_weights=RankingWeights(),
         query_source=QuerySourceType.IMAGE_EXTRACTED,
     )
 
@@ -186,7 +190,7 @@ def _analysis_request(request_id: str) -> AnalysisSearchRequest:
 
 
 def _progressive_request(request_id: str) -> SearchResultsRequest:
-    input_response = AnalysisService().extract_input_pattern(
+    input_response = build_analysis_service().extract_input_pattern(
         _analysis_request(request_id)
     )
     assert input_response.input_pattern is not None

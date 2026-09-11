@@ -5,8 +5,11 @@ from pydantic import ValidationError
 from starlette.datastructures import FormData, UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 
-from app.features.image_input import ImageInputViolation, validate_image_input
-from app.schemas.analysis import AnalysisSearchRequest
+from app.chart_interpretation.image.image_input import (
+    ImageInputViolation,
+    validate_image_input,
+)
+from app.contracts.search import AnalysisSearchRequest
 
 _MULTIPART_OVERHEAD_BYTES = 1024 * 1024
 _REQUEST_JSON_MAX_BYTES = 256 * 1024

@@ -1,6 +1,6 @@
 import pytest
 
-from app.domain.numeric import clamp, linear_slope
+from app.shared.numeric import clamp, linear_slope
 
 
 @pytest.mark.parametrize(

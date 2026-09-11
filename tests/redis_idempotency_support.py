@@ -3,7 +3,7 @@
 import json
 from threading import Lock
 
-from app.repositories.idempotency import (
+from app.adapters.idempotency import (
     ACCOUNT_TIER_SCRIPT,
     CLAIM_SCRIPT,
     COMPLETE_SCRIPT,

@@ -1,23 +1,17 @@
 import pytest
 
-from app.domain.enums import WarningCode
-from app.external_io import (
-    ProviderUnavailable,
-    RepositoryUnavailable,
-)
-from app.features.chart_metadata import (
-    ChartMetadataExtractor,
-    ExtractedChartMetadata,
-)
-from app.repositories.market_data import MarketDataRepository
-from app.repositories.market_symbol import MarketSymbolRepository
-from app.schemas.analysis import (
+from app.application.bootstrap import build_analysis_service
+from app.chart_interpretation.metadata.chart_metadata import ChartMetadataExtractor
+from app.chart_interpretation.metadata.models import ExtractedChartMetadata
+from app.contracts.search import (
     AnalysisSearchRequest,
     SearchResultsRequest,
     WarningMessage,
 )
-from app.services.analysis_service import AnalysisService
-from app.services.ranking_service import RankingDataError, RankingService
+from app.market_data.ports import MarketDataRepository, MarketSymbolRepository
+from app.shared.enums import WarningCode
+from app.shared.external_io import ProviderUnavailable, RepositoryUnavailable
+from app.similarity_search.ranking import RankingDataError, RankingService
 
 
 def test_provider_metadata_failure_returns_structured_failed_response() -> None:
@@ -25,7 +19,7 @@ def test_provider_metadata_failure_returns_structured_failed_response() -> None:
         def extract(self, request, image_bytes=None, image_filename=None):
             raise ProviderUnavailable("metadata provider unavailable")
 
-    response = AnalysisService(
+    response = build_analysis_service(
         metadata_extractor=FailingMetadataExtractor(),
     ).search(_analysis_request("req-metadata-provider-failed"))
 
@@ -52,7 +46,7 @@ def test_metadata_failure_without_usable_fallback_returns_structured_failed_resp
                 ],
             )
 
-    response = AnalysisService(
+    response = build_analysis_service(
         metadata_extractor=FailedMetadataExtractor(),
     ).search(_analysis_request("req-metadata-warning-failed"))
 
@@ -77,7 +71,7 @@ def test_metadata_failure_warning_preserves_usable_structured_fallback() -> None
                 ],
             )
 
-    response = AnalysisService(
+    response = build_analysis_service(
         metadata_extractor=FallbackMetadataExtractor(),
     ).search(_analysis_request("req-metadata-structured-fallback"))
 
@@ -93,7 +87,7 @@ def test_unexpected_metadata_error_is_not_swallowed() -> None:
             raise RuntimeError("metadata programming bug")
 
     with pytest.raises(RuntimeError, match="metadata programming bug"):
-        AnalysisService(
+        build_analysis_service(
             metadata_extractor=BrokenMetadataExtractor(),
         ).search(_analysis_request("req-metadata-programming-error"))
 
@@ -106,7 +100,7 @@ def test_market_symbol_repository_failure_returns_structured_failed_response() -
         def find_by_base_asset(self, base_asset):
             raise AssertionError("base-asset fallback must not run")
 
-    response = AnalysisService(
+    response = build_analysis_service(
         market_symbol_repository=FailingMarketSymbolRepository(),
     ).search(_analysis_request("req-market-symbol-failed"))
 
@@ -132,7 +126,7 @@ def test_progressive_query_candle_reload_failure_is_not_treated_as_empty_data() 
         ):
             raise RepositoryUnavailable("query candle reload unavailable")
 
-    response = AnalysisService(
+    response = build_analysis_service(
         market_data=FailingMarketDataRepository(),
     ).search_results(request)
 
@@ -160,7 +154,7 @@ def test_unexpected_progressive_query_candle_reload_error_is_not_swallowed() -> 
             raise RuntimeError("query candle reload programming bug")
 
     with pytest.raises(RuntimeError, match="query candle reload programming bug"):
-        AnalysisService(
+        build_analysis_service(
             market_data=BrokenMarketDataRepository(),
         ).search_results(request)
 
@@ -180,7 +174,7 @@ def test_ranking_data_failure_returns_structured_failed_response(
         ):
             raise RankingDataError("incompatible ranking data")
 
-    service = AnalysisService(ranking_service=InvalidRankingService())
+    service = build_analysis_service(ranking_service=InvalidRankingService())
     if progressive:
         response = service.search_results(
             _progressive_request("req-progressive-ranking-failed")
@@ -205,7 +199,7 @@ def test_unexpected_ranking_error_is_not_swallowed() -> None:
             raise RuntimeError("ranking programming bug")
 
     with pytest.raises(RuntimeError, match="ranking programming bug"):
-        AnalysisService(
+        build_analysis_service(
             ranking_service=BrokenRankingService(),
         ).search(_analysis_request("req-ranking-programming-error"))
 
@@ -229,7 +223,7 @@ def _analysis_request(request_id: str) -> AnalysisSearchRequest:
 
 
 def _progressive_request(request_id: str) -> SearchResultsRequest:
-    input_response = AnalysisService().extract_input_pattern(
+    input_response = build_analysis_service().extract_input_pattern(
         _analysis_request(request_id)
     )
     assert input_response.input_pattern is not None

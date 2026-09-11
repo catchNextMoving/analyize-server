@@ -1,0 +1,163 @@
+from collections.abc import Callable
+from functools import lru_cache
+from threading import Lock
+from typing import Any
+
+from app.core.deadline import SearchDeadlineExceeded, remaining_timeout_seconds
+from app.core.monitoring import measure_stage, record_runtime_threads
+
+
+class OcrRuntimeError(RuntimeError):
+    """Expected local OCR dependency or execution failure."""
+
+
+class OcrDependencyUnavailable(OcrRuntimeError):
+    pass
+
+
+class OcrExecutionFailed(OcrRuntimeError):
+    pass
+
+
+class RapidOcrEngine:
+    """Lazily owns one RapidOCR model instance and serializes inference access."""
+
+    def __init__(
+        self,
+        engine_factory: Callable[[], Any] | None = None,
+        *,
+        onnx_intra_op_threads: int | None = None,
+        onnx_inter_op_threads: int | None = None,
+    ) -> None:
+        self._engine_factory = engine_factory
+        self._onnx_intra_op_threads = onnx_intra_op_threads
+        self._onnx_inter_op_threads = onnx_inter_op_threads
+        self._engine: Any | None = None
+        self._open_lock = Lock()
+        self._inference_lock = Lock()
+
+    def open(self) -> Any:
+        if self._engine is not None:
+            return self._engine
+        with self._open_lock:
+            if self._engine is None:
+                try:
+                    with measure_stage("ocr_engine_initialization"):
+                        factory = self._engine_factory or _rapid_ocr_factory(
+                            intra_op_threads=self._onnx_intra_op_threads,
+                            inter_op_threads=self._onnx_inter_op_threads,
+                        )
+                        self._engine = factory()
+                except OcrDependencyUnavailable:
+                    raise
+                except Exception as exc:
+                    raise OcrDependencyUnavailable(
+                        "local OCR engine could not be initialized"
+                    ) from exc
+                _record_applied_runtime_threads(self._engine)
+        return self._engine
+
+    def run(self, image: Any) -> list[tuple[Any, str, float]]:
+        engine = self.open()
+        try:
+            lock_timeout = remaining_timeout_seconds(59.0)
+        except SearchDeadlineExceeded as exc:
+            raise OcrExecutionFailed(
+                "local OCR exceeded the search time budget"
+            ) from exc
+        with measure_stage("ocr_inference_lock_wait"):
+            if not self._inference_lock.acquire(timeout=lock_timeout):
+                raise OcrExecutionFailed("local OCR exceeded the search time budget")
+        try:
+            with measure_stage("ocr_inference"):
+                result = engine(image)
+            return _normalized_ocr_result(result)
+        except Exception as exc:
+            raise OcrExecutionFailed("local OCR execution failed") from exc
+        finally:
+            self._inference_lock.release()
+
+
+def _normalized_ocr_result(result: Any) -> list[tuple[Any, str, float]]:
+    try:
+        boxes = result.boxes
+        txts = result.txts
+        scores = result.scores
+    except AttributeError as exc:
+        raise TypeError("unsupported RapidOCR output") from exc
+
+    if boxes is None and txts is None and scores is None:
+        return []
+    if boxes is None or txts is None or scores is None:
+        raise TypeError("incomplete RapidOCR output")
+    return list(zip(boxes, txts, scores, strict=True))
+
+
+def _rapid_ocr_factory(
+    *, intra_op_threads: int | None, inter_op_threads: int | None
+) -> Callable[[], Any]:
+    try:
+        from rapidocr import RapidOCR
+    except ImportError as exc:
+        raise OcrDependencyUnavailable("rapidocr is required for local OCR") from exc
+    params = {}
+    if intra_op_threads is not None:
+        params["EngineConfig.onnxruntime.intra_op_num_threads"] = intra_op_threads
+    if inter_op_threads is not None:
+        params["EngineConfig.onnxruntime.inter_op_num_threads"] = inter_op_threads
+
+    def create() -> Any:
+        return RapidOCR(params=params or None)
+
+    return create
+
+
+def _record_applied_runtime_threads(engine: Any) -> None:
+    try:
+        import cv2
+
+        record_runtime_threads(
+            runtime="opencv",
+            component="global",
+            setting="num_threads",
+            value=int(cv2.getNumThreads()),
+        )
+    except ImportError, AttributeError, TypeError, ValueError:
+        pass
+
+    for component, attribute in (
+        ("det", "text_det"),
+        ("cls", "text_cls"),
+        ("rec", "text_rec"),
+    ):
+        try:
+            wrapper = getattr(engine, attribute).session
+            session = wrapper.session
+            options = session.get_session_options()
+            intra_op_threads = int(options.intra_op_num_threads)
+            inter_op_threads = int(options.inter_op_num_threads)
+        except AttributeError, TypeError, ValueError:
+            continue
+        record_runtime_threads(
+            runtime="onnxruntime",
+            component=component,
+            setting="intra_op_num_threads",
+            value=intra_op_threads,
+        )
+        record_runtime_threads(
+            runtime="onnxruntime",
+            component=component,
+            setting="inter_op_num_threads",
+            value=inter_op_threads,
+        )
+
+
+@lru_cache(maxsize=1)
+def get_rapid_ocr_engine(
+    onnx_intra_op_threads: int | None = None,
+    onnx_inter_op_threads: int | None = None,
+) -> RapidOcrEngine:
+    return RapidOcrEngine(
+        onnx_intra_op_threads=onnx_intra_op_threads,
+        onnx_inter_op_threads=onnx_inter_op_threads,
+    )

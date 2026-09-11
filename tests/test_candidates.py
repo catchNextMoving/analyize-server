@@ -4,16 +4,17 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from app.domain.enums import CandleInterval, ProductForm
-from app.domain.models import SearchOptions, WindowFeature
-from app.domain.search_policy import (
+from app.patterns.models import WindowFeature
+from app.shared.enums import CandleInterval, ProductForm
+from app.shared.external_io import RepositoryInvalidResponse
+from app.similarity_search.adapters.postgres import PostgresCandidateSearchRepository
+from app.similarity_search.models import SearchOptions
+from app.similarity_search.policy import (
     SUPPORTED_SHORT_INTERVAL_EXCHANGES,
     SUPPORTED_SHORT_INTERVAL_MARKET_TYPES,
     SUPPORTED_SHORT_INTERVAL_SYMBOLS,
     SUPPORTED_SHORT_INTERVALS,
 )
-from app.external_io import RepositoryInvalidResponse
-from app.search.candidates import PostgresCandidateSearchRepository
 
 
 class _FakeResult:

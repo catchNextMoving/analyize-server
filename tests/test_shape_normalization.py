@@ -1,8 +1,13 @@
 import pytest
 
-from app.domain.models import CandleFeaturePoint
-from app.features.shape_normalization import normalize_feature_price_levels
-from app.features.shape_sampling import ImageShapePoint, normalize_shape_price_levels
+from app.chart_interpretation.shape.shape_normalization import (
+    normalize_feature_price_levels,
+)
+from app.chart_interpretation.shape.shape_sampling import (
+    ImageShapePoint,
+    normalize_shape_price_levels,
+)
+from app.patterns.models import CandleFeaturePoint
 
 
 def test_primary_and_fallback_shape_paths_share_price_normalization() -> None:

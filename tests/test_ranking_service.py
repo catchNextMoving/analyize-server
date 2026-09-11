@@ -2,11 +2,13 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from app.domain.enums import CandleInterval, SearchProfile
-from app.domain.listings import candidate_listing_from_market
-from app.domain.models import CandidateSegment, Candle, WindowFeature
-from app.schemas.analysis import RerankWeights
-from app.services.ranking_service import RankingDataError, RankingService
+from app.market_data.listings import candidate_listing_from_market
+from app.market_data.models import Candle
+from app.patterns.models import WindowFeature
+from app.shared.enums import CandleInterval, SearchProfile
+from app.similarity_search.models import CandidateSegment
+from app.similarity_search.ranking import RankingDataError, RankingService
+from app.similarity_search.ranking_models import RankingWeights
 
 
 def test_reranking_prefers_matching_price_direction() -> None:
@@ -29,7 +31,7 @@ def test_reranking_prefers_matching_price_direction() -> None:
     results = RankingService().rerank(
         query_candles=query_candles,
         candidates=[opposite_candidate, matching_candidate],
-        weights=RerankWeights(
+        weights=RankingWeights(
             price_shape=1.0,
             candle_shape=0.0,
             wick=0.0,
@@ -38,7 +40,7 @@ def test_reranking_prefers_matching_price_direction() -> None:
         ),
     )
 
-    assert results[0].chart_data_ref.startswith("ohlcv:binance-perp-matching")
+    assert results[0].candidate.listing.listing_id == "binance-perp-matching"
     assert results[0].scores.price_shape > results[1].scores.price_shape
 
 
@@ -56,7 +58,7 @@ def test_reranking_uses_volume_pattern_for_db_ohlcv_source() -> None:
     results = RankingService().rerank(
         query_candles=query_candles,
         candidates=[flat_volume, matching_volume],
-        weights=RerankWeights(
+        weights=RankingWeights(
             price_shape=0.0,
             candle_shape=0.0,
             wick=0.0,
@@ -65,7 +67,7 @@ def test_reranking_uses_volume_pattern_for_db_ohlcv_source() -> None:
         ),
     )
 
-    assert results[0].chart_data_ref.startswith("ohlcv:binance-perp-matching-volume")
+    assert results[0].candidate.listing.listing_id == "binance-perp-matching-volume"
     assert results[0].scores.volume_pattern > results[1].scores.volume_pattern
 
 
@@ -83,7 +85,7 @@ def test_reranking_rejects_mismatched_feature_window() -> None:
         RankingService().rerank(
             query_candles=[],
             candidates=[candidate],
-            weights=RerankWeights(
+            weights=RankingWeights(
                 price_shape=1.0,
                 candle_shape=0.0,
                 wick=0.0,
@@ -108,7 +110,7 @@ def test_reranking_rejects_mismatched_feature_version() -> None:
         RankingService().rerank(
             query_candles=[],
             candidates=[candidate],
-            weights=RerankWeights(
+            weights=RankingWeights(
                 price_shape=1.0,
                 candle_shape=0.0,
                 wick=0.0,
@@ -127,7 +129,7 @@ def test_reranking_preserves_candidate_order_for_exact_ties() -> None:
             _candidate("tie-b", candles),
             _candidate("tie-a", candles),
         ],
-        weights=RerankWeights(
+        weights=RankingWeights(
             price_shape=1.0,
             candle_shape=0.0,
             wick=0.0,
@@ -136,8 +138,8 @@ def test_reranking_preserves_candidate_order_for_exact_ties() -> None:
         ),
     )
 
-    assert "tie-b" in results[0].chart_data_ref
-    assert "tie-a" in results[1].chart_data_ref
+    assert results[0].candidate.candidate_id == "tie-b"
+    assert results[1].candidate.candidate_id == "tie-a"
 
 
 def test_reranking_does_not_replace_missing_quote_volume_with_base_volume() -> None:
@@ -146,7 +148,7 @@ def test_reranking_does_not_replace_missing_quote_volume_with_base_volume() -> N
     result = RankingService().rerank(
         query_candles=candles,
         candidates=[_candidate("missing-quote-volume", candles)],
-        weights=RerankWeights(
+        weights=RankingWeights(
             price_shape=0.0,
             candle_shape=0.0,
             wick=0.0,
@@ -173,7 +175,7 @@ def test_reranking_preserves_zero_quote_volume() -> None:
     result = RankingService().rerank(
         query_candles=query_candles,
         candidates=[_candidate("zero-quote-volume", candidate_candles)],
-        weights=RerankWeights(
+        weights=RankingWeights(
             price_shape=0.0,
             candle_shape=0.0,
             wick=0.0,
@@ -244,3 +246,14 @@ def _candles_from_closes(
             )
         )
     return candles
+
+
+@pytest.mark.parametrize("value", [-1.0, float("nan"), float("inf"), float("-inf")])
+def test_internal_ranking_weights_reject_invalid_values(value) -> None:
+    with pytest.raises(ValueError, match="finite and non-negative"):
+        RankingWeights(price_shape=value)
+
+
+def test_internal_ranking_weights_reject_all_zero_values() -> None:
+    with pytest.raises(ValueError, match="greater than zero"):
+        RankingWeights(0, 0, 0, 0, 0)
