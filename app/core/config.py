@@ -67,6 +67,9 @@ class Settings:
     search_idempotency_retry_after_seconds: int = 5
     search_repository_backend: str = "auto"
     search_max_concurrency: int = 4
+    opencv_num_threads: int | None = None
+    ocr_onnx_intra_op_threads: int | None = None
+    ocr_onnx_inter_op_threads: int | None = None
     metadata_extractor_backend: str = "local_ocr"
     search_intent_resolver_backend: str = "heuristic"
     openai_api_key: str | None = field(default=None, repr=False)
@@ -334,6 +337,15 @@ class Settings:
                 "SEARCH_IDEMPOTENCY_IN_PROGRESS_TTL_SECONDS"
             )
         _require_int_at_least("SEARCH_MAX_CONCURRENCY", self.search_max_concurrency, 1)
+        logical_cpu_count = os.cpu_count() or 1
+        for attribute, variable in (
+            ("opencv_num_threads", "OPENCV_NUM_THREADS"),
+            ("ocr_onnx_intra_op_threads", "OCR_ONNX_INTRA_OP_THREADS"),
+            ("ocr_onnx_inter_op_threads", "OCR_ONNX_INTER_OP_THREADS"),
+        ):
+            value = getattr(self, attribute)
+            if value is not None:
+                _require_int_between(variable, value, 1, logical_cpu_count)
         _require_int_between(
             "OPENAI_REQUEST_TIMEOUT_SECONDS",
             self.openai_request_timeout_seconds,
@@ -418,6 +430,26 @@ def _int_env(
     return value
 
 
+def _optional_int_env(
+    name: str,
+    *,
+    min_value: int | None = None,
+    max_value: int | None = None,
+) -> int | None:
+    raw_value = _optional_env(name)
+    if raw_value is None:
+        return None
+    try:
+        value = int(raw_value)
+    except ValueError as exc:
+        raise ValueError(f"{name} must be an integer") from exc
+    if min_value is not None and value < min_value:
+        raise ValueError(f"{name} must be greater than or equal to {min_value}")
+    if max_value is not None and value > max_value:
+        raise ValueError(f"{name} must be less than or equal to {max_value}")
+    return value
+
+
 def _float_env(
     name: str,
     default: str,
@@ -467,6 +499,7 @@ def get_settings() -> Settings:
     app_env = _normalize_app_env(_env("APP_ENV", "local"))
     metadata_model = _env("OPENAI_METADATA_MODEL", "gpt-5.5")
     search_max_concurrency = _int_env("SEARCH_MAX_CONCURRENCY", "4", min_value=1)
+    logical_cpu_count = os.cpu_count() or 1
     return Settings(
         app_name=_env("APP_NAME", "Catch Next Moving API"),
         app_env=app_env,
@@ -575,6 +608,15 @@ def get_settings() -> Settings:
         ),
         search_repository_backend=_env("SEARCH_REPOSITORY_BACKEND", "auto"),
         search_max_concurrency=search_max_concurrency,
+        opencv_num_threads=_optional_int_env(
+            "OPENCV_NUM_THREADS", min_value=1, max_value=logical_cpu_count
+        ),
+        ocr_onnx_intra_op_threads=_optional_int_env(
+            "OCR_ONNX_INTRA_OP_THREADS", min_value=1, max_value=logical_cpu_count
+        ),
+        ocr_onnx_inter_op_threads=_optional_int_env(
+            "OCR_ONNX_INTER_OP_THREADS", min_value=1, max_value=logical_cpu_count
+        ),
         metadata_extractor_backend=_env("METADATA_EXTRACTOR_BACKEND", "local_ocr"),
         search_intent_resolver_backend=_env(
             "SEARCH_INTENT_RESOLVER_BACKEND", "heuristic"

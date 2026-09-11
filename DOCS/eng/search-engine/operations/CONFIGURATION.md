@@ -49,7 +49,23 @@ I/O; thread concurrency is not a guarantee of linear CPU-core speedup.
 A search operation has a 60-second operational budget. `OPENAI_REQUEST_TIMEOUT_SECONDS` must be from 1 through 59 seconds, `SEARCH_IDEMPOTENCY_IN_PROGRESS_TTL_SECONDS` must be at least 60 seconds, and the retry-after value must remain below the in-progress TTL. The synchronous search worker is not force-cancelled by an artificial asynchronous wrapper timeout; provider and repository operations must use bounded I/O timeouts so the worker can actually stop within the budget.
 The request deadline starts before the worker waits for a concurrency slot, so queue time is included in the 60-second budget. Each OpenAI call and PostgreSQL operation derives its timeout from the remaining budget.
 
-## 4. PostgreSQL pool and query limits
+## 4. Native CPU parallelism and OCR diagnostics
+
+OpenCV and RapidOCR's ONNX Runtime sessions keep their library defaults unless an explicit experiment setting is supplied. This preserves the existing runtime behavior. For isolated comparisons, the following optional settings are available:
+
+```dotenv
+OPENCV_NUM_THREADS=
+OCR_ONNX_INTRA_OP_THREADS=
+OCR_ONNX_INTER_OP_THREADS=
+```
+
+`OPENCV_NUM_THREADS` is applied process-wide through OpenCV and verified by reading the value back. The two OCR settings are passed to every RapidOCR ONNX Runtime detection, classification, and recognition session. Explicit values must be between 1 and the logical CPU count visible to the process. Empty values do not call `cv2.setNumThreads` and do not override RapidOCR's packaged ONNX Runtime values. These controls do not change ONNX Runtime's execution mode; in particular, configuring inter-op threads does not imply that the existing sequential graph execution became parallel.
+
+When monitoring is active, `search_stage_duration_seconds` distinguishes `ocr_engine_initialization` (one successful sample per lazy engine), `ocr_inference_lock_wait` (one sample per OCR call), and `ocr_inference` (the serialized engine call itself). The existing singleton and inference lock remain unchanged. `search_runtime_threads{runtime,component,setting}` and the sanitized `runtime thread setting observed` event report values read back from the running OpenCV runtime and the actual RapidOCR det/cls/rec ONNX sessions. ONNX Runtime reports `0` when its own default thread selection remains active; this is an observed runtime value, not a measured number of threads used by one inference.
+
+For a controlled comparison, retain the same image, four independent users, request duration, web-worker topology, `SEARCH_MAX_CONCURRENCY`, database state, and container CPU allocation. First repeat the unset baseline, then change exactly one of `OPENCV_NUM_THREADS`, `OCR_ONNX_INTRA_OP_THREADS`, or `OCR_ONNX_INTER_OP_THREADS` per run. Capture success count, completed-within-window throughput and drain count, latency distribution, host/container CPU over the interval, the three OCR stage distributions, worker queue time, and the observed runtime gauge. CPU reduction alone does not establish a latency or capacity improvement; compare correctness and response contracts as well.
+
+## 5. PostgreSQL pool and query limits
 
 Each Python process owns one PostgreSQL connection pool for its FastAPI lifespan and shares it across repositories and readiness. The minimum pool size defaults to 1, the maximum defaults to `SEARCH_MAX_CONCURRENCY`, and acquisition defaults to 5 seconds, capped by the remaining request budget. PostgreSQL sessions are read-only and apply a statement timeout; one source-chart candle query loads at most the configured number plus one overflow-detection row.
 
@@ -64,7 +80,7 @@ DATABASE_MAX_SOURCE_CANDLES=3000
 
 `DATABASE_MAX_SOURCE_CANDLES` limits only candles loaded for the source chart interval. It does not control historical candidate count. The valid historical-candidate target is `top_k * 10`, which means 100, 200, or 300 complete candidates for final result limits 10, 20, or 30. The repository may page through more feature rows when incomplete candle windows are excluded.
 
-## 5. Image input limits
+## 6. Image input limits
 
 ```dotenv
 SEARCH_MAX_IMAGE_BYTES=8388608
@@ -74,11 +90,11 @@ SEARCH_MAX_IMAGE_DIMENSION=4096
 
 The image limits mirror the shared frontend and Spring 8 MiB policy and remain enforced at this internal service boundary. `SEARCH_MAX_IMAGE_BYTES` may be lowered per environment but cannot exceed 8 MiB. Multipart input is streamed through the standard parser with 1 MiB bounded overhead rather than copied as one raw body. PNG/JPEG magic, explicit MIME agreement, pixel count, and side length are validated before OpenCV/OCR work begins.
 
-## 6. OpenAI client and failure handling
+## 7. OpenAI client and failure handling
 
 Client lifecycle details: [runtime code](../code/RUNTIME.md).
 
-## 7. Configuration reference
+## 8. Configuration reference
 
 Configuration precedence is process environment, then `.env.{APP_ENV}`, then `.env`, then code defaults. An explicitly empty process variable overrides file values and disables an optional setting.
 
@@ -91,7 +107,8 @@ Configuration precedence is process environment, then `.env.{APP_ENV}`, then `.e
 | Query preparation | `DB_MIN_COVERAGE_RATIO`, `DB_START_TOLERANCE_INTERVALS` |
 | Image/provider selection | `METADATA_EXTRACTOR_BACKEND=heuristic\|local_ocr\|hybrid\|openai`, `SEARCH_INTENT_RESOLVER_BACKEND=heuristic\|openai` |
 | OpenAI | `OPENAI_API_KEY`, `OPENAI_METADATA_MODEL`, `OPENAI_INTENT_MODEL`, `OPENAI_REQUEST_TIMEOUT_SECONDS`, `OPENAI_METADATA_TIMEZONE` |
-| Concurrency and image limits | `SEARCH_MAX_CONCURRENCY`, `SEARCH_MAX_IMAGE_BYTES`, `SEARCH_MAX_IMAGE_PIXELS`, `SEARCH_MAX_IMAGE_DIMENSION` |
+| Concurrency and native runtime | `SEARCH_MAX_CONCURRENCY`, optional `OPENCV_NUM_THREADS`, `OCR_ONNX_INTRA_OP_THREADS`, `OCR_ONNX_INTER_OP_THREADS` |
+| Image limits | `SEARCH_MAX_IMAGE_BYTES`, `SEARCH_MAX_IMAGE_PIXELS`, `SEARCH_MAX_IMAGE_DIMENSION` |
 | Progressive idempotency | Dedicated Redis variables in section 2 |
 
 JDBC-style URLs are accepted and normalized by removing the `jdbc:` prefix. `auto` uses PostgreSQL when a database URL resolves and otherwise uses memory only in non-deployment environments. Staging and production reject `auto` without a database URL at startup.

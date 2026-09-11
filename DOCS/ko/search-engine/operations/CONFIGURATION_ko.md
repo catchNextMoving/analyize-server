@@ -48,7 +48,23 @@ CPU 코어 수에 비례하는 계산 속도 향상을 보장하지 않는다.
 검색 작업의 운영 시간 예산은 60초다. `OPENAI_REQUEST_TIMEOUT_SECONDS`는 1초 이상 59초 이하, `SEARCH_IDEMPOTENCY_IN_PROGRESS_TTL_SECONDS`는 60초 이상이어야 하고, retry-after 값은 in-progress TTL보다 작아야 한다. 동기 검색 worker는 실제 작업을 중단하지 못하는 인위적인 비동기 wrapper timeout으로 강제 취소하지 않는다. worker가 시간 예산 안에 실제로 종료될 수 있도록 provider와 repository 작업에는 제한된 I/O timeout을 사용해야 한다.
 요청 deadline은 worker가 동시성 slot을 기다리기 전에 시작하므로 queue 대기시간도 60초 예산에 포함한다. 각 OpenAI 호출과 PostgreSQL 작업은 남은 예산을 기준으로 timeout을 계산한다.
 
-## 4. PostgreSQL 연결 풀과 조회 제한
+## 4. Native CPU 병렬 설정과 OCR 진단
+
+명시적인 실험 설정이 없으면 OpenCV와 RapidOCR ONNX Runtime 세션은 라이브러리 기본값을 유지한다. 따라서 기존 runtime 동작은 바뀌지 않는다. 격리 비교에는 다음 선택 설정을 사용할 수 있다.
+
+```dotenv
+OPENCV_NUM_THREADS=
+OCR_ONNX_INTRA_OP_THREADS=
+OCR_ONNX_INTER_OP_THREADS=
+```
+
+`OPENCV_NUM_THREADS`는 OpenCV를 통해 프로세스 전체에 적용한 뒤 값을 다시 읽어 검증한다. 두 OCR 설정은 RapidOCR의 detection, classification, recognition ONNX Runtime 세션에 모두 전달한다. 명시값은 1 이상이며 프로세스에 보이는 논리 CPU 수 이하여야 한다. 빈 값이면 `cv2.setNumThreads`를 호출하지 않고 RapidOCR package의 ONNX Runtime 값도 덮어쓰지 않는다. 이 설정은 ONNX Runtime의 execution mode를 바꾸지 않는다. 특히 inter-op thread를 지정했다고 해서 기존 sequential graph 실행이 parallel로 바뀌었다고 해석하지 않는다.
+
+모니터링이 활성화되면 `search_stage_duration_seconds`에서 `ocr_engine_initialization`(lazy engine마다 성공 1회), `ocr_inference_lock_wait`(OCR 호출마다 1회), `ocr_inference`(직렬화된 engine 호출 자체)를 구분한다. 기존 singleton과 inference lock은 바꾸지 않는다. `search_runtime_threads{runtime,component,setting}`과 정제된 `runtime thread setting observed` event는 실행 중인 OpenCV runtime과 실제 RapidOCR det/cls/rec ONNX 세션에서 다시 읽은 값을 제공한다. ONNX Runtime의 값 `0`은 자체 기본 thread 선택이 활성화됐다는 뜻이며, 한 번의 추론에서 실제 사용한 thread 수를 측정한 값은 아니다.
+
+통제 비교에서는 같은 이미지, 독립 사용자 4명, 요청 시간, web worker topology, `SEARCH_MAX_CONCURRENCY`, DB 상태, container CPU 할당을 유지한다. 먼저 설정이 빈 baseline을 반복하고, 그다음 `OPENCV_NUM_THREADS`, `OCR_ONNX_INTRA_OP_THREADS`, `OCR_ONNX_INTER_OP_THREADS` 중 하나만 run마다 바꾼다. 성공 수, 구간 내 완료 처리량과 drain 수, latency 분포, 구간 전체 host/container CPU, OCR 세 단계 분포, worker queue, 관측 runtime gauge를 함께 수집한다. CPU 감소만으로 latency나 capacity 개선을 판단하지 말고 결과 정확도와 응답 계약도 비교한다.
+
+## 5. PostgreSQL 연결 풀과 조회 제한
 
 각 Python 프로세스는 FastAPI lifespan 동안 PostgreSQL connection pool 하나를 소유하고 repository와 readiness가 함께 사용한다. pool 최소 크기 기본값은 1, 최대 크기는 `SEARCH_MAX_CONCURRENCY`, 획득 timeout은 5초이며 요청 잔여 시간보다 길게 기다리지 않는다. PostgreSQL session은 읽기 전용이며 statement timeout을 적용하고, 원본 차트 candle 조회는 설정 상한에 overflow 판정용 1행을 더한 수까지만 읽는다.
 
@@ -63,7 +79,7 @@ DATABASE_MAX_SOURCE_CANDLES=3000
 
 `DATABASE_MAX_SOURCE_CANDLES`는 원본 차트 구간에서 읽는 candle 수만 제한한다. 과거 후보 수를 제어하는 설정이 아니다. 유효 과거 후보 목표값은 `top_k * 10`이며 최종 응답 수 10, 20, 30에 대해 완전한 후보 100, 200, 300개다. 불완전한 candle window를 제외하면 repository가 목표값을 채우기 위해 더 많은 feature row를 page 단위로 조회할 수 있다.
 
-## 5. 이미지 입력 제한
+## 6. 이미지 입력 제한
 
 ```dotenv
 SEARCH_MAX_IMAGE_BYTES=8388608
@@ -73,11 +89,11 @@ SEARCH_MAX_IMAGE_DIMENSION=4096
 
 이미지 제한은 frontend 및 Spring의 공통 8 MiB 정책과 같으며 내부 검색 서버 경계에서도 다시 검증한다. `SEARCH_MAX_IMAGE_BYTES`는 환경별로 더 낮출 수 있지만 8 MiB를 초과할 수 없다. multipart 입력은 raw body 전체 복사 대신 표준 parser로 streaming하며 overhead도 1 MiB로 제한한다. OpenCV/OCR 작업 전에 PNG/JPEG magic, 명시된 MIME 일치 여부, pixel 수와 한 변 길이를 검증한다.
 
-## 6. OpenAI 클라이언트와 실패 처리
+## 7. OpenAI 클라이언트와 실패 처리
 
 [공유 OpenAI 클라이언트와 실패 변환](../code/RUNTIME_ko.md)을 따른다. 제공자 선택과 환경값은 아래 설정 표에서 관리한다.
 
-## 7. 설정 기준표
+## 8. 설정 기준표
 
 설정 우선순위는 process environment, `.env.{APP_ENV}`, `.env`, code default 순이다. 명시적으로 빈 process 변수도 file 값을 덮어쓰며 선택 설정을 비활성화한다.
 
@@ -90,7 +106,8 @@ SEARCH_MAX_IMAGE_DIMENSION=4096
 | Query 준비 | `DB_MIN_COVERAGE_RATIO`, `DB_START_TOLERANCE_INTERVALS` |
 | Image/provider 선택 | `METADATA_EXTRACTOR_BACKEND=heuristic\|local_ocr\|hybrid\|openai`, `SEARCH_INTENT_RESOLVER_BACKEND=heuristic\|openai` |
 | OpenAI | `OPENAI_API_KEY`, `OPENAI_METADATA_MODEL`, `OPENAI_INTENT_MODEL`, `OPENAI_REQUEST_TIMEOUT_SECONDS`, `OPENAI_METADATA_TIMEZONE` |
-| 동시성과 이미지 제한 | `SEARCH_MAX_CONCURRENCY`, `SEARCH_MAX_IMAGE_BYTES`, `SEARCH_MAX_IMAGE_PIXELS`, `SEARCH_MAX_IMAGE_DIMENSION` |
+| 동시성과 native runtime | `SEARCH_MAX_CONCURRENCY`, 선택 `OPENCV_NUM_THREADS`, `OCR_ONNX_INTRA_OP_THREADS`, `OCR_ONNX_INTER_OP_THREADS` |
+| 이미지 제한 | `SEARCH_MAX_IMAGE_BYTES`, `SEARCH_MAX_IMAGE_PIXELS`, `SEARCH_MAX_IMAGE_DIMENSION` |
 | Progressive 멱등성 | 2절의 검색 전용 Redis 변수 |
 
 JDBC 형식 URL은 `jdbc:` prefix를 제거해 정규화한다. `auto`는 database URL이 있으면 PostgreSQL을 사용하고, deployment가 아닌 환경에서 URL이 없으면 memory를 사용한다. Staging과 production은 database URL 없는 `auto`를 startup에서 거절한다.

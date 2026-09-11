@@ -157,6 +157,29 @@ class SearchMonitoring:
             buckets=DURATION_BUCKETS,
             registry=self.registry,
         )
+        self.runtime_threads = Gauge(
+            "search_runtime_threads",
+            "Observed native runtime thread settings in the active process.",
+            ("runtime", "component", "setting"),
+            registry=self.registry,
+        )
+
+    def observe_runtime_threads(
+        self,
+        *,
+        runtime: str,
+        component: str,
+        setting: str,
+        value: int,
+    ) -> None:
+        self.runtime_threads.labels(runtime, component, setting).set(value)
+        self.event(
+            "runtime thread setting observed",
+            runtime=runtime,
+            component=component,
+            setting=setting,
+            value=value,
+        )
 
     def event(self, message: str, **fields: object) -> None:
         if self.settings.monitoring_json_logs:
@@ -184,6 +207,19 @@ class SearchMonitoring:
 
 def current_monitoring() -> SearchMonitoring | None:
     return _current.get()
+
+
+def record_runtime_threads(
+    *, runtime: str, component: str, setting: str, value: int
+) -> None:
+    monitoring = current_monitoring()
+    if monitoring is not None:
+        monitoring.observe_runtime_threads(
+            runtime=runtime,
+            component=component,
+            setting=setting,
+            value=value,
+        )
 
 
 @contextmanager
