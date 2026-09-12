@@ -85,7 +85,7 @@ Alloy는 service/environment/instance 및 필요한 deployment_slot 스트림 �
 | `search_http_requests_in_progress` | Gauge | 개 | 없음 | 현재 프로세스가 처리 중인 HTTP 시도. |
 | `search_operations_total` | Counter | 건 | `flow`, `status` | 실제 integrated/input-pattern/results 서비스 실행. 완료 캐시 재사용과 실행 전 거절은 제외하며 도메인 상태와 예외인 error/cancelled를 구분. |
 | `search_operation_duration_seconds` | Histogram | 초 | `flow`, `status` | 워커 대기·Redis 조정을 제외한 실제 검색 시간. 검색은 성공했어도 Redis 완료 저장 실패로 HTTP 503이 될 수 있음. |
-| `search_stage_duration_seconds` | Histogram | 초 | `flow`, `stage`, `outcome` | 메타데이터·의도·입력 준비·특징 조립·이미지 형상·OCR engine 초기화·OCR inference lock 대기·OCR 추론·후보 검색·기준 캔들 조회·재정렬·OpenAI·Redis·PostgreSQL 실행 시간. ok는 해당 경계 밖으로 예외가 나오지 않았다는 뜻이며 처리된 실패는 검색 상태·경고로 확인. |
+| `search_stage_duration_seconds` | Histogram | 초 | `flow`, `stage`, `outcome` | 메타데이터·의도·입력 준비·특징 조립·이미지 형상·OCR engine pool 대기·engine 초기화·inference lock 대기·OCR 추론·후보 검색·기준 캔들 조회·재정렬·OpenAI·Redis·PostgreSQL 실행 시간. ok는 해당 경계 밖으로 예외가 나오지 않았다는 뜻이며 처리된 실패는 검색 상태·경고로 확인. |
 | `search_idempotency_events_total` | Counter | 건 | `stage`, `outcome` | acquired, completed(완료 응답 재사용), in_progress, key_reused, store_unavailable, completion_lost. 한 시도에서 실행권 획득과 후속 실패가 함께 기록될 수 있음. |
 | `search_progressive_errors_total` | Counter | 건 | `code` | 실행 전 키 검증·특징/문맥 버전·옵션 충돌을 포함한 점진적 검색 HTTP 오류 코드. 미래의 미등록 코드는 OTHER로 합침. |
 | `search_warnings_total` | Counter | 건 | `flow`, `code` | 실제 응답마다 중복을 제거한 경고 코드별 건수. |
@@ -93,6 +93,8 @@ Alloy는 service/environment/instance 및 필요한 deployment_slot 스트림 �
 | `search_results_count` | Histogram | 개 | `flow` | 실제 ok/not_found 결과 검색의 반환 목록 크기. 점진적 검색의 중첩 result_set도 집계. |
 | `search_workers_active` | Gauge | count | 없음 | 현재 실행 중인 블로킹 검색 작업 수. Redis 조정을 포함하며 호출자가 취소해도 실제 작업 종료까지 집계한다. |
 | `search_worker_limit` | Gauge | count | 없음 | 프로세스별 검색 동시 실행 상한인 `SEARCH_MAX_CONCURRENCY`. 기본값 4이며 Uvicorn 프로세스 수가 아니다. |
+| `search_ocr_engine_pool_size` | Gauge | count | 없음 | 프로세스별 독립 RapidOCR slot 설정 수인 `OCR_ENGINE_POOL_SIZE`. 기본값 1. |
+| `search_ocr_engines_active` | Gauge | count | 없음 | 현재 사용 중인 RapidOCR slot 수. pool 크기와 `ocr_engine_pool_wait` 지연을 함께 비교한다. |
 | `search_worker_queue_duration_seconds` | Histogram | 초 | 없음 | 실제 워커에 진입한 호출의 대기 시간. 대기 중 취소는 제외. |
 | `search_runtime_threads` | Gauge | thread 수 또는 runtime sentinel | `runtime`, `component`, `setting` | 활성 OpenCV runtime과 RapidOCR det/cls/rec ONNX 세션에서 다시 읽은 값. ONNX Runtime `0`은 runtime 기본 선택이며 실행 thread가 0개라는 뜻이 아님. |
 

@@ -67,6 +67,7 @@ class Settings:
     search_idempotency_retry_after_seconds: int = 5
     search_repository_backend: str = "auto"
     search_max_concurrency: int = 4
+    ocr_engine_pool_size: int = 1
     opencv_num_threads: int | None = None
     ocr_onnx_intra_op_threads: int | None = None
     ocr_onnx_inter_op_threads: int | None = None
@@ -337,6 +338,12 @@ class Settings:
                 "SEARCH_IDEMPOTENCY_IN_PROGRESS_TTL_SECONDS"
             )
         _require_int_at_least("SEARCH_MAX_CONCURRENCY", self.search_max_concurrency, 1)
+        _require_int_between(
+            "OCR_ENGINE_POOL_SIZE",
+            self.ocr_engine_pool_size,
+            1,
+            self.search_max_concurrency,
+        )
         logical_cpu_count = os.cpu_count() or 1
         for attribute, variable in (
             ("opencv_num_threads", "OPENCV_NUM_THREADS"),
@@ -608,6 +615,12 @@ def get_settings() -> Settings:
         ),
         search_repository_backend=_env("SEARCH_REPOSITORY_BACKEND", "auto"),
         search_max_concurrency=search_max_concurrency,
+        ocr_engine_pool_size=_int_env(
+            "OCR_ENGINE_POOL_SIZE",
+            "1",
+            min_value=1,
+            max_value=search_max_concurrency,
+        ),
         opencv_num_threads=_optional_int_env(
             "OPENCV_NUM_THREADS", min_value=1, max_value=logical_cpu_count
         ),

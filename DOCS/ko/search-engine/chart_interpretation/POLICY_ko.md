@@ -50,6 +50,8 @@ request/UI 구조화 값과 prompt/filename hint를 먼저 신뢰한다.
 필수 metadata가 부족해도 이미지 형상 추출이 가능하면 image_extracted 검색을 진행한다.
 ```
 
+로컬 OCR은 프로세스별로 제한된 독립 RapidOCR instance pool을 사용한다. 기본 pool 크기는 1이며 배포 환경에서 `OCR_ENGINE_POOL_SIZE`를 늘리면 변경 가능한 model instance 하나를 공유하지 않고 여러 OCR 호출을 동시에 실행할 수 있다. 요청은 남은 검색 작업 시간 예산 안에서만 pool slot을 기다린다.
+
 서버 구현:
 
 ```text

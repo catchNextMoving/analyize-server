@@ -18,7 +18,7 @@ from app.chart_interpretation.metadata.chart_metadata import ChartMetadataExtrac
 from app.chart_interpretation.metadata.chart_metadata_ocr import (
     LocalChartMetadataExtractor,
 )
-from app.chart_interpretation.metadata.ocr_runtime import get_rapid_ocr_engine
+from app.chart_interpretation.metadata.ocr_runtime import get_rapid_ocr_engine_pool
 from app.chart_interpretation.shape.chart_shape import ImageShapeExtractor
 from app.core.config import Settings, get_settings
 from app.market_data.adapters.memory_candles import InMemoryMarketDataRepository
@@ -89,7 +89,8 @@ def _metadata_extractor(
     backend = settings.metadata_extractor_backend.lower()
     local_extractor = LocalChartMetadataExtractor(
         default_timezone=settings.openai_metadata_timezone,
-        ocr_engine=get_rapid_ocr_engine(
+        ocr_engine=get_rapid_ocr_engine_pool(
+            settings.ocr_engine_pool_size,
             settings.ocr_onnx_intra_op_threads,
             settings.ocr_onnx_inter_op_threads,
         ),

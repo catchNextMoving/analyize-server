@@ -151,6 +151,17 @@ class SearchMonitoring:
             registry=self.registry,
         )
         self.worker_limit.set(settings.search_max_concurrency)
+        self.ocr_engine_pool_size = Gauge(
+            "search_ocr_engine_pool_size",
+            "Configured independent RapidOCR engine slots per process.",
+            registry=self.registry,
+        )
+        self.ocr_engine_pool_size.set(settings.ocr_engine_pool_size)
+        self.ocr_engines_active = Gauge(
+            "search_ocr_engines_active",
+            "RapidOCR engine slots currently checked out by search calls.",
+            registry=self.registry,
+        )
         self.queue_duration = Histogram(
             "search_worker_queue_duration_seconds",
             "Queue wait for calls that reach a worker.",
@@ -220,6 +231,12 @@ def record_runtime_threads(
             setting=setting,
             value=value,
         )
+
+
+def record_ocr_engine_active(delta: int) -> None:
+    monitoring = current_monitoring()
+    if monitoring is not None:
+        monitoring.ocr_engines_active.inc(delta)
 
 
 @contextmanager

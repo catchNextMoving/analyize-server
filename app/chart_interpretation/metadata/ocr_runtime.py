@@ -1,10 +1,15 @@
 from collections.abc import Callable
 from functools import lru_cache
+from queue import Empty, Queue
 from threading import Lock
-from typing import Any
+from typing import Any, Protocol
 
 from app.core.deadline import SearchDeadlineExceeded, remaining_timeout_seconds
-from app.core.monitoring import measure_stage, record_runtime_threads
+from app.core.monitoring import (
+    measure_stage,
+    record_ocr_engine_active,
+    record_runtime_threads,
+)
 
 
 class OcrRuntimeError(RuntimeError):
@@ -17,6 +22,10 @@ class OcrDependencyUnavailable(OcrRuntimeError):
 
 class OcrExecutionFailed(OcrRuntimeError):
     pass
+
+
+class OcrRunner(Protocol):
+    def run(self, image: Any) -> list[tuple[Any, str, float]]: ...
 
 
 class RapidOcrEngine:
@@ -76,6 +85,53 @@ class RapidOcrEngine:
             raise OcrExecutionFailed("local OCR execution failed") from exc
         finally:
             self._inference_lock.release()
+
+
+class RapidOcrEnginePool:
+    """Leases independent RapidOCR instances for bounded parallel inference."""
+
+    def __init__(
+        self,
+        pool_size: int,
+        engine_factory: Callable[[], Any] | None = None,
+        *,
+        onnx_intra_op_threads: int | None = None,
+        onnx_inter_op_threads: int | None = None,
+    ) -> None:
+        if pool_size < 1:
+            raise ValueError("pool_size must be greater than or equal to 1")
+        self.pool_size = pool_size
+        self._available: Queue[RapidOcrEngine] = Queue(maxsize=pool_size)
+        for _ in range(pool_size):
+            self._available.put_nowait(
+                RapidOcrEngine(
+                    engine_factory,
+                    onnx_intra_op_threads=onnx_intra_op_threads,
+                    onnx_inter_op_threads=onnx_inter_op_threads,
+                )
+            )
+
+    def run(self, image: Any) -> list[tuple[Any, str, float]]:
+        with measure_stage("ocr_engine_pool_wait"):
+            try:
+                timeout = remaining_timeout_seconds(59.0)
+            except SearchDeadlineExceeded as exc:
+                raise OcrExecutionFailed(
+                    "local OCR exceeded the search time budget"
+                ) from exc
+            try:
+                engine = self._available.get(timeout=timeout)
+            except Empty as exc:
+                raise OcrExecutionFailed(
+                    "local OCR exceeded the search time budget"
+                ) from exc
+
+        record_ocr_engine_active(1)
+        try:
+            return engine.run(image)
+        finally:
+            record_ocr_engine_active(-1)
+            self._available.put_nowait(engine)
 
 
 def _normalized_ocr_result(result: Any) -> list[tuple[Any, str, float]]:
@@ -158,6 +214,19 @@ def get_rapid_ocr_engine(
     onnx_inter_op_threads: int | None = None,
 ) -> RapidOcrEngine:
     return RapidOcrEngine(
+        onnx_intra_op_threads=onnx_intra_op_threads,
+        onnx_inter_op_threads=onnx_inter_op_threads,
+    )
+
+
+@lru_cache(maxsize=1)
+def get_rapid_ocr_engine_pool(
+    pool_size: int = 1,
+    onnx_intra_op_threads: int | None = None,
+    onnx_inter_op_threads: int | None = None,
+) -> RapidOcrEnginePool:
+    return RapidOcrEnginePool(
+        pool_size,
         onnx_intra_op_threads=onnx_intra_op_threads,
         onnx_inter_op_threads=onnx_inter_op_threads,
     )

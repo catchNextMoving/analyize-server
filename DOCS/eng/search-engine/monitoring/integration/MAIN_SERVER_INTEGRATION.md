@@ -85,7 +85,7 @@ The FastAPI version's effective route contexts preserve included-router prefixes
 | `search_http_requests_in_progress` | Gauge | count | none | Active HTTP attempts in this process. |
 | `search_operations_total` | Counter | count | `flow`, `status` | Actual integrated/input-pattern/results service executions; completed-cache reuse and pre-execution rejections are excluded. Returned domain states are distinct from `error`/`cancelled` exceptions. |
 | `search_operation_duration_seconds` | Histogram | seconds | `flow`, `status` | Actual operation time excluding worker queue and Redis coordination. An operation may succeed before Redis completion fails and HTTP returns 503. |
-| `search_stage_duration_seconds` | Histogram | seconds | `flow`, `stage`, `outcome` | Metadata, intent, query preparation, feature assembly, image shape, OCR engine initialization, OCR inference-lock wait, OCR inference, candidate search, query candle load, reranking, OpenAI, Redis and PostgreSQL execution. `ok` means no exception escaped that boundary; inspect operation status/warnings for handled failures. |
+| `search_stage_duration_seconds` | Histogram | seconds | `flow`, `stage`, `outcome` | Metadata, intent, query preparation, feature assembly, image shape, OCR engine-pool wait, engine initialization, inference-lock wait, OCR inference, candidate search, query candle load, reranking, OpenAI, Redis and PostgreSQL execution. `ok` means no exception escaped that boundary; inspect operation status/warnings for handled failures. |
 | `search_idempotency_events_total` | Counter | count | `stage`, `outcome` | `acquired`, `completed` (cached response reuse), `in_progress`, `key_reused`, `store_unavailable`, `completion_lost`. A claim decision and a later failure can both occur in one attempt. |
 | `search_progressive_errors_total` | Counter | count | `code` | Progressive HTTP error codes, including key validation and feature/context/options conflicts before execution. Unknown future codes collapse to `OTHER`. |
 | `search_warnings_total` | Counter | count | `flow`, `code` | Each distinct domain warning once per actual response. |
@@ -93,6 +93,8 @@ The FastAPI version's effective route contexts preserve included-router prefixes
 | `search_results_count` | Histogram | count | `flow` | Returned list size for actual `ok`/`not_found` result-producing operations, including nested progressive result sets. |
 | `search_workers_active` | Gauge | count | none | Currently executing blocking search calls, including Redis coordination; counted until actual worker exit after caller cancellation. |
 | `search_worker_limit` | Gauge | count | none | Per-process concurrent-search limit, `SEARCH_MAX_CONCURRENCY`; default 4, not the Uvicorn process count. |
+| `search_ocr_engine_pool_size` | Gauge | count | none | Configured independent RapidOCR slots per process, `OCR_ENGINE_POOL_SIZE`; default 1. |
+| `search_ocr_engines_active` | Gauge | count | none | RapidOCR slots currently checked out; compare with pool size and `ocr_engine_pool_wait` latency. |
 | `search_worker_queue_duration_seconds` | Histogram | seconds | none | Queue time for calls that actually start a worker; requests cancelled while waiting are excluded. |
 | `search_runtime_threads` | Gauge | threads or runtime sentinel | `runtime`, `component`, `setting` | Values read back from the active OpenCV runtime and RapidOCR det/cls/rec ONNX sessions. ONNX Runtime `0` means runtime-default selection, not zero execution threads. |
 

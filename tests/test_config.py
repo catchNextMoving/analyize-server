@@ -109,6 +109,32 @@ def test_search_max_concurrency_rejects_zero(monkeypatch) -> None:
         get_settings()
 
 
+def test_ocr_engine_pool_size_defaults_to_one() -> None:
+    assert Settings().ocr_engine_pool_size == 1
+
+
+def test_ocr_engine_pool_size_uses_environment(monkeypatch) -> None:
+    monkeypatch.setenv("SEARCH_MAX_CONCURRENCY", "4")
+    monkeypatch.setenv("OCR_ENGINE_POOL_SIZE", "2")
+
+    settings = get_settings()
+
+    assert settings.ocr_engine_pool_size == 2
+
+
+def test_ocr_engine_pool_size_rejects_value_above_search_concurrency(
+    monkeypatch,
+) -> None:
+    monkeypatch.setenv("SEARCH_MAX_CONCURRENCY", "2")
+    monkeypatch.setenv("OCR_ENGINE_POOL_SIZE", "3")
+
+    with pytest.raises(
+        ValueError,
+        match="OCR_ENGINE_POOL_SIZE must be less than or equal to 2",
+    ):
+        get_settings()
+
+
 def test_native_thread_settings_preserve_library_defaults(monkeypatch) -> None:
     monkeypatch.delenv("OPENCV_NUM_THREADS", raising=False)
     monkeypatch.delenv("OCR_ONNX_INTRA_OP_THREADS", raising=False)

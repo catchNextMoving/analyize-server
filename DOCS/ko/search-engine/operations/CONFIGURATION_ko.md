@@ -50,19 +50,22 @@ CPU 코어 수에 비례하는 계산 속도 향상을 보장하지 않는다.
 
 ## 4. Native CPU 병렬 설정과 OCR 진단
 
-명시적인 실험 설정이 없으면 OpenCV와 RapidOCR ONNX Runtime 세션은 라이브러리 기본값을 유지한다. 따라서 기존 runtime 동작은 바뀌지 않는다. 격리 비교에는 다음 선택 설정을 사용할 수 있다.
+각 프로세스는 독립 RapidOCR engine으로 구성된 가변 pool 하나를 소유한다. pool 크기 1은 기존 단일 engine 동작을 유지하며, 더 큰 값은 RapidOCR의 변경 가능한 detector/classifier/recognizer 상태를 공유하지 않고 그 수만큼 OCR 호출을 동시에 실행한다. 1 이상 `SEARCH_MAX_CONCURRENCY` 이하로 설정하며 변경 후에는 프로세스를 재시작하거나 다시 배포해야 한다.
+
+명시적인 실험 설정이 없으면 OpenCV와 RapidOCR ONNX Runtime 세션은 라이브러리 기본값을 유지한다. 격리 비교에는 다음 설정을 사용할 수 있다.
 
 ```dotenv
+OCR_ENGINE_POOL_SIZE=1
 OPENCV_NUM_THREADS=
 OCR_ONNX_INTRA_OP_THREADS=
 OCR_ONNX_INTER_OP_THREADS=
 ```
 
-`OPENCV_NUM_THREADS`는 OpenCV를 통해 프로세스 전체에 적용한 뒤 값을 다시 읽어 검증한다. 두 OCR 설정은 RapidOCR의 detection, classification, recognition ONNX Runtime 세션에 모두 전달한다. 명시값은 1 이상이며 프로세스에 보이는 논리 CPU 수 이하여야 한다. 빈 값이면 `cv2.setNumThreads`를 호출하지 않고 RapidOCR package의 ONNX Runtime 값도 덮어쓰지 않는다. 이 설정은 ONNX Runtime의 execution mode를 바꾸지 않는다. 특히 inter-op thread를 지정했다고 해서 기존 sequential graph 실행이 parallel로 바뀌었다고 해석하지 않는다.
+각 pool slot은 최초 사용 시 자신의 detection, classification, recognition 세션을 lazy 생성한다. `OPENCV_NUM_THREADS`는 OpenCV를 통해 프로세스 전체에 적용한 뒤 값을 다시 읽어 검증한다. 두 OCR 설정은 모든 pool slot의 RapidOCR ONNX Runtime 세션에 전달한다. 명시 thread 값은 1 이상이며 프로세스에 보이는 논리 CPU 수 이하여야 한다. 빈 값이면 `cv2.setNumThreads`를 호출하지 않고 RapidOCR package의 ONNX Runtime 값도 덮어쓰지 않는다. 이 설정은 ONNX Runtime의 execution mode를 바꾸지 않는다. 특히 inter-op thread를 지정했다고 해서 기존 sequential graph 실행이 parallel로 바뀌었다고 해석하지 않는다. pool을 늘리면 model session 메모리와 native thread 수요도 함께 늘며, OpenCV와 다른 작업을 제외해도 설정된 intra-op 상한은 대략 `OCR_ENGINE_POOL_SIZE * OCR_ONNX_INTRA_OP_THREADS`로 볼 수 있다.
 
-모니터링이 활성화되면 `search_stage_duration_seconds`에서 `ocr_engine_initialization`(lazy engine마다 성공 1회), `ocr_inference_lock_wait`(OCR 호출마다 1회), `ocr_inference`(직렬화된 engine 호출 자체)를 구분한다. 기존 singleton과 inference lock은 바꾸지 않는다. `search_runtime_threads{runtime,component,setting}`과 정제된 `runtime thread setting observed` event는 실행 중인 OpenCV runtime과 실제 RapidOCR det/cls/rec ONNX 세션에서 다시 읽은 값을 제공한다. ONNX Runtime의 값 `0`은 자체 기본 thread 선택이 활성화됐다는 뜻이며, 한 번의 추론에서 실제 사용한 thread 수를 측정한 값은 아니다.
+모니터링이 활성화되면 `search_stage_duration_seconds`에서 `ocr_engine_pool_wait`, `ocr_engine_initialization`(lazy 초기화된 slot마다 성공 1회), `ocr_inference_lock_wait`, `ocr_inference`를 구분한다. `search_ocr_engine_pool_size`는 설정 slot 수를, `search_ocr_engines_active`는 사용 중인 slot 수를 제공한다. 각 slot은 방어적인 inference lock을 유지하고 pool checkout은 서로 독립된 engine 사이의 동시 실행을 허용한다. `search_runtime_threads{runtime,component,setting}`과 정제된 `runtime thread setting observed` event는 실행 중인 OpenCV runtime과 실제 RapidOCR det/cls/rec ONNX 세션에서 다시 읽은 값을 제공한다. ONNX Runtime의 값 `0`은 자체 기본 thread 선택이 활성화됐다는 뜻이며, 한 번의 추론에서 실제 사용한 thread 수를 측정한 값은 아니다.
 
-통제 비교에서는 같은 이미지, 독립 사용자 4명, 요청 시간, web worker topology, `SEARCH_MAX_CONCURRENCY`, DB 상태, container CPU 할당을 유지한다. 먼저 설정이 빈 baseline을 반복하고, 그다음 `OPENCV_NUM_THREADS`, `OCR_ONNX_INTRA_OP_THREADS`, `OCR_ONNX_INTER_OP_THREADS` 중 하나만 run마다 바꾼다. 성공 수, 구간 내 완료 처리량과 drain 수, latency 분포, 구간 전체 host/container CPU, OCR 세 단계 분포, worker queue, 관측 runtime gauge를 함께 수집한다. CPU 감소만으로 latency나 capacity 개선을 판단하지 말고 결과 정확도와 응답 계약도 비교한다.
+통제된 pool 비교에서는 같은 이미지들, 독립 사용자 수, 요청 시간, web worker topology, `SEARCH_MAX_CONCURRENCY`, DB 상태, container CPU 할당, native thread 설정을 유지한다. 측정 전 모든 slot을 warm-up하고 pool 1과 더 큰 값 하나를 run마다 비교한다. 성공 수, 구간 내 완료 처리량과 drain 수, latency 분포, 구간 전체 host/container CPU·메모리, OCR 네 단계 분포, worker queue, pool 사용률, 관측 runtime 설정을 함께 수집한 다음 native thread 설정은 별도로 조정한다. CPU 감소만으로 latency나 capacity 개선을 판단하지 말고 결과 정확도와 응답 계약도 비교한다.
 
 ## 5. PostgreSQL 연결 풀과 조회 제한
 
@@ -106,7 +109,7 @@ SEARCH_MAX_IMAGE_DIMENSION=4096
 | Query 준비 | `DB_MIN_COVERAGE_RATIO`, `DB_START_TOLERANCE_INTERVALS` |
 | Image/provider 선택 | `METADATA_EXTRACTOR_BACKEND=heuristic\|local_ocr\|hybrid\|openai`, `SEARCH_INTENT_RESOLVER_BACKEND=heuristic\|openai` |
 | OpenAI | `OPENAI_API_KEY`, `OPENAI_METADATA_MODEL`, `OPENAI_INTENT_MODEL`, `OPENAI_REQUEST_TIMEOUT_SECONDS`, `OPENAI_METADATA_TIMEZONE` |
-| 동시성과 native runtime | `SEARCH_MAX_CONCURRENCY`, 선택 `OPENCV_NUM_THREADS`, `OCR_ONNX_INTRA_OP_THREADS`, `OCR_ONNX_INTER_OP_THREADS` |
+| 동시성과 native runtime | `SEARCH_MAX_CONCURRENCY`, `OCR_ENGINE_POOL_SIZE`, 선택 `OPENCV_NUM_THREADS`, `OCR_ONNX_INTRA_OP_THREADS`, `OCR_ONNX_INTER_OP_THREADS` |
 | 이미지 제한 | `SEARCH_MAX_IMAGE_BYTES`, `SEARCH_MAX_IMAGE_PIXELS`, `SEARCH_MAX_IMAGE_DIMENSION` |
 | Progressive 멱등성 | 2절의 검색 전용 Redis 변수 |
 
