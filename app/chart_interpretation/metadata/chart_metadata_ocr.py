@@ -23,8 +23,8 @@ from app.chart_interpretation.metadata.chart_metadata_types import (
 )
 from app.chart_interpretation.metadata.models import ExtractedChartMetadata
 from app.chart_interpretation.metadata.ocr_runtime import (
+    OcrRunner,
     OcrRuntimeError,
-    RapidOcrEngine,
     get_rapid_ocr_engine,
 )
 from app.contracts.search import AnalysisSearchRequest, DateRange, WarningMessage
@@ -64,7 +64,7 @@ class LocalChartMetadataExtractor(ChartMetadataExtractor):
         fallback_extractor: ChartMetadataExtractor | None = None,
         default_timezone: str = "Asia/Seoul",
         min_confidence: float = 0.55,
-        ocr_engine: RapidOcrEngine | None = None,
+        ocr_engine: OcrRunner | None = None,
     ) -> None:
         self.fallback_extractor = fallback_extractor or ChartMetadataExtractor()
         self.default_timezone = default_timezone
@@ -200,7 +200,7 @@ def extract_local_chart_metadata(
     image_bytes: bytes,
     default_timezone: str = "Asia/Seoul",
     debug_dir: str | Path | None = None,
-    ocr_engine: RapidOcrEngine | None = None,
+    ocr_engine: OcrRunner | None = None,
 ) -> LocalMetadataExtraction:
     started_at = perf_counter()
     try:
@@ -227,7 +227,7 @@ def _extract_local_chart_metadata(
     image_bytes: bytes,
     default_timezone: str = "Asia/Seoul",
     debug_dir: str | Path | None = None,
-    ocr_engine: RapidOcrEngine | None = None,
+    ocr_engine: OcrRunner | None = None,
 ) -> LocalMetadataExtraction:
     try:
         import cv2

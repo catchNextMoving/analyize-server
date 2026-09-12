@@ -50,6 +50,8 @@ Use local OCR only for missing image-derived fields.
 When metadata remains incomplete but image-shape extraction is usable, continue with image_extracted search.
 ```
 
+Local OCR uses a process-local, bounded pool of independent RapidOCR instances. The default pool size is one; deployment can increase it through `OCR_ENGINE_POOL_SIZE` to run multiple OCR calls concurrently without sharing one mutable model instance. A request waits only within its remaining search-operation budget for a pool slot.
+
 Server implementation:
 
 ```text

@@ -1,4 +1,6 @@
 import sys
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier, Event
 from types import ModuleType
 
 import pytest
@@ -6,9 +8,12 @@ import pytest
 from app.chart_interpretation.metadata.ocr_runtime import (
     OcrExecutionFailed,
     RapidOcrEngine,
+    RapidOcrEnginePool,
     get_rapid_ocr_engine,
+    get_rapid_ocr_engine_pool,
 )
 from app.core.config import Settings
+from app.core.deadline import search_operation_deadline
 from app.core.monitoring import SearchMonitoring, monitoring_scope
 
 
@@ -80,6 +85,83 @@ def test_rapid_ocr_engine_is_singleton_for_one_process_configuration() -> None:
         assert get_rapid_ocr_engine(2, 1) is get_rapid_ocr_engine(2, 1)
     finally:
         get_rapid_ocr_engine.cache_clear()
+
+
+def test_rapid_ocr_engine_pool_is_singleton_for_one_process_configuration() -> None:
+    get_rapid_ocr_engine_pool.cache_clear()
+    try:
+        first = get_rapid_ocr_engine_pool(2, 4, 1)
+        assert first is get_rapid_ocr_engine_pool(2, 4, 1)
+    finally:
+        get_rapid_ocr_engine_pool.cache_clear()
+
+
+def test_rapid_ocr_engine_pool_runs_independent_engines_concurrently() -> None:
+    inference_barrier = Barrier(2)
+    created_engines = []
+
+    class ConcurrentRapidOCR(FakeRapidOCR):
+        def __call__(self, image):
+            inference_barrier.wait(timeout=2)
+            return super().__call__(image)
+
+    def factory():
+        engine = ConcurrentRapidOCR()
+        created_engines.append(engine)
+        return engine
+
+    pool = RapidOcrEnginePool(2, factory)
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(pool.run, (object(), object())))
+
+    assert results == [
+        [("box", "BTCUSDT", 0.9)],
+        [("box", "BTCUSDT", 0.9)],
+    ]
+    assert len(created_engines) == 2
+    assert [engine.calls for engine in created_engines] == [1, 1]
+
+
+def test_rapid_ocr_engine_pool_times_out_while_all_slots_are_busy() -> None:
+    inference_started = Event()
+    release_inference = Event()
+
+    class BlockingRapidOCR(FakeRapidOCR):
+        def __call__(self, image):
+            inference_started.set()
+            if not release_inference.wait(timeout=2):
+                raise RuntimeError("test inference was not released")
+            return super().__call__(image)
+
+    pool = RapidOcrEnginePool(1, BlockingRapidOCR)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        active_call = executor.submit(pool.run, object())
+        assert inference_started.wait(timeout=2)
+        try:
+            with (
+                search_operation_deadline(0.01),
+                pytest.raises(
+                    OcrExecutionFailed,
+                    match="local OCR exceeded the search time budget",
+                ),
+            ):
+                pool.run(object())
+        finally:
+            release_inference.set()
+        assert active_call.result(timeout=2) == [("box", "BTCUSDT", 0.9)]
+
+
+def test_rapid_ocr_engine_pool_returns_slot_after_inference_failure() -> None:
+    class BrokenRapidOCR:
+        def __call__(self, _image):
+            raise RuntimeError("provider internals")
+
+    pool = RapidOcrEnginePool(1, BrokenRapidOCR)
+
+    for _ in range(2):
+        with pytest.raises(OcrExecutionFailed, match="local OCR execution failed"):
+            pool.run(object())
 
 
 def test_rapid_ocr_engine_normalizes_current_output_contract() -> None:
@@ -177,6 +259,37 @@ def test_ocr_runtime_records_separate_initialization_lock_and_inference_stages()
             {"flow": "other", "stage": "ocr_inference", "outcome": "ok"},
         )
         == 2
+    )
+
+
+def test_ocr_engine_pool_records_wait_and_active_slot_metrics() -> None:
+    monitoring = SearchMonitoring(
+        Settings(search_repository_backend="memory", ocr_engine_pool_size=2)
+    )
+    observed_active_slots = []
+
+    class ObservingRapidOCR(FakeRapidOCR):
+        def __call__(self, image):
+            observed_active_slots.append(
+                monitoring.registry.get_sample_value("search_ocr_engines_active")
+            )
+            return super().__call__(image)
+
+    pool = RapidOcrEnginePool(2, ObservingRapidOCR)
+
+    with monitoring_scope(monitoring):
+        pool.run(object())
+
+    registry = monitoring.registry
+    assert registry.get_sample_value("search_ocr_engine_pool_size") == 2
+    assert observed_active_slots == [1]
+    assert registry.get_sample_value("search_ocr_engines_active") == 0
+    assert (
+        registry.get_sample_value(
+            "search_stage_duration_seconds_count",
+            {"flow": "other", "stage": "ocr_engine_pool_wait", "outcome": "ok"},
+        )
+        == 1
     )
 
 

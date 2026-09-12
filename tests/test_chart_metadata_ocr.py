@@ -461,7 +461,9 @@ def test_korean_stock_future_screen_is_classified_as_derivative() -> None:
 
 
 def test_metadata_factory_selects_configured_backend() -> None:
-    extractor = _metadata_extractor(Settings(metadata_extractor_backend="local_ocr"))
+    extractor = _metadata_extractor(
+        Settings(metadata_extractor_backend="local_ocr", ocr_engine_pool_size=2)
+    )
     hybrid_without_key = _metadata_extractor(
         Settings(metadata_extractor_backend="hybrid")
     )
@@ -473,6 +475,7 @@ def test_metadata_factory_selects_configured_backend() -> None:
     )
 
     assert isinstance(extractor, LocalChartMetadataExtractor)
+    assert extractor.ocr_engine.pool_size == 2
     assert isinstance(hybrid_without_key, LocalChartMetadataExtractor)
     assert isinstance(openai_configured_extractor, OpenAIChartMetadataExtractor)
     assert isinstance(heuristic_configured_extractor, LocalChartMetadataExtractor)
