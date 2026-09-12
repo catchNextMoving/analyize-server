@@ -51,19 +51,22 @@ The request deadline starts before the worker waits for a concurrency slot, so q
 
 ## 4. Native CPU parallelism and OCR diagnostics
 
-OpenCV and RapidOCR's ONNX Runtime sessions keep their library defaults unless an explicit experiment setting is supplied. This preserves the existing runtime behavior. For isolated comparisons, the following optional settings are available:
+Each process owns a configurable pool of independent RapidOCR engines. Pool size 1 preserves the prior single-engine behavior; a larger pool allows that many OCR calls to execute concurrently without sharing mutable RapidOCR detector/classifier/recognizer state. Configure it from 1 through `SEARCH_MAX_CONCURRENCY`; changing it requires a process restart or redeployment.
+
+OpenCV and RapidOCR's ONNX Runtime sessions keep their library defaults unless an explicit experiment setting is supplied. For isolated comparisons, the following settings are available:
 
 ```dotenv
+OCR_ENGINE_POOL_SIZE=1
 OPENCV_NUM_THREADS=
 OCR_ONNX_INTRA_OP_THREADS=
 OCR_ONNX_INTER_OP_THREADS=
 ```
 
-`OPENCV_NUM_THREADS` is applied process-wide through OpenCV and verified by reading the value back. The two OCR settings are passed to every RapidOCR ONNX Runtime detection, classification, and recognition session. Explicit values must be between 1 and the logical CPU count visible to the process. Empty values do not call `cv2.setNumThreads` and do not override RapidOCR's packaged ONNX Runtime values. These controls do not change ONNX Runtime's execution mode; in particular, configuring inter-op threads does not imply that the existing sequential graph execution became parallel.
+Pool slots create their own detection, classification, and recognition sessions lazily on first use. `OPENCV_NUM_THREADS` is applied process-wide through OpenCV and verified by reading the value back. The two OCR settings are passed to every pool slot's RapidOCR ONNX Runtime sessions. Explicit thread values must be between 1 and the logical CPU count visible to the process. Empty values do not call `cv2.setNumThreads` and do not override RapidOCR's packaged ONNX Runtime values. These controls do not change ONNX Runtime's execution mode; in particular, configuring inter-op threads does not imply that the existing sequential graph execution became parallel. Increasing the pool multiplies model-session memory and potential native-thread demand, approximately `OCR_ENGINE_POOL_SIZE * OCR_ONNX_INTRA_OP_THREADS` for the configured intra-op upper bound before OpenCV and other work are considered.
 
-When monitoring is active, `search_stage_duration_seconds` distinguishes `ocr_engine_initialization` (one successful sample per lazy engine), `ocr_inference_lock_wait` (one sample per OCR call), and `ocr_inference` (the serialized engine call itself). The existing singleton and inference lock remain unchanged. `search_runtime_threads{runtime,component,setting}` and the sanitized `runtime thread setting observed` event report values read back from the running OpenCV runtime and the actual RapidOCR det/cls/rec ONNX sessions. ONNX Runtime reports `0` when its own default thread selection remains active; this is an observed runtime value, not a measured number of threads used by one inference.
+When monitoring is active, `search_stage_duration_seconds` distinguishes `ocr_engine_pool_wait`, `ocr_engine_initialization` (one successful sample per lazily initialized slot), `ocr_inference_lock_wait`, and `ocr_inference`. `search_ocr_engine_pool_size` exposes the configured slots and `search_ocr_engines_active` exposes checked-out slots. Each slot retains its own defensive inference lock, while the pool checkout provides concurrency across independent engines. `search_runtime_threads{runtime,component,setting}` and the sanitized `runtime thread setting observed` event report values read back from the running OpenCV runtime and actual RapidOCR det/cls/rec ONNX sessions. ONNX Runtime reports `0` when its own default thread selection remains active; this is an observed runtime value, not a measured number of threads used by one inference.
 
-For a controlled comparison, retain the same image, four independent users, request duration, web-worker topology, `SEARCH_MAX_CONCURRENCY`, database state, and container CPU allocation. First repeat the unset baseline, then change exactly one of `OPENCV_NUM_THREADS`, `OCR_ONNX_INTRA_OP_THREADS`, or `OCR_ONNX_INTER_OP_THREADS` per run. Capture success count, completed-within-window throughput and drain count, latency distribution, host/container CPU over the interval, the three OCR stage distributions, worker queue time, and the observed runtime gauge. CPU reduction alone does not establish a latency or capacity improvement; compare correctness and response contracts as well.
+For a controlled pool comparison, retain the same images, independent users, request duration, web-worker topology, `SEARCH_MAX_CONCURRENCY`, database state, container CPU allocation, and native-thread settings. Warm every slot before measurement, compare pool 1 with one larger value per run, and capture success count, completed-within-window throughput and drain count, latency distribution, host/container CPU and memory, all four OCR stage distributions, worker queue time, pool utilization, and observed runtime settings. Then tune native-thread settings separately. CPU reduction alone does not establish a latency or capacity improvement; compare correctness and response contracts as well.
 
 ## 5. PostgreSQL pool and query limits
 
@@ -107,7 +110,7 @@ Configuration precedence is process environment, then `.env.{APP_ENV}`, then `.e
 | Query preparation | `DB_MIN_COVERAGE_RATIO`, `DB_START_TOLERANCE_INTERVALS` |
 | Image/provider selection | `METADATA_EXTRACTOR_BACKEND=heuristic\|local_ocr\|hybrid\|openai`, `SEARCH_INTENT_RESOLVER_BACKEND=heuristic\|openai` |
 | OpenAI | `OPENAI_API_KEY`, `OPENAI_METADATA_MODEL`, `OPENAI_INTENT_MODEL`, `OPENAI_REQUEST_TIMEOUT_SECONDS`, `OPENAI_METADATA_TIMEZONE` |
-| Concurrency and native runtime | `SEARCH_MAX_CONCURRENCY`, optional `OPENCV_NUM_THREADS`, `OCR_ONNX_INTRA_OP_THREADS`, `OCR_ONNX_INTER_OP_THREADS` |
+| Concurrency and native runtime | `SEARCH_MAX_CONCURRENCY`, `OCR_ENGINE_POOL_SIZE`, optional `OPENCV_NUM_THREADS`, `OCR_ONNX_INTRA_OP_THREADS`, `OCR_ONNX_INTER_OP_THREADS` |
 | Image limits | `SEARCH_MAX_IMAGE_BYTES`, `SEARCH_MAX_IMAGE_PIXELS`, `SEARCH_MAX_IMAGE_DIMENSION` |
 | Progressive idempotency | Dedicated Redis variables in section 2 |
 
