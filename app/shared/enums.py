@@ -14,6 +14,15 @@ class SearchStatus(StrEnum):
     FAILED = "failed"
 
 
+class MissingFieldCode(StrEnum):
+    SYMBOL = "symbol"
+    TIMEFRAME = "timeframe"
+    ASSET_CLASS = "asset_class"
+    INSTRUMENT_TYPE = "instrument_type"
+    PRODUCT_FORM = "product_form"
+    IMAGE = "image"
+
+
 class ResultSetStatus(StrEnum):
     SUCCEEDED = "succeeded"
     NOT_FOUND = "not_found"

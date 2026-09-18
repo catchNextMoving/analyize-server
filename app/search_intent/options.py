@@ -2,6 +2,7 @@ from app.chart_interpretation.metadata.models import ExtractedChartMetadata
 from app.contracts.search import (
     AnalysisSearchRequest,
     SearchContext,
+    SearchFilters,
     SearchResultsRequest,
 )
 from app.market_data.listings import product_form_for_instrument_type
@@ -10,6 +11,7 @@ from app.shared.enums import (
     AssetScope,
     CandleInterval,
     InstrumentTypeScope,
+    MissingFieldCode,
     ProductForm,
     ProductFormScope,
     SymbolMode,
@@ -22,65 +24,61 @@ from app.similarity_search.models import SearchOptions
 def integrated_scope_missing_fields(
     request: AnalysisSearchRequest,
     metadata: ExtractedChartMetadata,
-) -> list[str]:
-    missing_fields: list[str] = []
-    filters = request.search_options.filters
-    if filters.symbol_mode == SymbolMode.SAME_SYMBOL_ONLY and not metadata.symbol:
-        missing_fields.append("symbol")
-    if (
-        filters.timeframe_mode
-        in {TimeframeMode.EXACT_TIMEFRAME, TimeframeMode.SAME_TIME_UNIT}
-        and metadata.interval is None
-    ):
-        missing_fields.append("interval")
-    if filters.asset_scope == AssetScope.SAME_ASSET_CLASS and not query_asset_class(
-        metadata
-    ):
-        missing_fields.append("asset_class")
-    if (
-        filters.instrument_type_scope == InstrumentTypeScope.SAME_INSTRUMENT_TYPE
-        and not known_instrument_type(metadata.instrument_type)
-    ):
-        missing_fields.append("instrument_type")
-    if (
-        filters.product_form_scope == ProductFormScope.SAME_PRODUCT_FORM
-        and query_product_form(metadata) is None
-    ):
-        missing_fields.append("product_form")
-    return missing_fields
+) -> list[MissingFieldCode]:
+    return _scope_missing_fields(
+        filters=request.search_options.filters,
+        symbol=metadata.symbol,
+        timeframe=metadata.interval,
+        asset_class=query_asset_class(metadata),
+        instrument_type=known_instrument_type(metadata.instrument_type),
+        product_form=query_product_form(metadata),
+    )
 
 
 def progressive_scope_missing_fields(
     request: SearchResultsRequest,
     input_interval: CandleInterval | None,
-) -> list[str]:
-    missing_fields: list[str] = []
-    filters = request.search_options.filters
-    if (
-        filters.symbol_mode == SymbolMode.SAME_SYMBOL_ONLY
-        and not request.search_context.symbol
-    ):
-        missing_fields.append("symbol")
+) -> list[MissingFieldCode]:
+    return _scope_missing_fields(
+        filters=request.search_options.filters,
+        symbol=request.search_context.symbol,
+        timeframe=input_interval,
+        asset_class=context_asset_class(request.search_context),
+        instrument_type=known_instrument_type(request.search_context.instrument_type),
+        product_form=context_product_form(request.search_context),
+    )
+
+
+def _scope_missing_fields(
+    *,
+    filters: SearchFilters,
+    symbol: str | None,
+    timeframe: CandleInterval | None,
+    asset_class: str | None,
+    instrument_type: str | None,
+    product_form: ProductForm | None,
+) -> list[MissingFieldCode]:
+    missing_fields: list[MissingFieldCode] = []
+    if filters.symbol_mode == SymbolMode.SAME_SYMBOL_ONLY and not symbol:
+        missing_fields.append(MissingFieldCode.SYMBOL)
     if (
         filters.timeframe_mode
         in {TimeframeMode.EXACT_TIMEFRAME, TimeframeMode.SAME_TIME_UNIT}
-        and input_interval is None
+        and timeframe is None
     ):
-        missing_fields.append("timeframe")
-    if filters.asset_scope == AssetScope.SAME_ASSET_CLASS and not context_asset_class(
-        request.search_context
-    ):
-        missing_fields.append("asset_class")
+        missing_fields.append(MissingFieldCode.TIMEFRAME)
+    if filters.asset_scope == AssetScope.SAME_ASSET_CLASS and not asset_class:
+        missing_fields.append(MissingFieldCode.ASSET_CLASS)
     if (
         filters.instrument_type_scope == InstrumentTypeScope.SAME_INSTRUMENT_TYPE
-        and not known_instrument_type(request.search_context.instrument_type)
+        and not instrument_type
     ):
-        missing_fields.append("instrument_type")
+        missing_fields.append(MissingFieldCode.INSTRUMENT_TYPE)
     if (
         filters.product_form_scope == ProductFormScope.SAME_PRODUCT_FORM
-        and not context_product_form(request.search_context)
+        and product_form is None
     ):
-        missing_fields.append("product_form")
+        missing_fields.append(MissingFieldCode.PRODUCT_FORM)
     return missing_fields
 
 

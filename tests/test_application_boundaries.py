@@ -4,6 +4,7 @@ from unittest.mock import Mock
 import pytest
 
 from app.application.bootstrap import build_analysis_service
+from app.application.clarification import with_missing_chart_metadata_warning
 from app.application.progressive.checkpoint import SearchCheckpointBuilder
 from app.application.progressive.restoration import QueryCandleLoader
 from app.application.request import RequestResolutionFailure, ResolvedSearchRequest
@@ -13,7 +14,7 @@ from app.chart_interpretation.image.chart_image_validation import (
     ChartImageKind,
     ChartImageValidation,
 )
-from app.contracts.search import AnalysisSearchRequest, RerankWeights
+from app.contracts.search import AnalysisSearchRequest, RerankWeights, WarningMessage
 from app.contracts.versions import CONTEXT_SCHEMA_VERSION
 from app.core.canonical import canonical_json_hash
 from app.market_data.adapters.memory_candles import build_fixture_candles
@@ -116,6 +117,18 @@ def test_ranking_weight_conversion_preserves_custom_weights() -> None:
         == converted.volatility
         == 0
     )
+
+
+def test_missing_chart_metadata_warning_factory_deduplicates_existing_code() -> None:
+    existing = WarningMessage(
+        code=WarningCode.MISSING_CHART_METADATA,
+        message="diagnostic context",
+    )
+
+    assert with_missing_chart_metadata_warning([existing]) == [existing]
+    assert [
+        warning.code for warning in with_missing_chart_metadata_warning()
+    ] == [WarningCode.MISSING_CHART_METADATA]
 
 
 @pytest.mark.parametrize(

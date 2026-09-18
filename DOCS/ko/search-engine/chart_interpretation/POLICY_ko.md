@@ -68,14 +68,19 @@ LocalChartMetadataExtractor
   - x축 tick 위치를 선형 보간해 visible date range 추정
 ```
 
-이미지가 없거나 선택한 검색 범위가 누락 metadata를 실제로 요구할 때만 `needs_clarification`을 반환한다.
+이미지가 없거나 선택한 검색 범위가 누락 metadata를 실제로 요구할 때만 `needs_clarification`을 반환한다. Extractor 내부에서는 `symbol`, `interval`, `date_range`를 추적하지만 공개 응답 필드는 다음 닫힌 집합만 사용한다.
 
 ```text
 missing_fields:
 - symbol
-- interval
-- date_range
+- timeframe
+- asset_class
+- instrument_type
+- product_form
+- image
 ```
+
+공개 응답은 내부 `interval`을 `timeframe`으로 매핑한다. Date range도 없고 query pattern을 복원할 이미지도 없으면 내부 `date_range`를 노출하지 않고 `image`를 사용한다.
 
 로컬 OCR의 종합 confidence는 symbol, interval, 시간 tick, date range를 합친 진단용 요약값으로 유지한다. 필드 채택은 독립적으로 판단한다. 직접 읽은 interval은 일치하는 OCR/visual 후보의 confidence를 사용한다. 날짜 범위 길이와 candle 수로 interval을 추론한 경우 기간 오차·시간 tick confidence로 계산한 적합도 confidence를 로컬 결과에 기록하며, adapter는 존재하지 않는 OCR interval 후보를 찾는 대신 이 명시적 confidence를 평가한다. 추정 date range는 여전히 충분히 신뢰할 수 있는 시간 tick이 최소 두 개 있어야 한다. 종합 점수가 낮으면 `low_metadata_confidence` warning을 추가하지만 자체 근거가 임계값을 넘은 다른 필드까지 폐기하지 않는다. hybrid mode는 여전히 누락된 필드만 OpenAI backend로 보낸다.
 
@@ -119,7 +124,7 @@ ImageExtractionQuality
 - quality_score
 ```
 
-shape point를 만들지 못하면 전체 image fallback은 후보 검색 전에 중단하고 `needs_clarification`, `missing_fields=["image"]`, `image_candle_extraction_failed`, `이미지로부터 차트 특징을 추출하지 못했습니다. 이미지를 다시 첨부해 주세요.`를 반환한다. 보간 후 target point 수가 모두 채워졌더라도 직접 검출 coverage가 낮으면 낮은 품질로 판정한다. shape `quality_score`가 `0.35` 미만이면 전체 검색과 최근 tail patch에 사용하지 않는다. 이 저품질 경로는 같은 clarification 상태와 `low_image_quality`, `이미지 품질이 저조합니다. 다른 이미지를 선택해 주세요.`를 반환한다. 저품질 tail patch는 건너뛰고 사용 가능한 DB 원본은 그대로 유지한다.
+shape point를 만들지 못하면 전체 image fallback은 후보 검색 전에 중단하고 `needs_clarification`, `missing_fields=["image"]`, `image_candle_extraction_failed`를 반환한다. 보간 후 target point 수가 모두 채워졌더라도 직접 검출 coverage가 낮으면 낮은 품질로 판정한다. shape `quality_score`가 `0.35` 미만이면 전체 검색과 최근 tail patch에 사용하지 않는다. 이 저품질 경로는 같은 clarification 상태와 `low_image_quality`를 반환한다. 저품질 tail patch는 건너뛰고 사용 가능한 DB 원본은 그대로 유지한다. Optional warning message는 진단 정보일 뿐이며 클라이언트는 status, warning code, missing field를 기준으로 분기하고 문구를 현지화한다.
 
 가격 패널 검출은 candle 추출 전에 가격 panel 경계를 결정한다. 세로형 모바일 화면에서는 반복되는 긴 세로 grid line을 먼저 사용하고 colored foreground를 두 번째 초기 탐지 방식으로 사용하며, 둘 다 실패할 때만 `layout_fallback`으로 초기 후보를 만든다. 그 후보 안에서 정리된 candle 색상 mask의 행별 활성도를 검사해 위쪽 가격 근거와 아래쪽 거래량 근거 사이에 충분히 긴 비활성 간격이 있는지 찾는다. 간격을 찾으면 그 위치에서 경계를 자르고 `price_volume_split`으로 기록하며, 없으면 초기 경계를 유지한다. `chart_region_detected`는 근거 기반 탐지가 성공했을 때만 true이고, `chart_region_fallback_used`는 정제되지 않은 layout 추정을 별도로 기록한다. fallback도 직접 candle 근거가 동일한 품질 임계값을 통과하면 사용할 수 있다. 이 단계에서 거래량 panel을 분리해 거래량 막대가 가짜 저점 candle로 해석되는 것을 방지한다.
 

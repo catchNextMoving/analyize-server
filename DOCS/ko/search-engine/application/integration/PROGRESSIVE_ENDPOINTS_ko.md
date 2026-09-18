@@ -262,14 +262,14 @@ Spring은 이를 `SUCCEEDED + resultSet.status = not_found` 또는 서비스 정
   "warnings": [
     {
       "code": "missing_chart_metadata",
-      "message": "required chart metadata is missing"
+      "message": null
     }
   ],
-  "missing_fields": ["symbol", "interval", "date_range"]
+  "missing_fields": ["symbol", "timeframe", "image"]
 }
 ```
 
-Spring은 이를 프론트의 `NEEDS_INPUT` 상태로 매핑할 수 있다.
+Spring은 이를 프론트의 `NEEDS_INPUT` 상태로 매핑할 수 있다. 공개 `missing_fields`는 `symbol`, `timeframe`, `asset_class`, `instrument_type`, `product_form`, `image`로 제한하며 `interval`, `date_range`는 내부/기존 명칭이므로 반환하지 않는다. `message`는 optional 진단 정보이므로 현지화와 분기는 `status`, warning code, `missing_fields`만 사용한다.
 
 ## 종목 식별자
 

@@ -148,11 +148,6 @@ def test_image_validation_precedes_metadata_and_db_even_with_complete_hints(
     )
     assert response.status == expected
     assert response.warnings[0].code == code
-    if code == "image_replacement_required":
-        assert (
-            response.warnings[0].message
-            == "차트정보를 인식할 수 없습니다. 다른 이미지를 첨부해 주세요."
-        )
     assert response.missing_fields == ["image"]
     assert response.input_pattern is None
     assert response.search_context is None
@@ -273,10 +268,6 @@ def test_http_image_rejection_contract_without_external_ai(
         body = response.json()
         assert body["status"] == status
         assert body["warnings"][0]["code"] == code
-        assert (
-            body["warnings"][0]["message"]
-            == "차트정보를 인식할 수 없습니다. 다른 이미지를 첨부해 주세요."
-        )
         assert body["missing_fields"] == ["image"]
         assert body["input_pattern"] is None
         assert body["search_context"] is None
