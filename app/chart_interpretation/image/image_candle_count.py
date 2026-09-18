@@ -15,6 +15,10 @@ from app.chart_interpretation.image.chart_region import (
     ChartRegionDetection,
     detect_chart_region,
 )
+from app.chart_interpretation.image.sparse_candles import (
+    SparseCandleSequence,
+    detect_sparse_candle_sequence,
+)
 
 _PROBE_WINDOW_SIZE = 48
 _X_PROFILE_SMOOTHING_WIDTHS = (3, 5, 7, 9)
@@ -44,6 +48,17 @@ class ImageCandlePreprocessing:
         self.image = image
         self._region_detection: ChartRegionDetection | None = None
         self._color_detections: dict[bool, ColorCandleDetection | None] = {}
+        self._sparse_sequence: SparseCandleSequence | None = None
+        self._sparse_sequence_checked = False
+
+    def sparse_sequence(self) -> SparseCandleSequence | None:
+        if not self._sparse_sequence_checked:
+            y0, y1, x0, x1 = self.region_detection().region.as_tuple()
+            self._sparse_sequence = detect_sparse_candle_sequence(
+                self.cv2, self.np, self.image[y0:y1, x0:x1]
+            )
+            self._sparse_sequence_checked = True
+        return self._sparse_sequence
 
     def region_detection(self) -> ChartRegionDetection:
         if self._region_detection is None:
@@ -91,6 +106,8 @@ def estimate_candle_count(
     preprocessing: ImageCandlePreprocessing | None = None,
 ) -> int | None:
     shared = _preprocessing(cv2, np, image, preprocessing)
+    if (sequence := shared.sparse_sequence()) is not None:
+        return sequence.count
     return select_largest_candle_count_estimate(
         (
             _estimate_colored_candle_count(cv2, np, image, shared),
@@ -119,6 +136,8 @@ def estimate_periodic_candle_count(
     if expected_count is None and pixel_count_estimate is None:
         return None
     shared = _preprocessing(cv2, np, image, preprocessing)
+    if (sequence := shared.sparse_sequence()) is not None:
+        return sequence.count
     region_detection = shared.region_detection()
     y_start, y_end, x_start, x_end = region_detection.region.as_tuple()
     crop = image[y_start:y_end, x_start:x_end]
@@ -497,6 +516,9 @@ def estimate_visible_candle_x_range(
 ) -> tuple[float, float] | None:
     """Return absolute center positions of the first and last detected candles."""
     shared = _preprocessing(cv2, np, image, preprocessing)
+    if (sequence := shared.sparse_sequence()) is not None:
+        x_start = shared.region_detection().region.x_start
+        return x_start + sequence.centers[0], x_start + sequence.centers[-1]
     detection = shared.color_detection(trim_indicator_band=True)
     if detection is None or not has_sufficient_candle_mask(cv2, detection):
         return None

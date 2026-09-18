@@ -9,6 +9,7 @@ from enum import StrEnum
 
 from app.chart_interpretation.image.candle_masks import detect_candle_color_masks
 from app.chart_interpretation.image.chart_region import detect_chart_region
+from app.chart_interpretation.image.sparse_candles import detect_sparse_candle_sequence
 from app.core.deadline import current_request_id
 from app.core.monitoring import observed_stage
 
@@ -76,6 +77,8 @@ class LocalChartImageValidator:
             if 0.0001 < density < 0.40:
                 candidates.extend(_wicked_bodies(cv2, np, mask))
         if _has_candle_sequence(np, candidates, image.shape[1]):
+            return ChartImageKind.CANDLESTICK
+        if detect_sparse_candle_sequence(cv2, np, image) is not None:
             return ChartImageKind.CANDLESTICK
         return ChartImageKind.REPLACEMENT_REQUIRED
 

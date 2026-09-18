@@ -179,8 +179,10 @@ def _partial_timestamp_before(
 
 def _partial_time_tick_parts(text: str) -> tuple[int, int, int, int] | None:
     normalized = text.strip()
-    match = re.search(
-        r"(?<!\d)(\d{1,2})[-./](\d{1,2})(?:\s+(\d{1,2}):(\d{2}))?(?!\d)",
+    # A clipped year such as '6-09-03' is not June 9. Only accept a
+    # complete month/day label; never salvage a substring of a broken date.
+    match = re.fullmatch(
+        r"(\d{1,2})[-./](\d{1,2})(?:\s+(\d{1,2}):(\d{2}))?",
         normalized,
     )
     if not match:
@@ -195,8 +197,8 @@ def _parse_time_tick(
     normalized = re.sub(
         r"(\d{4}[-./]\d{1,2}[-./]\d{2})(\d{2}:\d{2})", r"\1 \2", text.strip()
     )
-    full = re.search(
-        r"(?<!\d)(20\d{2})[-./](\d{1,2})[-./](\d{1,2})(?:\s*(\d{1,2}):(\d{2}))?",
+    full = re.fullmatch(
+        r"(20\d{2})[-./](\d{1,2})[-./](\d{1,2})(?:\s*(\d{1,2}):(\d{2}))?",
         normalized,
     )
     if full:
@@ -210,8 +212,8 @@ def _parse_time_tick(
             timezone,
         )
 
-    short_year = re.search(
-        r"(?<!\d)(\d{2})[-./](\d{1,2})[-./](\d{1,2})(?:\s*(\d{1,2}):(\d{2}))?(?!\d)",
+    short_year = re.fullmatch(
+        r"(\d{2})[-./](\d{1,2})[-./](\d{1,2})(?:\s*(\d{1,2}):(\d{2}))?",
         normalized,
     )
     if short_year:

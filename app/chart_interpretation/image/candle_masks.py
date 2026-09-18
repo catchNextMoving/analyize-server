@@ -451,6 +451,8 @@ clean_candle_component_mask = _clean_candle_component_mask
 clean_monochrome_component_mask = _clean_monochrome_component_mask
 combine_masks = _combine_masks
 detect_candle_color_masks = _detect_candle_color_masks
+dominant_hue_peaks = _dominant_hue_peaks
+hue_band_mask = _hue_band_mask
 dominant_body_bounds = _dominant_body_bounds
 dominant_close_y = _dominant_close_y
 infer_color_polarities = _infer_color_polarities
@@ -466,6 +468,8 @@ __all__ = [
     "clean_monochrome_component_mask",
     "combine_masks",
     "detect_candle_color_masks",
+    "dominant_hue_peaks",
+    "hue_band_mask",
     "dominant_body_bounds",
     "dominant_close_y",
     "infer_color_polarities",
