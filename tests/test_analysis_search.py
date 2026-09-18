@@ -714,9 +714,7 @@ def test_analysis_search_requires_instrument_type_for_same_instrument_scope(
     body = response.json()
     assert body["status"] == "needs_clarification"
     assert body["missing_fields"] == ["instrument_type"]
-    assert body["warnings"] == [
-        {"code": "missing_chart_metadata", "message": None}
-    ]
+    assert body["warnings"] == [{"code": "missing_chart_metadata", "message": None}]
 
 
 def test_progressive_results_uses_timeframe_clarification_code(
@@ -730,9 +728,7 @@ def test_progressive_results_uses_timeframe_clarification_code(
 
     prepared = client.post(
         "/api/v1/searches/input-pattern",
-        headers={
-            "Idempotency-Key": "chart-search:req-timeframe-missing:input-pattern"
-        },
+        headers={"Idempotency-Key": "chart-search:req-timeframe-missing:input-pattern"},
         data={
             "request": (
                 '{"request_id":"req-timeframe-missing",'
@@ -761,9 +757,7 @@ def test_progressive_results_uses_timeframe_clarification_code(
     body = response.json()
     assert body["status"] == "needs_clarification"
     assert body["missing_fields"] == ["timeframe"]
-    assert body["warnings"] == [
-        {"code": "missing_chart_metadata", "message": None}
-    ]
+    assert body["warnings"] == [{"code": "missing_chart_metadata", "message": None}]
 
 
 def test_integrated_scope_uses_timeframe_clarification_code() -> None:
@@ -797,9 +791,7 @@ def test_integrated_scope_uses_timeframe_clarification_code() -> None:
 
     assert response.status == "needs_clarification"
     assert response.missing_fields == ["timeframe"]
-    assert [warning.code for warning in response.warnings] == [
-        "missing_chart_metadata"
-    ]
+    assert [warning.code for warning in response.warnings] == ["missing_chart_metadata"]
 
 
 def test_integrated_scope_validation_skips_query_preparation() -> None:

@@ -24,9 +24,7 @@ def metadata_clarification_fields(
 def with_missing_chart_metadata_warning(
     warnings: Sequence[WarningMessage] = (),
 ) -> list[WarningMessage]:
-    if any(
-        warning.code == WarningCode.MISSING_CHART_METADATA for warning in warnings
-    ):
+    if any(warning.code == WarningCode.MISSING_CHART_METADATA for warning in warnings):
         return list(warnings)
     return [
         *warnings,

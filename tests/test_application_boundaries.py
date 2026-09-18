@@ -126,9 +126,9 @@ def test_missing_chart_metadata_warning_factory_deduplicates_existing_code() -> 
     )
 
     assert with_missing_chart_metadata_warning([existing]) == [existing]
-    assert [
-        warning.code for warning in with_missing_chart_metadata_warning()
-    ] == [WarningCode.MISSING_CHART_METADATA]
+    assert [warning.code for warning in with_missing_chart_metadata_warning()] == [
+        WarningCode.MISSING_CHART_METADATA
+    ]
 
 
 @pytest.mark.parametrize(
