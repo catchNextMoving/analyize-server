@@ -24,6 +24,7 @@ from app.shared.enums import (
     DistanceMetric,
     ExtractionMethod,
     InstrumentTypeScope,
+    MissingFieldCode,
     ProductForm,
     ProductFormScope,
     QuerySourceType,
@@ -512,7 +513,7 @@ class InputPatternResponse(ContractModel):
     effective_search_options: EffectiveSearchOptionRequest | None = None
     effective_search_options_hash: str | None = None
     warnings: list[WarningMessage] = Field(default_factory=list)
-    missing_fields: list[str] = Field(default_factory=list)
+    missing_fields: list[MissingFieldCode] = Field(default_factory=list)
 
 
 class SearchResultsRequest(ContractModel):
@@ -528,7 +529,7 @@ class SearchResultsResponse(ContractModel):
     request_id: RequestId
     result_set: ResultSet | None = None
     warnings: list[WarningMessage] = Field(default_factory=list)
-    missing_fields: list[str] = Field(default_factory=list)
+    missing_fields: list[MissingFieldCode] = Field(default_factory=list)
 
 
 class AnalysisSearchResponse(ContractModel):
@@ -539,7 +540,7 @@ class AnalysisSearchResponse(ContractModel):
     query: QuerySummary | None = None
     search_options: EffectiveSearchOptionRequest | SearchOptionRequest | None = None
     warnings: list[WarningMessage] = Field(default_factory=list)
-    missing_fields: list[str] = Field(default_factory=list)
+    missing_fields: list[MissingFieldCode] = Field(default_factory=list)
     results: list[SearchResult] = Field(default_factory=list)
     input_pattern: InputPattern | None = None
     search_context: SearchContext | None = None

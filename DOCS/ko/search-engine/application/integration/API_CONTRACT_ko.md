@@ -188,7 +188,9 @@ product_form_scope = SAME_PRODUCT_FORM
 
 위 제한 조건에 필요한 query metadata를 식별하지 못하면 조용히 전체 검색으로 넓히지 않는다. 서버는 `needs_clarification`과 `missing_fields`를 반환한다. 예를 들어 `SAME_SYMBOL_ONLY`인데 symbol을 모르면 `symbol`, `SAME_INSTRUMENT_TYPE`인데 정확한 상품 유형을 모르면 `instrument_type`, `SAME_PRODUCT_FORM`인데 현물·파생 구분을 모르면 `product_form`을 요청한다.
 
-Spring과 프론트엔드는 MVP 연동에서 위 필드명과 의미를 고정 계약으로 취급한다.
+공개 `missing_fields`는 언어 중립적인 닫힌 집합 `symbol`, `timeframe`, `asset_class`, `instrument_type`, `product_form`, `image`만 사용한다. Integrated와 progressive 응답 모두 `timeframe`을 사용하며 기존 integrated 값 `interval`은 더 이상 반환하지 않는다. Metadata extractor 내부에서는 계속 `interval`, `date_range`를 추적할 수 있다. 요청에 date range도 없고 query pattern을 복원할 이미지도 없으면 내부 명칭 `date_range` 대신 공개 clarification 필드 `image`를 반환한다.
+
+Spring과 프론트엔드는 MVP 연동에서 위 필드명과 의미를 고정 계약으로 취급한다. `warnings[].message`는 optional 진단 정보이며 다국어 표시나 분기 계약이 아니다. 클라이언트는 `status`, `warnings[].code`, `missing_fields`만으로 처리해야 한다.
 
 ## 4. Response Shape
 
@@ -471,7 +473,8 @@ development_adapter
 
 ```text
 needs_clarification + missing_fields
-  사용자 또는 Spring 쪽 context에서 symbol, interval, date_range를 보완한다.
+  missing_chart_metadata와 표준 필드 목록을 기준으로 필요한 입력을 요청한다.
+  warnings[].message를 파싱하거나 missing_fields의 interval/date_range를 기대하지 않는다.
 
 failed + metadata_extraction_failed
   metadata 추출이 실패했고 계속 진행할 수 있는 구조화 metadata도 남지 않았다.
@@ -504,7 +507,7 @@ ok + db_ohlcv_recent_lag + image_tail_patched
 
 | 조건 | status | warnings[].code | 클라이언트 처리 |
 | --- | --- | --- | --- |
-| 로컬 캔들 근거 부족: 단색·비차트·판별하기 어려운 이미지 등 | needs_clarification | image_replacement_required | “차트정보를 인식할 수 없습니다. 다른 이미지를 첨부해 주세요.” 표시 |
+| 로컬 캔들 근거 부족: 단색·비차트·판별하기 어려운 이미지 등 | needs_clarification | image_replacement_required | code를 기준으로 이미지 재첨부 안내를 현지화 |
 | 이미지 바이트 디코딩 실패 | needs_clarification | image_candle_extraction_failed | 읽을 수 있는 이미지 재첨부 요청 |
 | 로컬 검증 의존성·실행 오류 | failed | image_validation_failed | 재시도 안내. 사용자 이미지를 잘못된 입력으로 단정하지 않음 |
 | 캔들 확인 후 이미지 특징 추출 실패·낮은 품질 | needs_clarification | image_candle_extraction_failed / low_image_quality | 차트 특징 판독이 어렵다고 안내하고 선명한 이미지 요청 |
@@ -513,7 +516,7 @@ ok + db_ohlcv_recent_lag + image_tail_patched
 
 판별 근거와 구현 한계는 [이미지 검증 정책](../../chart_interpretation/POLICY_ko.md)에 정의한다.
 
-Spring은 status, missing_fields, warning code를 프론트에 전달하고 input-pattern이 non-ok이면 progressive 진행을 중단해야 한다. 프론트는 메시지 문자열 대신 코드로 분기하고 성공한 checkpoint가 없으면 `/results` 요청을 제공하거나 실행하지 않는다.
+Spring은 status, missing_fields, warning code를 프론트에 전달하고 input-pattern이 non-ok이면 progressive 진행을 중단해야 한다. 프론트는 code를 기준으로 사용자 문구를 직접 현지화하고 optional 진단 message를 분기에 사용하지 않으며, 성공한 checkpoint가 없으면 `/results` 요청을 제공하거나 실행하지 않는다.
 
 ## 계정 등급별 자연어 정책
 

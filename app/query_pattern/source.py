@@ -14,7 +14,12 @@ from app.market_data.models import Candle, ResolvedMarketSymbol
 from app.market_data.ports import MarketDataRepository
 from app.patterns.encoding import choose_window_size
 from app.query_pattern.models import PreparationFailure, ResolvedQuerySource
-from app.shared.enums import QuerySourceType, SearchStatus, WarningCode
+from app.shared.enums import (
+    MissingFieldCode,
+    QuerySourceType,
+    SearchStatus,
+    WarningCode,
+)
 from app.shared.external_io import RepositoryError
 
 
@@ -230,14 +235,14 @@ class QuerySourceResolver:
             return PreparationFailure(
                 status=SearchStatus.NEEDS_CLARIFICATION,
                 query_source=QuerySourceType.IMAGE_EXTRACTED,
-                missing_fields=("image",),
+                missing_fields=(MissingFieldCode.IMAGE,),
                 warnings=tuple(warnings),
             )
         if not shape_result.points:
             return PreparationFailure(
                 status=SearchStatus.NEEDS_CLARIFICATION,
                 query_source=QuerySourceType.IMAGE_EXTRACTED,
-                missing_fields=("image",),
+                missing_fields=(MissingFieldCode.IMAGE,),
                 warnings=tuple(_image_extraction_failure_warnings(warnings)),
             )
         detected_candle_count = shape_result.quality.candle_count_estimate or len(

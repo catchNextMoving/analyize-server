@@ -68,14 +68,19 @@ LocalChartMetadataExtractor
   - estimates the visible date range by linearly interpolating x-axis tick positions
 ```
 
-The server returns `needs_clarification` only when no image is usable or the selected search scope truly requires missing metadata.
+The server returns `needs_clarification` only when no image is usable or the selected search scope truly requires missing metadata. The extractor internally tracks `symbol`, `interval`, and `date_range`, but public response fields use the following closed set:
 
 ```text
 missing_fields:
 - symbol
-- interval
-- date_range
+- timeframe
+- asset_class
+- instrument_type
+- product_form
+- image
 ```
+
+Public responses map internal `interval` to `timeframe`. If there is no date range and no image from which to reconstruct the query pattern, they use `image` rather than exposing internal `date_range`.
 
 The aggregate local OCR confidence remains a diagnostic summary across symbol, interval, time ticks, and date range. Field acceptance is evaluated independently. A directly read interval uses the confidence of its matching OCR/visual candidate. When the interval is inferred from date-range duration and candle count, the local extraction records a fit confidence derived from duration error and time-tick confidence; the adapter evaluates that explicit confidence instead of looking for a nonexistent OCR interval candidate. An inferred date range still requires at least two sufficiently confident time ticks. A low aggregate score adds `low_metadata_confidence` but does not discard another field whose own evidence passes the threshold. Hybrid mode routes only the still-missing fields to the OpenAI backend. Local-only mode continues with accepted fields and independently usable image-shape evidence or asks the user for clarification.
 
@@ -119,7 +124,7 @@ ImageExtractionQuality
 - quality_score
 ```
 
-If shape points cannot be produced, full image fallback stops before candidate search and returns `needs_clarification`, `missing_fields=["image"]`, and `image_candle_extraction_failed` with `이미지로부터 차트 특징을 추출하지 못했습니다. 이미지를 다시 첨부해 주세요.` A fully populated target vector can still be low quality when direct detection coverage is poor and interpolation supplied most points. A shape `quality_score` below `0.35` is never used for a full search or a recent-tail patch. This low-quality case returns the same clarification state with `low_image_quality` and `이미지 품질이 저조합니다. 다른 이미지를 선택해 주세요.` A low-quality tail patch is skipped and the usable DB source remains unchanged.
+If shape points cannot be produced, full image fallback stops before candidate search and returns `needs_clarification`, `missing_fields=["image"]`, and `image_candle_extraction_failed`. A fully populated target vector can still be low quality when direct detection coverage is poor and interpolation supplied most points. A shape `quality_score` below `0.35` is never used for a full search or a recent-tail patch. This low-quality case returns the same clarification state with `low_image_quality`. A low-quality tail patch is skipped and the usable DB source remains unchanged. Optional warning messages are diagnostics only; clients localize and branch from the status, warning code, and missing field.
 
 Price-panel detection resolves the price-panel boundary before candle extraction. On portrait mobile screenshots it first uses repeated long vertical grid lines; colored foreground is the second initial detection method, and `layout_fallback` supplies an initial candidate only when both fail. Within that candidate, cleaned candle-color row activity is checked for a sustained inactive gap with price evidence above and volume evidence below. When found, the boundary is trimmed at the gap and reported as `price_volume_split`; otherwise the initial boundary is retained. `chart_region_detected` is true only for evidence-backed detection, while `chart_region_fallback_used` records an unrefined layout estimate separately. A fallback can still be usable when direct candle evidence passes the same quality threshold. Separating the volume panel at this stage prevents volume bars from becoming false low-price candles.
 
