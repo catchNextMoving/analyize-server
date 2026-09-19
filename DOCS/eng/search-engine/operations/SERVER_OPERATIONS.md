@@ -189,7 +189,17 @@ Follow new error output continuously:
 Get-Content 'C:\project\catchnextmoving\analyze\fastapi-dev.err.log' -Tail 50 -Wait
 ```
 
-## 9. Troubleshooting
+## 9. Verify V2 sidecar readiness
+
+V2 search depends on artifacts owned by the Spring/batch backend. Backend migration V40 creates empty partitioned `chart_window_price_feature_v2_{window_size}` structures and build-state rows; it does not copy historical rows or create active HNSW indexes during Flyway. The Search Engine Server reads these artifacts but never creates, backfills, indexes, or activates them.
+
+Before Spring makes V2 selectable, run the backend sidecar workflow and confirm every required unit is `ACTIVE`. The backend operations sequence is `status`, `backfill`, `index`, `status`, and `activate`; use `deactivate` for an emergency traffic stop. A `READY` unit has validated data and an index but is not yet traffic-enabled.
+
+For query-plan verification, use representative V2 inputs and confirm that the plan prunes `interval_code` partitions and performs price-vector candidate ordering/limiting inside the materialized `price_candidates` stage. `feature_version`, interval, market type, symbol, and time filters belong on the `price_feature` scan. The full-key fixed-feature join and catalog join must also occur inside that stage so volume and asset/instrument/product filters are applied before its limit. Ordering must remain on `price_feature.price_embedding`; the outer query should only project and deterministically order the bounded candidates.
+
+If a V2 sidecar table or required column is missing, the request returns a failed result with `CANDIDATE_SEARCH_FAILED`. There is no automatic V1 fallback. Correct the backend artifact state or stop new V2 selection in Spring; do not add schema-changing recovery to this service.
+
+## 10. Troubleshooting
 
 ### Port 8000 is already in use
 
@@ -220,6 +230,6 @@ If process inspection or shutdown is denied, open PowerShell as Administrator, r
 
 ## Engine branch boundary
 
-Deployable engine-id validation, checkpoint preservation, and runtime registry live on `develop`. Local-only engines live on `local` and `experiment/*`; sync `develop` into `local` and never merge `local` wholesale into `develop`. Promote an approved engine through a branch created from `develop`.
+Deployable engine-id validation, checkpoint preservation, and runtime registry live on `develop`. Search V2 remains local-only on `local` and `experiment/search-v2`. Sync `develop` into `local`; never merge `local` wholesale into `develop`. Promote V2 only through a new branch created from `develop` after an explicit approval decision.
 
 [Korean counterpart](../../../ko/search-engine/operations/SERVER_OPERATIONS_ko.md)

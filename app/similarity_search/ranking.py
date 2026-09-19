@@ -13,6 +13,7 @@ from app.similarity_search.ranking_models import (
     RankingWeights,
     SimilarityScores,
 )
+from app.similarity_search.scoring_v2 import score_components, validate_alignment_policy
 from app.similarity_search.similarity import distance_to_similarity, l2_distance
 
 
@@ -21,6 +22,20 @@ class RankingDataError(ValueError):
 
 
 class RankingService:
+    def __init__(
+        self,
+        pipeline_version: str = "v1",
+        *,
+        dtw_band_fraction: float = 0.1,
+        dtw_warp_penalty: float = 0.05,
+    ) -> None:
+        if pipeline_version not in {"v1", "v2"}:
+            raise ValueError("pipeline_version must be v1 or v2")
+        validate_alignment_policy(dtw_band_fraction, dtw_warp_penalty)
+        self.pipeline_version = pipeline_version
+        self.dtw_band_fraction = dtw_band_fraction
+        self.dtw_warp_penalty = dtw_warp_penalty
+
     def rerank(
         self,
         query_candles: list[Candle],
@@ -29,7 +44,12 @@ class RankingService:
         query_source: QuerySourceType = QuerySourceType.DB_OHLCV,
         query_feature: WindowFeature | None = None,
     ) -> list[RankedCandidate]:
-        effective_weights = _effective_weights(weights, query_source)
+        pipeline_version = getattr(self, "pipeline_version", "v1")
+        effective_weights = (
+            _effective_weights(weights, query_source)
+            if pipeline_version == "v1"
+            else weights
+        )
         scored = [
             self._score_candidate(
                 query_candles,
@@ -42,7 +62,11 @@ class RankingService:
         ]
         sorted_results = sorted(
             scored,
-            key=lambda result: (-result.score, result.distance),
+            key=lambda result: (
+                -result.score,
+                result.distance,
+                *((result.candidate.candidate_id,) if pipeline_version == "v2" else ()),
+            ),
         )
         return [
             replace(result, rank=rank)
@@ -60,9 +84,47 @@ class RankingService:
         query_feature = query_feature or build_candle_window_feature(
             query_candles, window_size=candidate.window_size
         )
-        candidate_feature = build_candle_window_feature(
-            candidate.candles, window_size=candidate.window_size
+        is_v2 = getattr(self, "pipeline_version", "v1") == "v2"
+        candidate_feature = (
+            candidate.persisted_feature
+            if is_v2 and candidate.persisted_feature is not None
+            else build_candle_window_feature(
+                candidate.candles, window_size=candidate.window_size
+            )
         )
+        if is_v2:
+            if query_feature.feature_version != candidate_feature.feature_version:
+                raise RankingDataError(
+                    "query and candidate feature versions must match"
+                )
+            components, active = score_components(
+                query_feature,
+                candidate_feature,
+                query_candles,
+                candidate.candles,
+                query_source,
+                band_fraction=getattr(self, "dtw_band_fraction", 0.1),
+                warp_penalty=getattr(self, "dtw_warp_penalty", 0.05),
+            )
+            total_weight = sum(getattr(weights, name) for name in active)
+            final_score = (
+                sum(components[name] * getattr(weights, name) for name in active)
+                / total_weight
+                if total_weight
+                else 0.0
+            )
+            scores = SimilarityScores(
+                total=round(clamp(final_score, 0.0, 1.0), 6),
+                **{name: round(value, 6) for name, value in components.items()},
+            )
+            return RankedCandidate(
+                candidate=candidate,
+                rank=1,
+                distance=round(1.0 - final_score, 9),
+                score=scores.total,
+                scores=scores,
+                query_source=query_source,
+            )
         _validate_feature_pair(query_feature, candidate_feature)
 
         price_shape = _price_shape_similarity(query_feature, candidate_feature)

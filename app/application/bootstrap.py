@@ -1,6 +1,7 @@
 from app.adapters.openai_client import OpenAIClient
 from app.adapters.postgres import PostgresConnectionFactory
 from app.application.analysis_service import AnalysisService
+from app.application.pipeline_policy import resolve_pipeline_defaults
 from app.application.progressive.checkpoint import SearchCheckpointBuilder
 from app.application.progressive.progressive_contract import (
     ProgressiveContractValidator,
@@ -37,6 +38,7 @@ from app.search_intent.resolution import (
 )
 from app.similarity_search.adapters.memory import InMemoryCandidateSearchRepository
 from app.similarity_search.adapters.postgres import PostgresCandidateSearchRepository
+from app.similarity_search.diversity import select_diverse_results
 from app.similarity_search.engine_registry import SearchEngineRuntime
 from app.similarity_search.execution import SearchExecutionService
 from app.similarity_search.ports import CandidateSearchRepository
@@ -64,6 +66,9 @@ def create_analysis_service(
         return build_analysis_service(
             market_data=PostgresMarketDataRepository(connection_factory),
             candidate_search=PostgresCandidateSearchRepository(connection_factory),
+            v2_candidate_search=PostgresCandidateSearchRepository(
+                connection_factory, pipeline_version="v2"
+            ),
             market_symbol_repository=PostgresMarketSymbolRepository(connection_factory),
             metadata_extractor=_metadata_extractor(resolved_settings, openai_client),
             search_intent_resolver=_search_intent_resolver(
@@ -142,6 +147,7 @@ def build_analysis_service(
     *,
     market_data: MarketDataRepository | None = None,
     candidate_search: CandidateSearchRepository | None = None,
+    v2_candidate_search: CandidateSearchRepository | None = None,
     engine_runtimes: dict[str, SearchEngineRuntime] | None = None,
     market_symbol_repository: MarketSymbolRepository | None = None,
     ranking_service: RankingService | None = None,
@@ -166,10 +172,20 @@ def build_analysis_service(
         ),
     )
     resolved_ranking_service = ranking_service or RankingService()
+    resolved_engine_runtimes = dict(engine_runtimes or {})
+    resolved_engine_runtimes.setdefault(
+        "v2",
+        SearchEngineRuntime(
+            v2_candidate_search or candidate_search,
+            RankingService(pipeline_version="v2"),
+            request_policy=resolve_pipeline_defaults,
+            result_selector=select_diverse_results,
+        ),
+    )
     search_execution = SearchExecutionService(
         candidate_search=candidate_search,
         ranking_service=resolved_ranking_service,
-        engine_runtimes=engine_runtimes,
+        engine_runtimes=resolved_engine_runtimes,
     )
 
     resolved_image_shape_extractor = image_shape_extractor or ImageShapeExtractor()

@@ -15,6 +15,7 @@ from app.similarity_search.models import SearchOptions
 from app.similarity_search.ports import (
     CandidateSearchRepository,
     FeatureTableNotFoundError,
+    SearchIndexNotReadyError,
 )
 from app.similarity_search.ranking import RankingDataError, RankingService
 from app.similarity_search.ranking_models import RankedCandidate, RankingWeights
@@ -74,6 +75,16 @@ class SearchExecutionService:
                     WarningMessage(
                         code=WarningCode.FEATURE_TABLE_NOT_FOUND,
                         message="fixed_window feature table is not available yet",
+                    )
+                ],
+            )
+        except SearchIndexNotReadyError:
+            return SearchExecutionResult(
+                status=SearchStatus.FAILED,
+                warnings=[
+                    WarningMessage(
+                        code=WarningCode.CANDIDATE_SEARCH_FAILED,
+                        message="The search index is not ready for this pipeline version.",
                     )
                 ],
             )
