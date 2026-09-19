@@ -47,7 +47,7 @@ class ProgressiveContractValidator:
             *_option_violations(request),
             *_context_violations(request),
             *_feature_violations(request),
-            *_v2_violations(request),
+            *_checkpoint_violations(request),
         ]
         return ProgressiveContractValidation(tuple(violations))
 
@@ -96,6 +96,17 @@ def _context_violations(
             _violation(
                 "REQUEST_ID_MISMATCH",
                 "request_id must match search_context.request_id",
+            )
+        )
+    if context.search_pipeline_version != request.search_pipeline_version:
+        violations.append(
+            _violation(
+                "SEARCH_PIPELINE_VERSION_MISMATCH",
+                (
+                    "search_pipeline_version must match "
+                    "search_context.searchPipelineVersion"
+                ),
+                http_conflict=True,
             )
         )
     if context.search_profile != options.search_profile:
@@ -177,7 +188,7 @@ def _feature_violations(
     return []
 
 
-def _v2_violations(
+def _checkpoint_violations(
     request: SearchResultsRequest,
 ) -> list[ProgressiveContractViolation]:
     context = request.search_context

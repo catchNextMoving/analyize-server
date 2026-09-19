@@ -1,12 +1,16 @@
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from app.contracts.search import WarningMessage
+from app.contracts.search import AnalysisSearchRequest, WarningMessage
 from app.core.monitoring import current_monitoring, measure_stage
 from app.market_data.models import Candle
 from app.patterns.models import WindowFeature
 from app.shared.enums import CandleInterval, QuerySourceType, SearchStatus, WarningCode
 from app.shared.external_io import RepositoryError
+from app.similarity_search.engine_registry import (
+    SearchEngineRegistry,
+    SearchEngineRuntime,
+)
 from app.similarity_search.models import SearchOptions
 from app.similarity_search.ports import (
     CandidateSearchRepository,
@@ -30,9 +34,17 @@ class SearchExecutionService:
         self,
         candidate_search: CandidateSearchRepository,
         ranking_service: RankingService,
+        engine_runtimes: dict[str, SearchEngineRuntime] | None = None,
     ) -> None:
-        self.candidate_search = candidate_search
-        self.ranking_service = ranking_service
+        self.registry = SearchEngineRegistry(
+            {
+                "v1": SearchEngineRuntime(candidate_search, ranking_service),
+                **(engine_runtimes or {}),
+            }
+        )
+
+    def prepare_request(self, request: AnalysisSearchRequest) -> AnalysisSearchRequest:
+        return self.registry.prepare_request(request)
 
     def execute(
         self,
@@ -43,10 +55,14 @@ class SearchExecutionService:
         options: SearchOptions,
         rerank_weights: RankingWeights,
         query_source: QuerySourceType,
+        pipeline_version: str = "v1",
     ) -> SearchExecutionResult:
+        runtime = self.registry.require(pipeline_version)
+        candidate_search = runtime.candidate_search
+        ranking_service = runtime.ranking_service
         try:
             with measure_stage("candidate_search"):
-                candidates = self.candidate_search.search(
+                candidates = candidate_search.search(
                     query_feature=query_feature,
                     interval=interval,
                     options=options,
@@ -92,7 +108,7 @@ class SearchExecutionService:
 
         try:
             with measure_stage("reranking"):
-                ranked_results = self.ranking_service.rerank(
+                ranked_results = ranking_service.rerank(
                     query_candles=query_candles,
                     candidates=candidates,
                     weights=rerank_weights,
@@ -107,5 +123,5 @@ class SearchExecutionService:
 
         return SearchExecutionResult(
             status=SearchStatus.OK,
-            results=ranked_results[: options.top_k],
+            results=runtime.result_selector(ranked_results, options.top_k),
         )

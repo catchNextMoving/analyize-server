@@ -226,4 +226,8 @@ http://127.0.0.1:8000/api/v1/health
 
 일반 PowerShell에서 프로세스 조회나 종료가 거부되면 PowerShell을 관리자 권한으로 실행한 뒤, 종료 대상 PID를 다시 확인하고 명령을 실행한다.
 
+## 검색엔진 브랜치 경계
+
+배포 가능한 엔진 ID 검증, 체크포인트 보존, runtime registry는 `develop`에 둔다. 로컬 전용 엔진은 `local`과 `experiment/*`에 두고 `develop`을 `local`로 동기화하되 `local` 전체를 `develop`로 병합하지 않는다. 승인된 엔진은 `develop`에서 만든 별도 승격 브랜치로 옮긴다.
+
 [영문 문서](../../../eng/search-engine/operations/SERVER_OPERATIONS.md)

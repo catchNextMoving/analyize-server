@@ -530,4 +530,8 @@ Integrated responses and `/input-pattern` return input warnings. Spring persists
 
 HTTP 409 `ACCOUNT_TIER_MISMATCH` rejects changed tiers; HTTP 409 `ACCOUNT_TIER_CONTEXT_MISSING` requires a fresh input-pattern request. Redis failure/corruption returns HTTP 503 `IDEMPOTENCY_STORE_UNAVAILABLE`. See [checkpoint and retry policy](../POLICY.md).
 
+## Request-scoped search engines
+
+`search_pipeline_version` is a compatibility wire name whose value is an extensible lowercase engine id. The service preserves the id through `search_context.searchPipelineVersion` and requires the same id at the results stage. `develop` registers only `v1`; engine implementations are added explicitly through the runtime registry.
+
 [Korean counterpart](../../../../ko/search-engine/application/integration/API_CONTRACT_ko.md)

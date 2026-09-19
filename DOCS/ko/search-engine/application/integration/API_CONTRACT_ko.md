@@ -530,4 +530,8 @@ FREE는 로컬로 처리하고 PAID는 설정된 제공자 사용을 허용한�
 
 HTTP 409 `ACCOUNT_TIER_MISMATCH`는 등급 변경을 거절한다. HTTP 409 `ACCOUNT_TIER_CONTEXT_MISSING`이면 새 입력 단계 요청이 필요하다. Redis 오류·손상은 HTTP 503 `IDEMPOTENCY_STORE_UNAVAILABLE`이다. [체크포인트와 재시도 정책](../POLICY_ko.md).
 
+## 요청별 검색엔진
+
+`search_pipeline_version`은 호환성을 위해 유지하는 wire 필드명이며, 값은 확장 가능한 소문자 엔진 ID다. 서비스는 이 ID를 `search_context.searchPipelineVersion`에 보존하고 results 단계에서 같은 ID인지 검증한다. `develop`은 `v1`만 등록하며, 다른 엔진 구현은 runtime registry에 명시적으로 추가한다.
+
 [영문 문서](../../../../eng/search-engine/application/integration/API_CONTRACT.md)
