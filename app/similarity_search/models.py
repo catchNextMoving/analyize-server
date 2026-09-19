@@ -3,7 +3,7 @@ from datetime import datetime
 
 from app.market_data.intervals import interval_duration
 from app.market_data.models import CandidateListingRecord, Candle
-from app.patterns.models import SUPPORTED_WINDOW_SIZES
+from app.patterns.models import SUPPORTED_WINDOW_SIZES, WindowFeature
 from app.shared.enums import CandleInterval, DistanceMetric, ProductForm, SearchProfile
 from app.shared.limits import (
     ALLOWED_RESULT_LIMITS,
@@ -97,6 +97,7 @@ class CandidateSegment:
     total_quote_volume: float | None = None
     volume_spike_ratio: float | None = None
     volume_trend_slope: float | None = None
+    persisted_feature: WindowFeature | None = None
 
     def __post_init__(self) -> None:
         require_aware_datetime(self.start_time, "start_time")
@@ -119,6 +120,9 @@ class CandidateSegment:
                     "candidate candles must be contiguous and start at start_time"
                 )
         object.__setattr__(self, "candles", candles)
+        if self.persisted_feature is not None:
+            if self.persisted_feature.window_size != self.window_size:
+                raise ValueError("persisted feature window size must match candidate")
 
     @property
     def symbol(self) -> str:

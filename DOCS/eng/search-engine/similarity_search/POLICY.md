@@ -8,7 +8,9 @@
 
 If feature tables are not available yet, the server returns `not_found` with a `feature_table_not_found` warning instead of crashing.
 
-Feature rows are read in deterministic ranked pages. Only candidates backed by the exact `window_size` of contiguous DB candles count toward the `top_k * 10` valid-candidate target. When an incomplete window is excluded, the repository continues with the next page until the target is filled or the ranked feature rows are exhausted.
+V1 feature rows are read in deterministic ranked pages. Only candidates backed by the exact `window_size` of contiguous DB candles count toward the `top_k * 10` valid-candidate target. When an incomplete window is excluded, the repository continues with the next page until the target is filled or the ranked feature rows are exhausted.
+
+V2 retrieves price-shape candidates only from the prepared sidecar and then joins the immutable V1 four-channel feature row. A missing or incompatible sidecar schema is an explicit `candidate_search_failed` readiness failure; the server does not fall back to V1 for a V2 request.
 
 Currently supported metadata filters:
 
@@ -70,6 +72,8 @@ wick
 volume_pattern
 volatility
 ```
+
+V1 default weights remain `0.30 / 0.30 / 0.20 / 0.15 / 0.05` in the order above. V2 defaults are `0.65 / 0.15 / 0.10 / 0.05 / 0.05`. Caller-supplied fields, including zero, are preserved. V2 uses bounded price-shape alignment, treats the remaining channels as supporting evidence, and deterministically removes results from the same listing and interval when they overlap more than half of the shorter window.
 
 `db_ohlcv` query source:
 

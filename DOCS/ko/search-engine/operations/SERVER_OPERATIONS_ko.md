@@ -197,7 +197,17 @@ Get-Content 'C:\project\catchnextmoving\analyze\fastapi-dev.err.log' -Tail 50
 Get-Content 'C:\project\catchnextmoving\analyze\fastapi-dev.err.log' -Tail 50 -Wait
 ```
 
-## 9. 자주 발생하는 문제
+## 9. V2 sidecar 준비 상태 확인하기
+
+V2 검색은 Spring/batch backend가 소유하는 artifact에 의존한다. Backend V40 migration은 partitioned `chart_window_price_feature_v2_{window_size}` 빈 구조와 build 상태 row를 만들지만, Flyway 실행 중에 과거 row를 복사하거나 HNSW index를 활성화하지 않는다. 검색엔진 서버는 이 artifact를 읽기만 하며 생성, backfill, index 생성, 활성화를 수행하지 않는다.
+
+Spring에서 V2를 선택 가능하게 만들기 전에 backend sidecar 작업의 `status`, `backfill`, `index`, `status`, `activate` 순서를 수행하고 필요한 모든 unit이 `ACTIVE`인지 확인한다. 비상 시 신규 V2 traffic을 막을 때는 `deactivate`를 사용한다. `READY`는 data와 index validation은 끝났지만 아직 traffic이 활성화되지 않은 상태다.
+
+Query plan을 확인할 때는 대표 V2 입력으로 `interval_code` partition pruning이 일어나고, 가격 vector 후보 정렬과 limit가 materialized `price_candidates` 단계 안에서 수행되는지 확인한다. `feature_version`, interval, market type, symbol, 시간 조건은 `price_feature` scan에 있어야 한다. 전체 key fixed feature 조인과 catalog 조인도 같은 단계 안에서 수행해 거래량과 asset/instrument/product 조건을 limit 전에 적용해야 한다. 정렬은 `price_feature.price_embedding`을 유지해야 하며, 바깥 쿼리는 제한된 후보의 투영과 결정론적 정렬만 수행해야 한다.
+
+V2 sidecar table이나 필수 column이 없으면 요청은 `CANDIDATE_SEARCH_FAILED`를 포함한 실패 결과를 반환한다. V1 자동 fallback은 없다. Backend artifact 상태를 복구하거나 Spring에서 신규 V2 선택을 중지해야 하며, 이 서비스에 schema 변경 복구 로직을 추가하지 않는다.
+
+## 10. 자주 발생하는 문제
 
 ### 8000번 포트가 이미 사용 중인 경우
 
@@ -228,6 +238,6 @@ http://127.0.0.1:8000/api/v1/health
 
 ## 검색엔진 브랜치 경계
 
-배포 가능한 엔진 ID 검증, 체크포인트 보존, runtime registry는 `develop`에 둔다. 로컬 전용 엔진은 `local`과 `experiment/*`에 두고 `develop`을 `local`로 동기화하되 `local` 전체를 `develop`로 병합하지 않는다. 승인된 엔진은 `develop`에서 만든 별도 승격 브랜치로 옮긴다.
+배포 가능한 엔진 ID 검증, 체크포인트 보존, runtime registry는 `develop`에 둔다. 검색 V2는 `local`과 `experiment/search-v2`에서만 관리한다. `develop`을 `local`로 동기화하되 `local` 전체를 `develop`로 병합하지 않는다. V2는 명시적 승격 결정 뒤 `develop`에서 새로 만든 브랜치로만 옮긴다.
 
 [영문 문서](../../../eng/search-engine/operations/SERVER_OPERATIONS.md)

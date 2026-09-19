@@ -8,7 +8,9 @@
 
 feature table이 아직 없으면 서버는 실패로 터뜨리지 않고 `not_found`와 `feature_table_not_found` warning을 반환한다.
 
-Feature row는 결정적인 ranking page 단위로 조회한다. 정확히 `window_size`개의 연속된 DB candle을 가진 후보만 `top_k * 10` 유효 후보 목표값에 포함한다. 불완전한 window를 제외하면 목표값을 채우거나 ranking feature row가 소진될 때까지 다음 page를 계속 조회한다.
+V1 feature row는 결정적인 ranking page 단위로 조회한다. 정확히 `window_size`개의 연속된 DB candle을 가진 후보만 `top_k * 10` 유효 후보 목표값에 포함한다. 불완전한 window를 제외하면 목표값을 채우거나 ranking feature row가 소진될 때까지 다음 page를 계속 조회한다.
+
+V2는 준비된 sidecar에서 가격 개형 후보만 조회한 뒤 변경하지 않은 V1 4채널 feature row와 조인한다. Sidecar schema가 없거나 호환되지 않으면 명시적인 `candidate_search_failed` 준비 상태 오류를 반환하며 V2 요청을 V1으로 자동 fallback하지 않는다.
 
 현재 지원하는 metadata filter:
 
@@ -70,6 +72,8 @@ wick
 volume_pattern
 volatility
 ```
+
+위 순서의 V1 기본 가중치는 `0.30 / 0.30 / 0.20 / 0.15 / 0.05`, V2 기본 가중치는 `0.65 / 0.15 / 0.10 / 0.05 / 0.05`다. 0을 포함해 호출자가 명시한 필드는 그대로 보존한다. V2는 bounded 가격 개형 정렬을 사용하고 나머지 채널을 보조 근거로 반영하며, 같은 listing·interval 결과가 짧은 window의 절반을 넘게 겹치면 결정적으로 억제한다.
 
 `db_ohlcv` query source:
 
