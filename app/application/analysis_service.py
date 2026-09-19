@@ -60,6 +60,7 @@ class AnalysisService:
         image_bytes: bytes | None = None,
         image_filename: str | None = None,
     ) -> AnalysisSearchResponse:
+        request = self.search_execution.prepare_request(request)
         resolved = self.request_resolver.resolve(
             request=request,
             image_bytes=image_bytes,
@@ -98,6 +99,7 @@ class AnalysisService:
             options=options,
             rerank_weights=ranking_weights(request.search_options.rerank_weights),
             query_source=prepared.source,
+            pipeline_version=request.search_pipeline_version,
         )
 
         return self.response_mapper.integrated_response(
@@ -117,6 +119,7 @@ class AnalysisService:
         image_bytes: bytes | None = None,
         image_filename: str | None = None,
     ) -> InputPatternResponse:
+        request = self.search_execution.prepare_request(request)
         resolved = self.request_resolver.resolve(
             request=request,
             image_bytes=image_bytes,
@@ -186,6 +189,7 @@ class AnalysisService:
             options=options,
             rerank_weights=ranking_weights(request.search_options.rerank_weights),
             query_source=request.search_context.query_source,
+            pipeline_version=request.search_pipeline_version,
         )
         return self.response_mapper.progressive_results_response(
             request=request,

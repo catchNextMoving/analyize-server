@@ -36,7 +36,7 @@ class SearchCheckpoint:
 
 
 class SearchCheckpointBuilder:
-    """Build the query checkpoint while preserving legacy and V2 wire semantics."""
+    """Build a request-scoped checkpoint while preserving the selected engine id."""
 
     def build_payload(
         self,
@@ -208,6 +208,7 @@ def _search_context_from_prepared(
 ) -> SearchContext:
     assert request.search_options.search_profile is not None
     return SearchContext(
+        search_pipeline_version=request.search_pipeline_version,
         request_id=request.request_id,
         symbol=metadata.symbol,
         timeframe=metadata.interval.value if metadata.interval else None,

@@ -218,4 +218,8 @@ http://127.0.0.1:8000/api/v1/health
 
 If process inspection or shutdown is denied, open PowerShell as Administrator, resolve the target PID again, and then run the command.
 
+## Engine branch boundary
+
+Deployable engine-id validation, checkpoint preservation, and runtime registry live on `develop`. Local-only engines live on `local` and `experiment/*`; sync `develop` into `local` and never merge `local` wholesale into `develop`. Promote an approved engine through a branch created from `develop`.
+
 [Korean counterpart](../../../ko/search-engine/operations/SERVER_OPERATIONS_ko.md)

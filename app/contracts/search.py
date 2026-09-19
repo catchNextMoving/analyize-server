@@ -47,6 +47,16 @@ class ContractModel(BaseModel):
 
 
 RequestId = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+SearchPipelineVersion = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True,
+        to_lower=True,
+        min_length=1,
+        max_length=80,
+        pattern=r"^[a-z0-9][a-z0-9._-]{0,79}$",
+    ),
+]
 
 
 def _aware_utc(value: datetime) -> datetime:
@@ -142,6 +152,7 @@ class EffectiveSearchOptionRequest(SearchOptionRequest):
 
 class AnalysisSearchRequest(ContractModel):
     request_id: RequestId
+    search_pipeline_version: SearchPipelineVersion = "v1"
     account_tier: AccountTier = AccountTier.FREE
     thread_id: str | None = None
     user_message_id: str | None = None
@@ -322,6 +333,11 @@ class SourceChart(ContractModel):
 
 
 class SearchContext(ContractModel):
+    search_pipeline_version: SearchPipelineVersion = Field(
+        default="v1",
+        serialization_alias="searchPipelineVersion",
+        validation_alias="searchPipelineVersion",
+    )
     request_id: RequestId
     symbol: str | None = None
     timeframe: str | None = None
@@ -518,6 +534,7 @@ class InputPatternResponse(ContractModel):
 
 class SearchResultsRequest(ContractModel):
     request_id: RequestId
+    search_pipeline_version: SearchPipelineVersion = "v1"
     account_tier: AccountTier = AccountTier.FREE
     input_pattern: InputPattern
     search_context: SearchContext
