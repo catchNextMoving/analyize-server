@@ -10,7 +10,7 @@
 
 Each FastAPI process creates one Redis client/pool for idempotency Lua operations and closes it during shutdown. Claim, completion and release reuse that client.
 
-Each process also shares a PostgreSQL pool across repositories and readiness checks. The application lifespan owns opening and closing it.
+Each process also shares a PostgreSQL pool across repositories and readiness checks. The application lifespan owns opening and closing it. Pool checkout validates connection liveness before handing a connection to code. Search repositories declare their complete read operation through `PostgresConnectionFactory.run_read`; only that boundary can repeat once on a newly acquired connection after a retryable connection failure. The generic `connect()` context manager does not replay an arbitrary caller block. This closes the check-to-query race without applying automatic retry to writes or permanent database errors.
 
 When an OpenAI provider is active, one SDK client and HTTP pool are shared across metadata and intent calls, then closed on shutdown. Expected timeout/API/structured-response failures become typed failures with the documented local fallback. Programming errors are not swallowed. Diagnostic logs include request ID, stage, time and error type, never credentials, raw prompts or image data.
 

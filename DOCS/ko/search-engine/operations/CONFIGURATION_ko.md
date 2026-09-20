@@ -71,6 +71,8 @@ OCR_ONNX_INTER_OP_THREADS=
 
 각 Python 프로세스는 FastAPI lifespan 동안 PostgreSQL connection pool 하나를 소유하고 repository와 readiness가 함께 사용한다. pool 최소 크기 기본값은 1, 최대 크기는 `SEARCH_MAX_CONCURRENCY`, 획득 timeout은 5초이며 요청 잔여 시간보다 길게 기다리지 않는다. PostgreSQL session은 읽기 전용이며 statement timeout을 적용하고, 원본 차트 candle 조회는 설정 상한에 overflow 판정용 1행을 더한 수까지만 읽는다.
 
+pool에서 연결을 대여할 때마다 호출자에게 전달하기 전에 psycopg-pool의 `ConnectionPool.check_connection`을 실행한다. 유휴 상태에서 죽은 연결은 pool이 폐기하고 새 연결로 교체하며, 대여마다 가벼운 검증 왕복 비용이 추가된다. 검사 직후에도 연결이 끊길 수 있으므로 명시적으로 선언한 repository 읽기 작업은 실패 연결을 폐기하고 전체 읽기를 새 연결에서 최대 한 번 재시도한다. 재시도 대상은 SQLSTATE class `08`, `57P01`(`AdminShutdown`), `57P02`(`CrashShutdown`), `57P03`(`CannotConnectNow`)과 SQLSTATE가 없는 psycopg `OperationalError` 또는 `InterfaceError`다. statement timeout(`57014`), 잘못된 SQL·schema 오류, 결과 계약 오류, pool 획득 timeout과 모든 쓰기 작업은 재시도하지 않는다. 재시도에 별도 시간 예산을 주지 않으며 pool 획득·connect·statement timeout은 동일한 검색 잔여 deadline을 계속 따른다. 이 안전 정책은 고정 동작이므로 환경변수를 추가하지 않는다.
+
 ```dotenv
 DATABASE_CONNECT_TIMEOUT_SECONDS=5
 DATABASE_STATEMENT_TIMEOUT_SECONDS=20

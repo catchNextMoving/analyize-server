@@ -162,7 +162,7 @@ class PostgresCandidateSearchRepository:
             limit %s offset %s
         """
 
-        with self.connection_factory.connect() as connection:
+        def read(connection: Any) -> list[CandidateSegment]:
             candidates: list[CandidateSegment] = []
             incomplete_candidate_count = 0
             page_size = options.candidate_pool_size
@@ -209,6 +209,11 @@ class PostgresCandidateSearchRepository:
                     },
                 )
             return candidates[: options.candidate_pool_size]
+
+        return self.connection_factory.run_read(
+            read,
+            operation_name="candidate_search",
+        )
 
     def _row_to_candidate(
         self,

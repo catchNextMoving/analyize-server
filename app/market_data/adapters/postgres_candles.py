@@ -26,7 +26,8 @@ class PostgresMarketDataRepository:
     ) -> list[Candle]:
         if not exchange or not market_type:
             return []
-        with self.connection_factory.connect() as connection:
+
+        def read(connection: Any) -> list[dict[str, Any]]:
             rows = connection.execute(
                 """
                 with target_symbol as (
@@ -73,6 +74,12 @@ class PostgresMarketDataRepository:
                     self.connection_factory.settings.database_max_source_candles + 1,
                 ),
             ).fetchall()
+            return rows
+
+        rows = self.connection_factory.run_read(
+            read,
+            operation_name="market_data_get_candles",
+        )
         if len(rows) > self.connection_factory.settings.database_max_source_candles:
             raise RepositoryResultLimitExceeded(
                 "source candle query exceeded DATABASE_MAX_SOURCE_CANDLES"

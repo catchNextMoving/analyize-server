@@ -1,5 +1,3 @@
-from contextlib import contextmanager
-
 from app.core.config import Settings
 from app.market_data.adapters.postgres_symbols import PostgresMarketSymbolRepository
 
@@ -47,9 +45,9 @@ class FakeConnectionFactory:
     def __init__(self, connection: ScriptedConnection) -> None:
         self.connection = connection
 
-    @contextmanager
-    def connect(self):
-        yield self.connection
+    def run_read(self, operation, *, operation_name):
+        del operation_name
+        return operation(self.connection)
 
 
 def test_postgres_market_symbol_repository_uses_schema_columns_and_normalizes_rows() -> (
