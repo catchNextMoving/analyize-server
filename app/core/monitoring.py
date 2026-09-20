@@ -121,6 +121,12 @@ class SearchMonitoring:
             ("code",),
             registry=self.registry,
         )
+        self.postgres_connection_events = Counter(
+            "search_postgres_connection_events_total",
+            "PostgreSQL read retries, recoveries and final connection failures.",
+            ("outcome", "error_type", "retry_attempt", "operation"),
+            registry=self.registry,
+        )
         self.warnings = Counter(
             "search_warnings_total",
             "Distinct warning codes per actual operation response.",
@@ -368,3 +374,28 @@ def record_progressive_error(code: str) -> None:
         "ACCOUNT_TIER_CONTEXT_MISSING",
     }
     monitoring.progressive_errors.labels(code if code in known_codes else "OTHER").inc()
+
+
+def record_postgres_connection_event(
+    *,
+    outcome: str,
+    error_type: str,
+    retry_attempt: int,
+    operation_name: str,
+) -> None:
+    monitoring = current_monitoring()
+    if monitoring is None:
+        return
+    monitoring.postgres_connection_events.labels(
+        outcome,
+        error_type,
+        str(retry_attempt),
+        operation_name,
+    ).inc()
+    monitoring.event(
+        "postgres read connection event",
+        outcome=outcome,
+        error_type=error_type,
+        retry_attempt=retry_attempt,
+        operation=operation_name,
+    )

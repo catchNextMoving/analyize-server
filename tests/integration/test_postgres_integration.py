@@ -1,5 +1,6 @@
 import os
 
+import psycopg
 import pytest
 
 from app.adapters.postgres import PostgresConnectionFactory
@@ -36,5 +37,37 @@ def test_postgres_18_pool_is_reused_and_sessions_are_read_only() -> None:
 
         assert 180000 <= row["version_num"] < 190000
         assert row["read_only"] == "on"
+    finally:
+        factory.close()
+
+
+def test_postgres_pool_replaces_server_terminated_idle_connection() -> None:
+    settings = _postgres_settings()
+    factory = PostgresConnectionFactory(settings)
+    try:
+        with factory.connect() as connection:
+            backend_pid = connection.execute(
+                "select pg_backend_pid() as backend_pid"
+            ).fetchone()["backend_pid"]
+
+        with psycopg.connect(
+            settings.database_url,
+            user=settings.database_username,
+            password=settings.database_password,
+        ) as administrator:
+            terminated = administrator.execute(
+                "select pg_terminate_backend(%s)",
+                (backend_pid,),
+            ).fetchone()[0]
+        assert terminated is True
+
+        row = factory.run_read(
+            lambda connection: connection.execute(
+                "select pg_backend_pid() as backend_pid"
+            ).fetchone(),
+            operation_name="candidate_search",
+        )
+
+        assert row["backend_pid"] != backend_pid
     finally:
         factory.close()

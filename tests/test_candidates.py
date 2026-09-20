@@ -1,5 +1,4 @@
 import logging
-from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -39,9 +38,9 @@ class _FakeConnectionFactory:
     def __init__(self, connection):
         self.connection = connection
 
-    @contextmanager
-    def connect(self):
-        yield self.connection
+    def run_read(self, operation, *, operation_name):
+        del operation_name
+        return operation(self.connection)
 
 
 def test_postgres_candidate_search_fetches_all_candidate_candles_in_one_batch() -> None:

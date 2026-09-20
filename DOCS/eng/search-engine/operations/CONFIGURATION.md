@@ -72,6 +72,8 @@ For a controlled pool comparison, retain the same images, independent users, req
 
 Each Python process owns one PostgreSQL connection pool for its FastAPI lifespan and shares it across repositories and readiness. The minimum pool size defaults to 1, the maximum defaults to `SEARCH_MAX_CONCURRENCY`, and acquisition defaults to 5 seconds, capped by the remaining request budget. PostgreSQL sessions are read-only and apply a statement timeout; one source-chart candle query loads at most the configured number plus one overflow-detection row.
 
+Every pool checkout runs psycopg-pool's `ConnectionPool.check_connection` before the connection reaches a caller. A dead idle connection is discarded and replaced by the pool, at the cost of one lightweight validation round trip per checkout. Because a connection can still fail after that check, each explicitly declared repository read operation may discard the failed connection and retry the whole read once on a new connection. Retryable failures are SQLSTATE class `08`, `57P01` (`AdminShutdown`), `57P02` (`CrashShutdown`), `57P03` (`CannotConnectNow`), and psycopg `OperationalError` or `InterfaceError` without a SQLSTATE. Statement timeout (`57014`), invalid SQL/schema errors, result-contract errors, pool acquisition timeout and all write operations are not retried. The retry has no separate time allowance: pool acquisition, connect and statement timeouts remain capped by the same remaining search deadline. This safety policy is fixed and adds no environment variable.
+
 ```dotenv
 DATABASE_CONNECT_TIMEOUT_SECONDS=5
 DATABASE_STATEMENT_TIMEOUT_SECONDS=20
