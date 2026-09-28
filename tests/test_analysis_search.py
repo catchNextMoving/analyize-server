@@ -95,7 +95,8 @@ def test_analysis_search_needs_clarification_when_metadata_is_missing(
     assert response.status_code == 200
     body = response.json()
     assert body["status"] == "needs_clarification"
-    assert body["missing_fields"] == ["symbol", "interval", "date_range"]
+    assert body["missing_fields"] == ["symbol", "timeframe", "image"]
+    assert body["warnings"][-1]["code"] == "missing_chart_metadata"
 
 
 def test_short_intervals_share_minute_time_unit() -> None:
@@ -713,6 +714,84 @@ def test_analysis_search_requires_instrument_type_for_same_instrument_scope(
     body = response.json()
     assert body["status"] == "needs_clarification"
     assert body["missing_fields"] == ["instrument_type"]
+    assert body["warnings"] == [{"code": "missing_chart_metadata", "message": None}]
+
+
+def test_progressive_results_uses_timeframe_clarification_code(
+    monkeypatch,
+) -> None:
+    monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
+    get_settings.cache_clear()
+    app = create_app()
+    install_passthrough_idempotency(app)
+    client = TestClient(app)
+
+    prepared = client.post(
+        "/api/v1/searches/input-pattern",
+        headers={"Idempotency-Key": "chart-search:req-timeframe-missing:input-pattern"},
+        data={
+            "request": (
+                '{"request_id":"req-timeframe-missing",'
+                '"search_options":{"search_profile":"fixed_window","top_k":10,'
+                '"filters":{"timeframe_mode":"EXACT_TIMEFRAME"}}}'
+            )
+        },
+        files={
+            "image": ("BTCUSDT_1h_2024-01-01_2024-01-03.png", _VALID_PNG, "image/png")
+        },
+    ).json()
+    prepared["search_context"]["timeframe"] = None
+
+    response = client.post(
+        "/api/v1/searches/results",
+        headers={"Idempotency-Key": "chart-search:req-timeframe-missing:results"},
+        json={
+            "request_id": "req-timeframe-missing",
+            "input_pattern": prepared["input_pattern"],
+            "search_context": prepared["search_context"],
+            "search_options": prepared["effective_search_options"],
+        },
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "needs_clarification"
+    assert body["missing_fields"] == ["timeframe"]
+    assert body["warnings"] == [{"code": "missing_chart_metadata", "message": None}]
+
+
+def test_integrated_scope_uses_timeframe_clarification_code() -> None:
+    class MissingTimeframeMetadataExtractor:
+        def extract(self, request, image_bytes=None, image_filename=None):
+            return ExtractedChartMetadata(
+                symbol="BTCUSDT",
+                interval=None,
+                date_range=DateRange(
+                    start_time=datetime(2024, 1, 1, tzinfo=timezone.utc),
+                    end_time=datetime(2024, 1, 3, tzinfo=timezone.utc),
+                ),
+                warnings=[],
+            )
+
+    service = build_analysis_service(
+        metadata_extractor=MissingTimeframeMetadataExtractor()
+    )
+    request = AnalysisSearchRequest.model_validate(
+        {
+            "request_id": "req-integrated-timeframe-missing",
+            "search_options": {
+                "search_profile": "fixed_window",
+                "top_k": 10,
+                "filters": {"timeframe_mode": "EXACT_TIMEFRAME"},
+            },
+        }
+    )
+
+    response = service.search(request, image_bytes=CANDLE_PNG)
+
+    assert response.status == "needs_clarification"
+    assert response.missing_fields == ["timeframe"]
+    assert [warning.code for warning in response.warnings] == ["missing_chart_metadata"]
 
 
 def test_integrated_scope_validation_skips_query_preparation() -> None:
@@ -1528,10 +1607,6 @@ def test_low_quality_image_shape_requires_replacement_image() -> None:
     assert response.missing_fields == ["image"]
     assert response.results == []
     assert response.warnings[-1].code == "low_image_quality"
-    assert (
-        response.warnings[-1].message
-        == "이미지 품질이 저조합니다. 다른 이미지를 선택해 주세요."
-    )
 
 
 def test_unknown_image_candle_count_requests_image_reattachment() -> None:
@@ -1563,10 +1638,6 @@ def test_unknown_image_candle_count_requests_image_reattachment() -> None:
     assert failure.status == "needs_clarification"
     assert failure.missing_fields == ("image",)
     assert failure.warnings[-1].code == "image_candle_extraction_failed"
-    assert (
-        failure.warnings[-1].message
-        == "이미지로부터 차트 특징을 추출하지 못했습니다. 이미지를 다시 첨부해 주세요."
-    )
 
 
 def test_low_quality_image_shape_is_not_used_for_tail_patch() -> None:

@@ -2,12 +2,67 @@ import pytest
 from pydantic import ValidationError
 
 from app.chart_interpretation.metadata.models import ExtractedChartMetadata
-from app.contracts.search import AnalysisSearchRequest
+from app.contracts.search import AnalysisSearchRequest, SearchFilters
+from app.search_intent.options import _scope_missing_fields
 from app.search_intent.resolution import (
     HeuristicSearchIntentResolver,
     resolution_from_payload,
 )
-from app.shared.enums import CandleInterval
+from app.shared.enums import (
+    CandleInterval,
+    MissingFieldCode,
+    ProductForm,
+)
+
+
+@pytest.mark.parametrize(
+    ("filter_values", "missing_value", "expected"),
+    [
+        (
+            {"symbol_mode": "SAME_SYMBOL_ONLY"},
+            {"symbol": None},
+            MissingFieldCode.SYMBOL,
+        ),
+        (
+            {"timeframe_mode": "EXACT_TIMEFRAME"},
+            {"timeframe": None},
+            MissingFieldCode.TIMEFRAME,
+        ),
+        (
+            {"asset_scope": "SAME_ASSET_CLASS"},
+            {"asset_class": None},
+            MissingFieldCode.ASSET_CLASS,
+        ),
+        (
+            {"instrument_type_scope": "SAME_INSTRUMENT_TYPE"},
+            {"instrument_type": None},
+            MissingFieldCode.INSTRUMENT_TYPE,
+        ),
+        (
+            {"product_form_scope": "SAME_PRODUCT_FORM"},
+            {"product_form": None},
+            MissingFieldCode.PRODUCT_FORM,
+        ),
+    ],
+)
+def test_scope_missing_fields_uses_one_standard_policy(
+    filter_values,
+    missing_value,
+    expected,
+) -> None:
+    scope_values = {
+        "symbol": "BTCUSDT",
+        "timeframe": CandleInterval.ONE_HOUR,
+        "asset_class": "crypto",
+        "instrument_type": "perpetual_future",
+        "product_form": ProductForm.DERIVATIVE,
+    }
+    scope_values.update(missing_value)
+
+    assert _scope_missing_fields(
+        filters=SearchFilters.model_validate(filter_values),
+        **scope_values,
+    ) == [expected]
 
 
 def test_heuristic_resolver_extracts_explicit_prompt_slots() -> None:

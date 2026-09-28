@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from app.contracts.search import WarningMessage
 from app.market_data.models import Candle
 from app.patterns.models import CandleFeaturePoint, WindowFeature
-from app.shared.enums import QuerySourceType, SearchStatus
+from app.shared.enums import MissingFieldCode, QuerySourceType, SearchStatus
 
 
 @dataclass(frozen=True)
@@ -34,5 +34,5 @@ class PreparationFailure:
     query_source: QuerySourceType | None = None
     detected_candle_count: int | None = None
     window_size: int | None = None
-    missing_fields: tuple[str, ...] = ()
+    missing_fields: tuple[MissingFieldCode, ...] = ()
     warnings: tuple[WarningMessage, ...] = ()

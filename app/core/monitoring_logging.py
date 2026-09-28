@@ -43,6 +43,8 @@ class MonitoringJsonFormatter(logging.Formatter):
             "outcome",
             "elapsed_ms",
             "error_type",
+            "retry_attempt",
+            "operation",
             "method",
             "route",
             "status",

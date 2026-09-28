@@ -50,7 +50,7 @@ Alloy 호환 필드는 `@timestamp`(UTC ISO 8601), `level`, `service=search-engi
 기본 환경명은 `local`, `test`, `dev`, `staging`, `prod`이며 `MONITORING_ENVIRONMENT`로 재정의할 수 있다.
 `instance`는 `MONITORING_INSTANCE` → `HOSTNAME` → `unknown`, `deployment_slot`은 `DEPLOYMENT_SLOT` → `unknown`이다.
 중앙 배포는 이 값을 Prometheus target 및 Loki 스트림 라벨과 일치시킨다.
-선택 필드는 `request_id`, `flow`, `stage`, `outcome`, `elapsed_ms`, `error_type`, `warning_codes`,
+선택 필드는 `request_id`, `flow`, `stage`, `outcome`, `elapsed_ms`, `error_type`, `retry_attempt`, `operation`, `warning_codes`,
 `method`, `route`, `status`, `response_bytes`다. 요청 ID는 `[A-Za-z0-9_.:-]{1,128}`에 맞을 때만 기록한다.
 이는 로그 제한이며 기존 요청 계약을 바꾸지 않는다. 원본 URL·쿼리 문자열, 프롬프트, 이미지, 파일명,
 SQL·바인드 값, 헤더, 인증정보, 예외 메시지, 스택 지역변수는 이 이벤트에 포함하지 않는다.
@@ -88,6 +88,7 @@ Alloy는 service/environment/instance 및 필요한 deployment_slot 스트림 �
 | `search_stage_duration_seconds` | Histogram | 초 | `flow`, `stage`, `outcome` | 메타데이터·의도·입력 준비·특징 조립·이미지 형상·OCR engine pool 대기·engine 초기화·inference lock 대기·OCR 추론·후보 검색·기준 캔들 조회·재정렬·OpenAI·Redis·PostgreSQL 실행 시간. ok는 해당 경계 밖으로 예외가 나오지 않았다는 뜻이며 처리된 실패는 검색 상태·경고로 확인. |
 | `search_idempotency_events_total` | Counter | 건 | `stage`, `outcome` | acquired, completed(완료 응답 재사용), in_progress, key_reused, store_unavailable, completion_lost. 한 시도에서 실행권 획득과 후속 실패가 함께 기록될 수 있음. |
 | `search_progressive_errors_total` | Counter | 건 | `code` | 실행 전 키 검증·특징/문맥 버전·옵션 충돌을 포함한 점진적 검색 HTTP 오류 코드. 미래의 미등록 코드는 OTHER로 합침. |
+| `search_postgres_connection_events_total` | Counter | 건 | `outcome`, `error_type`, `retry_attempt`, `operation` | 명시적 읽기 경계의 연결 사건. `retrying`, `succeeded_after_retry`, 최종 `failed`를 구분한다. attempt는 `0` 또는 `1`, operation은 고정된 repository 작업 이름이다. 요청 ID는 연계 JSON 이벤트에만 두며 Prometheus 라벨로 만들지 않는다. |
 | `search_warnings_total` | Counter | 건 | `flow`, `code` | 실제 응답마다 중복을 제거한 경고 코드별 건수. |
 | `search_candidates_count` | Histogram | 개 | 없음 | 재정렬 전 후보 목록 크기. 빈 결과는 0, 후보 조회 예외는 제외. |
 | `search_results_count` | Histogram | 개 | `flow` | 실제 ok/not_found 결과 검색의 반환 목록 크기. 점진적 검색의 중첩 result_set도 집계. |
@@ -102,6 +103,7 @@ Alloy는 service/environment/instance 및 필요한 deployment_slot 스트림 �
 p95/p99는 버킷으로 계산하며 인스턴스별 백분위 값을 평균내거나 중첩 단계 시간을 합산하지 않는다.
 OpenAI 시간은 SDK 내부 재시도를 포함한 호출 전체 시간이며 전송 시도별 건수가 아니다. PostgreSQL 실행
 시간은 statement deadline 설정과 쿼리 실행을 포함하며 풀 대기·행 소비를 별도 측정하지 않는다.
+연결 사건 counter는 단계 시간과 분리된다. 첫 실행 실패 후 재시도 성공은 실패·성공 단계 표본과 `retrying`·`succeeded_after_retry` 연결 사건을 함께 만든다.
 Redis eval은 명령을, 기존 exporter는 Redis 서버 상태를 측정한다. 검색 흐름 밖 단계는 flow=other다.
 이미지·모델·데이터 버전 값을 메트릭 라벨에 추가하지 않는다.
 
@@ -130,6 +132,9 @@ Python 플랫폼·GC 수집기를 포함한다. Linux /proc 기반 CPU·RSS 지�
 | 멱등성 `stage` | `input-pattern`, `results`. 그 밖은 `other` |
 | 멱등성 `outcome` | `acquired`, `completed`, `in_progress`, `key_reused`, `store_unavailable`, `completion_lost` |
 | 점진적 검색 오류 `code` | `IDEMPOTENCY_KEY_REQUIRED`, `INVALID_IDEMPOTENCY_KEY`, `REQUEST_IN_PROGRESS`, `IDEMPOTENCY_KEY_REUSED`, `IDEMPOTENCY_STORE_UNAVAILABLE`, `FEATURE_VERSION_MISMATCH`, `CONTEXT_SCHEMA_VERSION_MISMATCH`, `SEARCH_OPTIONS_MISMATCH`, `OTHER` |
+| PostgreSQL 연결 `outcome` | `retrying`, `succeeded_after_retry`, `failed` |
+| PostgreSQL `retry_attempt` | `0`, `1` |
+| PostgreSQL `operation` | `market_symbol_find_by_symbol`, `market_symbol_find_by_base_asset`, `market_data_get_candles`, `candidate_search` |
 | 검색 경고 `code` | 기존 [WarningCode 계약](../../../../../app/shared/enums.py)의 값. 자유 형식 경고 메시지를 넣지 않음 |
 
 유한 처리 시간 버킷은 `0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 20, 30, 60, 120`초다.

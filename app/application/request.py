@@ -1,5 +1,9 @@
 from dataclasses import dataclass, field, replace
 
+from app.application.clarification import (
+    metadata_clarification_fields,
+    with_missing_chart_metadata_warning,
+)
 from app.chart_interpretation.image.chart_image_validation import (
     ChartImageKind,
     LocalChartImageValidator,
@@ -15,7 +19,13 @@ from app.market_data.models import ResolvedMarketSymbol
 from app.market_data.resolver import MarketSymbolResolver
 from app.search_intent.options import integrated_scope_missing_fields
 from app.search_intent.resolution import SearchIntentResolver
-from app.shared.enums import DistanceMetric, SearchProfile, SearchStatus, WarningCode
+from app.shared.enums import (
+    DistanceMetric,
+    MissingFieldCode,
+    SearchProfile,
+    SearchStatus,
+    WarningCode,
+)
 from app.shared.external_io import ProviderError, RepositoryError
 
 
@@ -31,7 +41,7 @@ class RequestResolutionFailure:
     request: AnalysisSearchRequest
     status: SearchStatus
     warnings: list[WarningMessage] = field(default_factory=list)
-    missing_fields: list[str] = field(default_factory=list)
+    missing_fields: list[MissingFieldCode] = field(default_factory=list)
 
 
 class SearchRequestResolver:
@@ -88,19 +98,13 @@ class SearchRequestResolver:
                 warnings=[*metadata.warnings, *intent_resolution.warnings],
             )
 
-        missing_fields = metadata.missing_fields
-        if missing_fields and not image_bytes:
+        metadata_missing_fields = metadata.missing_fields
+        if metadata_missing_fields and not image_bytes:
             return RequestResolutionFailure(
                 request=request,
                 status=SearchStatus.NEEDS_CLARIFICATION,
-                missing_fields=missing_fields,
-                warnings=[
-                    *metadata.warnings,
-                    _warning(
-                        WarningCode.MISSING_CHART_METADATA,
-                        "required chart metadata is missing",
-                    ),
-                ],
+                missing_fields=metadata_clarification_fields(metadata),
+                warnings=with_missing_chart_metadata_warning(metadata.warnings),
             )
 
         validation_failure = _validate_search_request(request, metadata)
@@ -254,7 +258,9 @@ def _image_validation_failure(
     return RequestResolutionFailure(
         request=request,
         status=status,
-        missing_fields=[] if kind == ChartImageKind.FAILED else ["image"],
+        missing_fields=(
+            [] if kind == ChartImageKind.FAILED else [MissingFieldCode.IMAGE]
+        ),
         warnings=[WarningMessage(code=code, message=message)],
     )
 
@@ -272,11 +278,5 @@ def _validate_scope_requirements(
         status=SearchStatus.NEEDS_CLARIFICATION,
         request=request,
         missing_fields=missing_fields,
-        warnings=[
-            *metadata.warnings,
-            _warning(
-                WarningCode.MISSING_CHART_METADATA,
-                "required search scope metadata is missing",
-            ),
-        ],
+        warnings=with_missing_chart_metadata_warning(metadata.warnings),
     )

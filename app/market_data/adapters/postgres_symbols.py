@@ -11,7 +11,7 @@ class PostgresMarketSymbolRepository:
         self._columns: set[str] | None = None
 
     def find_by_symbol(self, symbol: str) -> list[MarketSymbol]:
-        with self.connection_factory.connect() as connection:
+        def read(connection: Any) -> list[MarketSymbol]:
             columns = self._market_symbol_columns(connection)
             rows = connection.execute(
                 f"""
@@ -24,10 +24,15 @@ class PostgresMarketSymbolRepository:
                 """,
                 (symbol,),
             ).fetchall()
-        return [_row_to_market_symbol(row, columns) for row in rows]
+            return [_row_to_market_symbol(row, columns) for row in rows]
+
+        return self.connection_factory.run_read(
+            read,
+            operation_name="market_symbol_find_by_symbol",
+        )
 
     def find_by_base_asset(self, base_asset: str) -> list[MarketSymbol]:
-        with self.connection_factory.connect() as connection:
+        def read(connection: Any) -> list[MarketSymbol]:
             columns = self._market_symbol_columns(connection)
             if base_column := _first_existing(
                 columns, ("base_asset", "base_symbol", "base")
@@ -59,7 +64,12 @@ class PostgresMarketSymbolRepository:
                     """,
                     tuple(candidate_symbols),
                 ).fetchall()
-        return [_row_to_market_symbol(row, columns) for row in rows]
+            return [_row_to_market_symbol(row, columns) for row in rows]
+
+        return self.connection_factory.run_read(
+            read,
+            operation_name="market_symbol_find_by_base_asset",
+        )
 
     def _market_symbol_columns(self, connection: Any) -> set[str]:
         if self._columns is not None:

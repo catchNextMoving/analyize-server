@@ -6,6 +6,10 @@
 
 로컬 구조 검출기는 몸통과 중앙 꼬리가 반복되는 배치 또는 검출된 차트 영역의 조밀한 두 색상 세로 캔들 근거를 검사한다. 캔들 근거가 충분하지 않은 이미지는 모두 같은 이미지 교체 응답으로 처리하며 ‘차트 아님’과 ‘판별 불확실’을 따로 분류하지 않는다. 색상·압축·겹침·매우 가는 캔들 때문에 이미지 교체가 필요할 수도 있다. 합성 테스트와 로컬 차트 자료만으로 운영 전체 정확도를 보장하지 않는다. 이미지 검증에는 OpenCV가 필요하며 긴 변 2400픽셀과 후보 수 제한으로 처리량을 제한한다. 검증 시간은 `image_validation` 단계로 기록한다.
 
+확대된 컬러 차트는 `sparse_candles.py`의 추가 구조 검출 경로를 사용한다. 주된 몸통 색상과 인접한 보조선 색상을 분리하고, 좌우 경계가 같은 몸통 조각을 묶은 뒤 중앙 꼬리 픽셀을 확인한다. 몸통 높이가 폭보다 커야 한다는 조건을 강제하거나 긴 세로 캔들을 삭제하지 않는다. 가늘고 채도가 낮은 꼬리는 이미 확인한 몸통 바로 옆에서만 검사한다. 여전히 서로 다른 몸통·꼬리 쌍을 최소 8개 직접 관측해야 하며, 폭과 간격이 일관된 배치가 추정 슬롯의 절반 이상과 유의미한 가로·세로 범위를 덮어야 한다. 형상 품질 점수나 보간된 출력만으로 검증을 통과시키지 않는다. 이 경로에도 연결요소와 후보 수 상한을 적용한다.
+
+같은 관측 배치를 확대 차트의 pixel/주기 기반 캔들 수와 실제 좌우 끝점 추정에 사용한다. 조밀한 차트와 단색 차트는 기존 검출 근거를 유지한다. 세로 이미지에서 색상 기반 영역이 짧은 캔들을 누락하면 가격·거래량 분리 후의 더 넓은 layout 후보와 비교한다. 넓은 후보에서 별도로 검증된 캔들 배치가 확인되고 직접 관측한 캔들이 유의미하게 더 많을 때만 이를 선택한다. 거래량 분리가 적용됐으면 `price_volume_split`을 유지하고, 그렇지 않으면 `sparse_candle_panel`로 기록한다.
+
 ## Chart Metadata Extraction
 
 이미지에서 먼저 찾아야 하는 값:
@@ -68,20 +72,25 @@ LocalChartMetadataExtractor
   - x축 tick 위치를 선형 보간해 visible date range 추정
 ```
 
-이미지가 없거나 선택한 검색 범위가 누락 metadata를 실제로 요구할 때만 `needs_clarification`을 반환한다.
+이미지가 없거나 선택한 검색 범위가 누락 metadata를 실제로 요구할 때만 `needs_clarification`을 반환한다. Extractor 내부에서는 `symbol`, `interval`, `date_range`를 추적하지만 공개 응답 필드는 다음 닫힌 집합만 사용한다.
 
 ```text
 missing_fields:
 - symbol
-- interval
-- date_range
+- timeframe
+- asset_class
+- instrument_type
+- product_form
+- image
 ```
+
+공개 응답은 내부 `interval`을 `timeframe`으로 매핑한다. Date range도 없고 query pattern을 복원할 이미지도 없으면 내부 `date_range`를 노출하지 않고 `image`를 사용한다.
 
 로컬 OCR의 종합 confidence는 symbol, interval, 시간 tick, date range를 합친 진단용 요약값으로 유지한다. 필드 채택은 독립적으로 판단한다. 직접 읽은 interval은 일치하는 OCR/visual 후보의 confidence를 사용한다. 날짜 범위 길이와 candle 수로 interval을 추론한 경우 기간 오차·시간 tick confidence로 계산한 적합도 confidence를 로컬 결과에 기록하며, adapter는 존재하지 않는 OCR interval 후보를 찾는 대신 이 명시적 confidence를 평가한다. 추정 date range는 여전히 충분히 신뢰할 수 있는 시간 tick이 최소 두 개 있어야 한다. 종합 점수가 낮으면 `low_metadata_confidence` warning을 추가하지만 자체 근거가 임계값을 넘은 다른 필드까지 폐기하지 않는다. hybrid mode는 여전히 누락된 필드만 OpenAI backend로 보낸다.
 
 `symbol + interval + date_range`가 모두 있고 원본 종목이 지원되는 가상화폐이면 DB OHLCV 조회 단계로 넘어간다. 메타데이터가 일부 누락됐거나 원본이 주식 등 외부 자산이어도 이미지 형상 추출에 성공하면 `query_source=image_extracted`로 검색을 계속한다. 외부 catalog의 nullable `exchange`, `market_type`은 Binance로 강제 변환하지 않고 미확정 상태로 유지하며, 심볼에서 지원되는 가상화폐 identity를 확인할 수 있을 때만 Binance fallback을 사용한다. 이미지가 없거나, 검색 범위가 `SAME_SYMBOL_ONLY`, `EXACT_TIMEFRAME`, `SAME_TIME_UNIT`처럼 누락 필드를 실제로 필요로 할 때만 `needs_clarification`을 반환한다.
 
-날짜 구간은 예외적으로 추정값을 허용한다. 이미지에서 봉 interval과 하나 이상의 x축 날짜 tick을 확인할 수 있고, 보이는 candle spacing/count로 좌우 구간을 합리적으로 복원할 수 있으면 `visible_start_time`, `visible_end_time`을 대략 추정한다. 이 경우 `date_range_is_inferred=true`와 `date_range_inference_reason`을 함께 반환한다.
+날짜 구간은 예외적으로 추정값을 허용한다. 로컬 보간에는 사용할 수 있는 x축 날짜 tick이 최소 두 개 필요하다. 날짜 parser는 label 전체를 해석한다. 연도가 잘린 `6-09-03 09:00`을 6월 9일로 바꾸거나, 잘못된 전체 날짜에서 유효한 일부만 떼어 해석하지 않는다. 유효한 tick이 두 개 미만이면 로컬 OCR은 날짜 범위를 미확정으로 두며, 두 개 이상이면 `visible_start_time`, `visible_end_time`을 추정하고 `date_range_is_inferred=true`와 `date_range_inference_reason`을 반환할 수 있다. 날짜 범위가 미확정이어도 이미지 형상 경로를 사용할 수 있으며 DB 조회 기간을 임의로 만들지 않는다.
 
 한국 모바일 주식 차트의 `일`/`주` 선택 탭은 각각 `1d`/`1w`로 해석한다. 날짜축의 `YY/MM/DD`, `MM/DD` 형식을 지원하고, 월 순서가 12월에서 1월로 바뀌는 지점에서 연도를 증가시킨다. 고점·저점 주석 날짜가 날짜축으로 섞이지 않도록 동일한 하단 행에 모인 tick만 사용한다.
 
@@ -119,7 +128,7 @@ ImageExtractionQuality
 - quality_score
 ```
 
-shape point를 만들지 못하면 전체 image fallback은 후보 검색 전에 중단하고 `needs_clarification`, `missing_fields=["image"]`, `image_candle_extraction_failed`, `이미지로부터 차트 특징을 추출하지 못했습니다. 이미지를 다시 첨부해 주세요.`를 반환한다. 보간 후 target point 수가 모두 채워졌더라도 직접 검출 coverage가 낮으면 낮은 품질로 판정한다. shape `quality_score`가 `0.35` 미만이면 전체 검색과 최근 tail patch에 사용하지 않는다. 이 저품질 경로는 같은 clarification 상태와 `low_image_quality`, `이미지 품질이 저조합니다. 다른 이미지를 선택해 주세요.`를 반환한다. 저품질 tail patch는 건너뛰고 사용 가능한 DB 원본은 그대로 유지한다.
+shape point를 만들지 못하면 전체 image fallback은 후보 검색 전에 중단하고 `needs_clarification`, `missing_fields=["image"]`, `image_candle_extraction_failed`를 반환한다. 보간 후 target point 수가 모두 채워졌더라도 직접 검출 coverage가 낮으면 낮은 품질로 판정한다. shape `quality_score`가 `0.35` 미만이면 전체 검색과 최근 tail patch에 사용하지 않는다. 이 저품질 경로는 같은 clarification 상태와 `low_image_quality`를 반환한다. 저품질 tail patch는 건너뛰고 사용 가능한 DB 원본은 그대로 유지한다. Optional warning message는 진단 정보일 뿐이며 클라이언트는 status, warning code, missing field를 기준으로 분기하고 문구를 현지화한다.
 
 가격 패널 검출은 candle 추출 전에 가격 panel 경계를 결정한다. 세로형 모바일 화면에서는 반복되는 긴 세로 grid line을 먼저 사용하고 colored foreground를 두 번째 초기 탐지 방식으로 사용하며, 둘 다 실패할 때만 `layout_fallback`으로 초기 후보를 만든다. 그 후보 안에서 정리된 candle 색상 mask의 행별 활성도를 검사해 위쪽 가격 근거와 아래쪽 거래량 근거 사이에 충분히 긴 비활성 간격이 있는지 찾는다. 간격을 찾으면 그 위치에서 경계를 자르고 `price_volume_split`으로 기록하며, 없으면 초기 경계를 유지한다. `chart_region_detected`는 근거 기반 탐지가 성공했을 때만 true이고, `chart_region_fallback_used`는 정제되지 않은 layout 추정을 별도로 기록한다. fallback도 직접 candle 근거가 동일한 품질 임계값을 통과하면 사용할 수 있다. 이 단계에서 거래량 panel을 분리해 거래량 막대가 가짜 저점 candle로 해석되는 것을 방지한다.
 

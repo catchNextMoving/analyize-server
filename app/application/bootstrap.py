@@ -37,6 +37,7 @@ from app.search_intent.resolution import (
 )
 from app.similarity_search.adapters.memory import InMemoryCandidateSearchRepository
 from app.similarity_search.adapters.postgres import PostgresCandidateSearchRepository
+from app.similarity_search.engine_registry import SearchEngineRuntime
 from app.similarity_search.execution import SearchExecutionService
 from app.similarity_search.ports import CandidateSearchRepository
 from app.similarity_search.ranking import RankingService
@@ -141,6 +142,7 @@ def build_analysis_service(
     *,
     market_data: MarketDataRepository | None = None,
     candidate_search: CandidateSearchRepository | None = None,
+    engine_runtimes: dict[str, SearchEngineRuntime] | None = None,
     market_symbol_repository: MarketSymbolRepository | None = None,
     ranking_service: RankingService | None = None,
     metadata_extractor: ChartMetadataExtractor | None = None,
@@ -167,6 +169,7 @@ def build_analysis_service(
     search_execution = SearchExecutionService(
         candidate_search=candidate_search,
         ranking_service=resolved_ranking_service,
+        engine_runtimes=engine_runtimes,
     )
 
     resolved_image_shape_extractor = image_shape_extractor or ImageShapeExtractor()

@@ -43,6 +43,17 @@ uv run --frozen python scripts\search_endpoint_smoke.py testImg\testImg1.jpg --r
 
 This smoke verifies that the pipeline starts with `query.symbol=GUAUSDT`, `query.interval=1d`, `query.range_start=2026-04-12T09:00:00+09:00`, and `query.range_end=2026-06-21T09:00:00+09:00` without an OpenAI call.
 
+### Recognition regression gate
+
+Run synthetic regressions in CI and the local image corpus when changing admission, panel detection, count estimation, or date parsing:
+
+```powershell
+.venv\Scripts\python.exe -m pytest -q -m "not integration and not local_regression"
+.venv\Scripts\python.exe -m pytest -q -m local_regression
+```
+
+`tests/test_sparse_chart_recognition.py` covers broad short bodies, large breakout candles, indicator crossings, dark/light and alternate-color themes, JPEG compression/downscaling, rectangles without centered wicks, insufficient candle evidence, clipped dates, and integrated/progressive preparation. An optional private fixture at `testImg/brusdt_daily.jpg` covers the reported BRUSDT daily screenshot through real local OCR and input-pattern creation with memory repositories. Keep this screenshot under ignored `testImg`; synthetic fixtures provide the CI coverage. Its original resolves a 16-candle sequence and a 12-point search window, while the clipped date remains unresolved. Successful local preparation is not evidence of production DB results or deployed E2E success.
+
 ## 2. OpenAI Metadata Smoke Test
 
 To test only OpenAI metadata extraction, set these values in `.env`.

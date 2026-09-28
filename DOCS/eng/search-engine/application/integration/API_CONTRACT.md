@@ -188,7 +188,9 @@ Source identity fields preserve resolved catalog values and may remain null for 
 
 If metadata required for a selected restriction cannot be identified, the server must not silently widen to an unrestricted search. It returns `needs_clarification` with `missing_fields`. For example, `SAME_SYMBOL_ONLY` without a symbol asks for `symbol`, `SAME_INSTRUMENT_TYPE` without an exact type asks for `instrument_type`, and `SAME_PRODUCT_FORM` without cash/derivative classification asks for `product_form`.
 
-Spring and frontend should treat these names and meanings as stable for MVP integration.
+Public `missing_fields` is a closed, language-neutral set: `symbol`, `timeframe`, `asset_class`, `instrument_type`, `product_form`, and `image`. Both integrated and progressive responses use `timeframe`; the legacy integrated value `interval` is no longer emitted. The metadata extractor may still track `interval` and `date_range` internally. When a request has neither a date range nor an image from which a query pattern can be reconstructed, the public clarification field is `image`, not the internal `date_range` name.
+
+Spring and frontend should treat these names and meanings as stable for MVP integration. `warnings[].message` is optional diagnostic context and is not a localization or branching contract. Clients must decide from `status`, `warnings[].code`, and `missing_fields` only.
 
 ## 4. Response Shape
 
@@ -471,7 +473,8 @@ Important handling rules:
 
 ```text
 needs_clarification + missing_fields
-  Ask the user or Spring-side context to supply symbol, interval, or date_range.
+  Branch on missing_chart_metadata and ask for the listed standard fields.
+  Never parse warnings[].message or expect interval/date_range in missing_fields.
 
 failed + metadata_extraction_failed
   Metadata extraction failed and did not leave enough structured metadata to continue.
@@ -504,7 +507,7 @@ These are HTTP 200 domain responses, not multipart-format or infrastructure HTTP
 
 | Condition | status | warnings[].code | Client action |
 | --- | --- | --- | --- |
-| Insufficient local candle evidence, including uniform, non-chart or ambiguous images | needs_clarification | image_replacement_required | Show “차트정보를 인식할 수 없습니다. 다른 이미지를 첨부해 주세요.” |
+| Insufficient local candle evidence, including uniform, non-chart or ambiguous images | needs_clarification | image_replacement_required | Localize a replacement-image request from the code |
 | Image bytes cannot be decoded | needs_clarification | image_candle_extraction_failed | Request a readable replacement image |
 | Local validation dependency/runtime failure | failed | image_validation_failed | Offer retry; do not label the user's image as invalid |
 | Candlesticks confirmed, but subsequent image feature extraction fails/is low quality | needs_clarification | image_candle_extraction_failed / low_image_quality | Explain that chart features could not be read; request a clearer image |
@@ -513,7 +516,7 @@ Image replacement responses contain `missing_fields=["image"]`; validation runti
 
 Detector evidence and limits are defined in [image admission policy](../../chart_interpretation/POLICY.md).
 
-Spring should preserve `status`, `missing_fields` and warning codes for the frontend and stop the progressive flow on a non-`ok` input-pattern response. The frontend should branch on codes, not parse message text, and must not offer/issue `/results` without a successful checkpoint.
+Spring should preserve `status`, `missing_fields` and warning codes for the frontend and stop the progressive flow on a non-`ok` input-pattern response. The frontend should branch on codes, localize its own user-facing copy, ignore optional diagnostic message text for control flow, and must not offer/issue `/results` without a successful checkpoint.
 
 ## Account-tier natural-language policy
 
@@ -526,5 +529,9 @@ Integrated responses and `/input-pattern` return input warnings. Spring persists
 ## Progressive tier errors
 
 HTTP 409 `ACCOUNT_TIER_MISMATCH` rejects changed tiers; HTTP 409 `ACCOUNT_TIER_CONTEXT_MISSING` requires a fresh input-pattern request. Redis failure/corruption returns HTTP 503 `IDEMPOTENCY_STORE_UNAVAILABLE`. See [checkpoint and retry policy](../POLICY.md).
+
+## Request-scoped search engines
+
+`search_pipeline_version` is a compatibility wire name whose value is an extensible lowercase engine id. The service preserves the id through `search_context.searchPipelineVersion` and requires the same id at the results stage. `develop` registers only `v1`; engine implementations are added explicitly through the runtime registry.
 
 [Korean counterpart](../../../../ko/search-engine/application/integration/API_CONTRACT_ko.md)

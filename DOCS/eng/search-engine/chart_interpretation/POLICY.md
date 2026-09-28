@@ -6,6 +6,10 @@
 
 The local structural detector checks repeated bodies with centered wicks, or dense narrow two-color candle evidence in a detected plot. All images without sufficient candle evidence use the same replacement response; there is no separate “not a chart” versus “uncertain” classification. Color themes, compression, overlays and extremely narrow candles can also require a replacement. Synthetic tests and the local chart corpus do not establish production-wide accuracy. OpenCV is required for image admission; processing is bounded by a 2400-pixel longest edge and a candidate limit. Validation elapsed time is recorded under `image_validation`.
 
+Zoomed color charts have an additional structural path in `sparse_candles.py`. It separates dominant body colors from nearby indicator colors, groups body fragments by shared horizontal bounds, and checks centered wick pixels without requiring a body to be taller than it is wide or deleting long vertical candles. Narrow, desaturated wick pixels are checked only next to an already detected body. Admission still requires at least eight distinct observed body/wick pairs on a consistent width/spacing lattice, covering at least half the inferred slots and a material horizontal and vertical span. A shape quality score or interpolated output alone never grants admission. Component and candidate limits bound this path as well.
+
+The same observed sequence supplies sparse-chart pixel/periodic candle counts and visible candle endpoints. Dense and monochrome paths retain their existing evidence rules. On portrait images, if a color-based crop loses short candles, the detector compares it with a wider layout candidate after price/volume separation. The wider candidate wins only with an independently confirmed sparse sequence and materially more directly observed candles. It retains `price_volume_split` when applicable, otherwise reports `sparse_candle_panel`.
+
 ## Chart Metadata Extraction
 
 Fields to extract from the image:
@@ -68,20 +72,25 @@ LocalChartMetadataExtractor
   - estimates the visible date range by linearly interpolating x-axis tick positions
 ```
 
-The server returns `needs_clarification` only when no image is usable or the selected search scope truly requires missing metadata.
+The server returns `needs_clarification` only when no image is usable or the selected search scope truly requires missing metadata. The extractor internally tracks `symbol`, `interval`, and `date_range`, but public response fields use the following closed set:
 
 ```text
 missing_fields:
 - symbol
-- interval
-- date_range
+- timeframe
+- asset_class
+- instrument_type
+- product_form
+- image
 ```
+
+Public responses map internal `interval` to `timeframe`. If there is no date range and no image from which to reconstruct the query pattern, they use `image` rather than exposing internal `date_range`.
 
 The aggregate local OCR confidence remains a diagnostic summary across symbol, interval, time ticks, and date range. Field acceptance is evaluated independently. A directly read interval uses the confidence of its matching OCR/visual candidate. When the interval is inferred from date-range duration and candle count, the local extraction records a fit confidence derived from duration error and time-tick confidence; the adapter evaluates that explicit confidence instead of looking for a nonexistent OCR interval candidate. An inferred date range still requires at least two sufficiently confident time ticks. A low aggregate score adds `low_metadata_confidence` but does not discard another field whose own evidence passes the threshold. Hybrid mode routes only the still-missing fields to the OpenAI backend. Local-only mode continues with accepted fields and independently usable image-shape evidence or asks the user for clarification.
 
 When `symbol + interval + date_range` are all present and the source instrument is a supported cryptocurrency, the pipeline proceeds to DB OHLCV lookup. If metadata is incomplete or the source is an external asset such as a stock, successful image-shape extraction continues with `query_source=image_extracted`. Nullable external-catalog `exchange` and `market_type` values remain unresolved rather than being coerced to Binance; Binance fallback is used only for a recognized cryptocurrency symbol identity. The server returns `needs_clarification` only when there is no usable image or when an explicit scope such as `SAME_SYMBOL_ONLY`, `EXACT_TIMEFRAME`, or `SAME_TIME_UNIT` truly requires the missing field.
 
-Date ranges are the one field where approximate inference is allowed. If the chart interval and at least one x-axis date tick are visible, and candle spacing/count makes the visible range reasonably recoverable, the extractor may estimate `visible_start_time` and `visible_end_time`. In that case it returns `date_range_is_inferred=true` and includes `date_range_inference_reason`.
+Date ranges are the one field where approximate inference is allowed. Local interpolation requires at least two usable x-axis date ticks. Date parsing consumes the complete label: a clipped year such as `6-09-03 09:00` must not be reinterpreted as June 9, and an invalid full date must not fall back to a valid substring. When fewer than two usable ticks remain, local OCR leaves the date range unresolved; otherwise it may estimate `visible_start_time` and `visible_end_time`, returning `date_range_is_inferred=true` and `date_range_inference_reason`. An unresolved date range can still use the image-shape path and does not invent a DB lookup period.
 
 For Korean mobile stock charts, selected `일` and `주` tabs map to `1d` and `1w`. The x-axis parser accepts `YY/MM/DD` and `MM/DD`, increments the year when the month order rolls from December to January, and selects the dominant bottom tick row so annotation dates on highs or lows are not mixed into the time axis.
 
@@ -119,7 +128,7 @@ ImageExtractionQuality
 - quality_score
 ```
 
-If shape points cannot be produced, full image fallback stops before candidate search and returns `needs_clarification`, `missing_fields=["image"]`, and `image_candle_extraction_failed` with `이미지로부터 차트 특징을 추출하지 못했습니다. 이미지를 다시 첨부해 주세요.` A fully populated target vector can still be low quality when direct detection coverage is poor and interpolation supplied most points. A shape `quality_score` below `0.35` is never used for a full search or a recent-tail patch. This low-quality case returns the same clarification state with `low_image_quality` and `이미지 품질이 저조합니다. 다른 이미지를 선택해 주세요.` A low-quality tail patch is skipped and the usable DB source remains unchanged.
+If shape points cannot be produced, full image fallback stops before candidate search and returns `needs_clarification`, `missing_fields=["image"]`, and `image_candle_extraction_failed`. A fully populated target vector can still be low quality when direct detection coverage is poor and interpolation supplied most points. A shape `quality_score` below `0.35` is never used for a full search or a recent-tail patch. This low-quality case returns the same clarification state with `low_image_quality`. A low-quality tail patch is skipped and the usable DB source remains unchanged. Optional warning messages are diagnostics only; clients localize and branch from the status, warning code, and missing field.
 
 Price-panel detection resolves the price-panel boundary before candle extraction. On portrait mobile screenshots it first uses repeated long vertical grid lines; colored foreground is the second initial detection method, and `layout_fallback` supplies an initial candidate only when both fail. Within that candidate, cleaned candle-color row activity is checked for a sustained inactive gap with price evidence above and volume evidence below. When found, the boundary is trimmed at the gap and reported as `price_volume_split`; otherwise the initial boundary is retained. `chart_region_detected` is true only for evidence-backed detection, while `chart_region_fallback_used` records an unrefined layout estimate separately. A fallback can still be usable when direct candle evidence passes the same quality threshold. Separating the volume panel at this stage prevents volume bars from becoming false low-price candles.
 

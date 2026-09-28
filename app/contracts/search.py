@@ -24,6 +24,7 @@ from app.shared.enums import (
     DistanceMetric,
     ExtractionMethod,
     InstrumentTypeScope,
+    MissingFieldCode,
     ProductForm,
     ProductFormScope,
     QuerySourceType,
@@ -46,6 +47,16 @@ class ContractModel(BaseModel):
 
 
 RequestId = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+SearchPipelineVersion = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True,
+        to_lower=True,
+        min_length=1,
+        max_length=80,
+        pattern=r"^[a-z0-9][a-z0-9._-]{0,79}$",
+    ),
+]
 
 
 def _aware_utc(value: datetime) -> datetime:
@@ -141,6 +152,7 @@ class EffectiveSearchOptionRequest(SearchOptionRequest):
 
 class AnalysisSearchRequest(ContractModel):
     request_id: RequestId
+    search_pipeline_version: SearchPipelineVersion = "v1"
     account_tier: AccountTier = AccountTier.FREE
     thread_id: str | None = None
     user_message_id: str | None = None
@@ -321,6 +333,11 @@ class SourceChart(ContractModel):
 
 
 class SearchContext(ContractModel):
+    search_pipeline_version: SearchPipelineVersion = Field(
+        default="v1",
+        serialization_alias="searchPipelineVersion",
+        validation_alias="searchPipelineVersion",
+    )
     request_id: RequestId
     symbol: str | None = None
     timeframe: str | None = None
@@ -512,11 +529,12 @@ class InputPatternResponse(ContractModel):
     effective_search_options: EffectiveSearchOptionRequest | None = None
     effective_search_options_hash: str | None = None
     warnings: list[WarningMessage] = Field(default_factory=list)
-    missing_fields: list[str] = Field(default_factory=list)
+    missing_fields: list[MissingFieldCode] = Field(default_factory=list)
 
 
 class SearchResultsRequest(ContractModel):
     request_id: RequestId
+    search_pipeline_version: SearchPipelineVersion = "v1"
     account_tier: AccountTier = AccountTier.FREE
     input_pattern: InputPattern
     search_context: SearchContext
@@ -528,7 +546,7 @@ class SearchResultsResponse(ContractModel):
     request_id: RequestId
     result_set: ResultSet | None = None
     warnings: list[WarningMessage] = Field(default_factory=list)
-    missing_fields: list[str] = Field(default_factory=list)
+    missing_fields: list[MissingFieldCode] = Field(default_factory=list)
 
 
 class AnalysisSearchResponse(ContractModel):
@@ -539,7 +557,7 @@ class AnalysisSearchResponse(ContractModel):
     query: QuerySummary | None = None
     search_options: EffectiveSearchOptionRequest | SearchOptionRequest | None = None
     warnings: list[WarningMessage] = Field(default_factory=list)
-    missing_fields: list[str] = Field(default_factory=list)
+    missing_fields: list[MissingFieldCode] = Field(default_factory=list)
     results: list[SearchResult] = Field(default_factory=list)
     input_pattern: InputPattern | None = None
     search_context: SearchContext | None = None

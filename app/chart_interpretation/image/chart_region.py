@@ -8,6 +8,7 @@ from app.chart_interpretation.image.candle_masks import (
     detect_candle_color_masks,
     remove_horizontal_overlay_lines,
 )
+from app.chart_interpretation.image.sparse_candles import detect_sparse_candle_sequence
 
 _MIN_PANEL_GAP_HEIGHT_RATIO = 0.03
 _PANEL_GAP_SEARCH_START_RATIO = 0.45
@@ -61,13 +62,41 @@ def detect_chart_region(
 
     color_region = _detect_colored_content_region(cv2, np, image, target_window_size)
     if color_region is not None:
-        return _refine_price_volume_split(
-            cv2,
-            np,
-            image,
-            color_region,
-            target_window_size,
+        color_region = _refine_price_volume_split(
+            cv2, np, image, color_region, target_window_size
         )
+        # Dense rows can remove the short candles of a zoomed chart from the
+        # color extent, leaving only its tall breakout. Recover the wider
+        # panel only when it contains an independently confirmed candle lattice.
+        if height / max(1, width) >= 1.4:
+            wider = _refine_price_volume_split(
+                cv2,
+                np,
+                image,
+                ChartRegionDetection(
+                    _fallback_chart_region(height, width), 0.55, "layout_fallback"
+                ),
+                target_window_size,
+            )
+            y0, y1, x0, x1 = wider.region.as_tuple()
+            sequence = detect_sparse_candle_sequence(cv2, np, image[y0:y1, x0:x1])
+            if sequence is not None:
+                cy0, cy1, cx0, cx1 = color_region.region.as_tuple()
+                selected = detect_sparse_candle_sequence(
+                    cv2, np, image[cy0:cy1, cx0:cx1]
+                )
+                if (
+                    selected is None
+                    or len(selected.centers) < len(sequence.centers) * 0.8
+                ):
+                    return ChartRegionDetection(
+                        wider.region,
+                        max(0.78, wider.confidence),
+                        wider.method
+                        if not wider.is_fallback
+                        else "sparse_candle_panel",
+                    )
+        return color_region
 
     fallback_region = ChartRegionDetection(
         region=_fallback_chart_region(height, width),

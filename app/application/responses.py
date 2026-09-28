@@ -1,5 +1,6 @@
 from datetime import datetime
 
+from app.application.clarification import with_missing_chart_metadata_warning
 from app.application.progressive.checkpoint import (
     SearchCheckpoint,
     effective_search_options,
@@ -28,6 +29,7 @@ from app.contracts.search import (
 )
 from app.query_pattern.models import PreparationFailure, PreparedQuery
 from app.shared.enums import (
+    MissingFieldCode,
     ResultSetStatus,
     SearchStatus,
     WarningCode,
@@ -51,18 +53,13 @@ class SearchResponseMapper:
         )
 
     def missing_results_scope(
-        self, request_id: str, missing_fields: list[str]
+        self, request_id: str, missing_fields: list[MissingFieldCode]
     ) -> SearchResultsResponse:
         return SearchResultsResponse(
             status=SearchStatus.NEEDS_CLARIFICATION,
             request_id=request_id,
             missing_fields=missing_fields,
-            warnings=[
-                WarningMessage(
-                    code=WarningCode.MISSING_CHART_METADATA,
-                    message="required search scope metadata is missing",
-                )
-            ],
+            warnings=with_missing_chart_metadata_warning(),
         )
 
     def integrated_response(

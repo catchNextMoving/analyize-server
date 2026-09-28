@@ -10,7 +10,7 @@
 
 FastAPI 프로세스마다 멱등 Lua 연산용 Redis 클라이언트·풀을 하나 생성하고 종료 시 닫는다. claim, complete, release는 이를 재사용한다.
 
-PostgreSQL 풀도 프로세스마다 repository와 readiness가 공유하며 application lifespan이 열고 닫는다.
+PostgreSQL 풀도 프로세스마다 repository와 readiness가 공유하며 application lifespan이 열고 닫는다. pool 대여 단계에서 연결 생존 여부를 확인한 뒤 코드에 전달한다. 검색 repository는 전체 읽기 작업을 `PostgresConnectionFactory.run_read` 경계로 명시하며, 재시도 가능한 연결 오류가 발생했을 때만 이 경계가 새 연결에서 최대 한 번 반복된다. 제네릭 `connect()` context manager는 호출자 블록을 임의로 재생하지 않는다. 따라서 검사와 실제 쿼리 사이의 경쟁 상황을 막으면서 쓰기나 영구 DB 오류에는 자동 재시도를 적용하지 않는다.
 
 OpenAI 제공자가 활성화되면 SDK 클라이언트와 HTTP 풀 하나를 메타데이터·의도 해석 호출이 공유하고 종료 시 닫는다. 예상한 timeout·API·구조화 응답 오류는 타입이 있는 실패와 명시된 로컬 fallback으로 변환한다. 프로그래밍 오류는 삼키지 않는다. 진단 로그에는 요청 ID·단계·시간·오류 타입을 남기고 자격 증명·원문 프롬프트·이미지 데이터는 남기지 않는다.
 

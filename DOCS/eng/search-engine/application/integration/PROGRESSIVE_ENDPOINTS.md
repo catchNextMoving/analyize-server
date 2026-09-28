@@ -236,14 +236,14 @@ When required metadata is missing, the server returns `needs_clarification`.
   "warnings": [
     {
       "code": "missing_chart_metadata",
-      "message": "required chart metadata is missing"
+      "message": null
     }
   ],
-  "missing_fields": ["symbol", "interval", "date_range"]
+  "missing_fields": ["symbol", "timeframe", "image"]
 }
 ```
 
-Spring may map this to the frontend `NEEDS_INPUT` state.
+Spring may map this to the frontend `NEEDS_INPUT` state. Public `missing_fields` is limited to `symbol`, `timeframe`, `asset_class`, `instrument_type`, `product_form`, and `image`; `interval` and `date_range` are internal/legacy names and are not emitted. `message` is optional diagnostic context, so localization and control flow use only `status`, warning code, and `missing_fields`.
 
 ## Listing identity
 

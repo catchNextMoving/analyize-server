@@ -112,10 +112,6 @@ def test_image_shape_extractor_does_not_guess_window_when_count_is_unknown(
 
     assert result.points == []
     assert result.warnings[0].code == "image_candle_extraction_failed"
-    assert (
-        result.warnings[0].message
-        == "이미지로부터 차트 특징을 추출하지 못했습니다. 이미지를 다시 첨부해 주세요."
-    )
 
 
 def test_image_shape_extractor_uses_daily_date_range_for_fixed_window_size() -> None:

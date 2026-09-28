@@ -50,7 +50,7 @@ JSON fields match Alloy: `@timestamp` (UTC ISO 8601), `level`, `service=search-e
 Default environments are `local`, `test`, `dev`, `staging` and `prod`; `MONITORING_ENVIRONMENT` can override them.
 `instance` resolves from `MONITORING_INSTANCE` → `HOSTNAME` → `unknown`; `deployment_slot` from `DEPLOYMENT_SLOT` → `unknown`.
 Central deployment matches these values to Prometheus target and Loki stream labels.
-Optional fields include `request_id`, `flow`, `stage`, `outcome`, `elapsed_ms`, `error_type`, `warning_codes`,
+Optional fields include `request_id`, `flow`, `stage`, `outcome`, `elapsed_ms`, `error_type`, `retry_attempt`, `operation`, `warning_codes`,
 `method`, `route`, `status`, `response_bytes`. Request IDs are included only when they match
 `[A-Za-z0-9_.:-]{1,128}`; this logging restriction does not change the request contract.
 Raw URLs/query strings, prompts, images, filenames, SQL/bind values, headers, credentials, exception messages and
@@ -88,6 +88,7 @@ The FastAPI version's effective route contexts preserve included-router prefixes
 | `search_stage_duration_seconds` | Histogram | seconds | `flow`, `stage`, `outcome` | Metadata, intent, query preparation, feature assembly, image shape, OCR engine-pool wait, engine initialization, inference-lock wait, OCR inference, candidate search, query candle load, reranking, OpenAI, Redis and PostgreSQL execution. `ok` means no exception escaped that boundary; inspect operation status/warnings for handled failures. |
 | `search_idempotency_events_total` | Counter | count | `stage`, `outcome` | `acquired`, `completed` (cached response reuse), `in_progress`, `key_reused`, `store_unavailable`, `completion_lost`. A claim decision and a later failure can both occur in one attempt. |
 | `search_progressive_errors_total` | Counter | count | `code` | Progressive HTTP error codes, including key validation and feature/context/options conflicts before execution. Unknown future codes collapse to `OTHER`. |
+| `search_postgres_connection_events_total` | Counter | count | `outcome`, `error_type`, `retry_attempt`, `operation` | Explicit read-boundary connection events: `retrying`, `succeeded_after_retry`, or final `failed`. Attempt is `0` or `1`; operation is one of the fixed repository operation names. Request ID remains in the correlated JSON event and is deliberately not a Prometheus label. |
 | `search_warnings_total` | Counter | count | `flow`, `code` | Each distinct domain warning once per actual response. |
 | `search_candidates_count` | Histogram | count | none | Candidate list size before reranking; empty is zero, raised candidate failures are excluded. |
 | `search_results_count` | Histogram | count | `flow` | Returned list size for actual `ok`/`not_found` result-producing operations, including nested progressive result sets. |
@@ -102,6 +103,7 @@ Durations use seconds with buckets through 120 seconds; response size/count metr
 histogram buckets for p95/p99; do not average instance percentiles or sum overlapping stage durations. OpenAI
 measurements include SDK internal retries rather than counting each SDK transport attempt. PostgreSQL execution
 includes setting the statement deadline and executing the query, not a separate pool-wait/row-consumption timer.
+Connection-event counters are separate from stage duration: a failed first execution and a successful retry produce both stage samples plus `retrying` and `succeeded_after_retry` connection events.
 Redis `eval` measures a command, while the exporter measures Redis server health. Outside a search flow, stage
 labels use `flow=other`. No image/model/data version values are added to metric labels.
 
@@ -130,6 +132,9 @@ The client may also expose creation timestamps as `_created`; these are Unix sec
 | Idempotency `stage` | `input-pattern`, `results`; other stage values collapse to `other` |
 | Idempotency `outcome` | `acquired`, `completed`, `in_progress`, `key_reused`, `store_unavailable`, `completion_lost` |
 | Progressive error `code` | `IDEMPOTENCY_KEY_REQUIRED`, `INVALID_IDEMPOTENCY_KEY`, `REQUEST_IN_PROGRESS`, `IDEMPOTENCY_KEY_REUSED`, `IDEMPOTENCY_STORE_UNAVAILABLE`, `FEATURE_VERSION_MISMATCH`, `CONTEXT_SCHEMA_VERSION_MISMATCH`, `SEARCH_OPTIONS_MISMATCH`, `OTHER` |
+| PostgreSQL connection `outcome` | `retrying`, `succeeded_after_retry`, `failed` |
+| PostgreSQL `retry_attempt` | `0`, `1` |
+| PostgreSQL `operation` | `market_symbol_find_by_symbol`, `market_symbol_find_by_base_asset`, `market_data_get_candles`, `candidate_search` |
 | Warning `code` | Values of the existing [WarningCode contract](../../../../../app/shared/enums.py); no free-form warning message |
 
 Finite duration buckets: `0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 20, 30, 60, 120` seconds.

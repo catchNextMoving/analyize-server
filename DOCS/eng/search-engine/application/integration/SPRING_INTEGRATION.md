@@ -83,7 +83,7 @@ Detailed contracts:
 
 ## Image replacement outcome
 
-`needs_clarification` with `image_replacement_required` and `missing_fields=["image"]` means the image could not be recognized. Forward the reattachment message; do not persist a successful checkpoint or call `/results`. Spring owns any request/message status persistence. The search server stores the rejection response in its dedicated idempotency Redis, not as a successful search result.
+`needs_clarification` with `image_replacement_required` and `missing_fields=["image"]` means the image could not be recognized. Localize the reattachment notice from those codes; do not parse or forward `warnings[].message` as required user copy. Do not persist a successful checkpoint or call `/results`. Spring owns any request/message status persistence. The search server stores the rejection response in its dedicated idempotency Redis, not as a successful search result.
 
 An identical technical retry reuses that response. A replacement image is a new logical request: use a new `request_id` and its corresponding stage key. Reusing the old key with changed image bytes returns `IDEMPOTENCY_KEY_REUSED`. Redis execution version `account-policy-v1` isolates responses produced before the current image-admission and local-intent warning policy; existing keys expire normally. Deployments should drain in-flight requests when switching execution versions, since different versions do not share execution ownership.
 
