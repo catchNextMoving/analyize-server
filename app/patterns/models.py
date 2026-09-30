@@ -29,6 +29,8 @@ class CandleFeaturePoint:
     upper_wick_ratio: float
     lower_wick_ratio: float
     volume_ratio: float | None = None
+    # Optional image-space display geometry; never part of the search vector.
+    display_price_level: float | None = None
 
     def __post_init__(self) -> None:
         for field_name in (
@@ -40,6 +42,8 @@ class CandleFeaturePoint:
             require_finite(getattr(self, field_name), field_name)
         if self.volume_ratio is not None:
             require_finite(self.volume_ratio, "volume_ratio")
+        if self.display_price_level is not None:
+            require_finite(self.display_price_level, "display_price_level")
 
 
 @dataclass(frozen=True)

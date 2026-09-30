@@ -11,6 +11,10 @@ from app.chart_interpretation.image.candle_masks import (
     clean_monochrome_component_mask,
     remove_floating_ui_components,
 )
+from app.chart_interpretation.image.candle_sequence import (
+    CandleSequence,
+    detect_candle_sequence,
+)
 from app.chart_interpretation.image.chart_region import (
     ChartRegionDetection,
     detect_chart_region,
@@ -50,6 +54,26 @@ class ImageCandlePreprocessing:
         self._color_detections: dict[bool, ColorCandleDetection | None] = {}
         self._sparse_sequence: SparseCandleSequence | None = None
         self._sparse_sequence_checked = False
+        self._candle_sequence: CandleSequence | None = None
+        self._candle_sequence_checked = False
+
+    def candle_sequence(self) -> CandleSequence | None:
+        if not self._candle_sequence_checked:
+            self._candle_sequence_checked = True
+            region = self.region_detection().region
+            bounds = _legacy_visible_candle_x_range(
+                self.cv2, self.np, self.image, preprocessing=self
+            )
+            if bounds is not None:
+                self._candle_sequence = detect_candle_sequence(
+                    self.cv2,
+                    self.np,
+                    self.image[
+                        region.y_start : region.y_end, region.x_start : region.x_end
+                    ],
+                    (bounds[0] - region.x_start, bounds[1] - region.x_start),
+                )
+        return self._candle_sequence
 
     def sparse_sequence(self) -> SparseCandleSequence | None:
         if not self._sparse_sequence_checked:
@@ -106,6 +130,8 @@ def estimate_candle_count(
     preprocessing: ImageCandlePreprocessing | None = None,
 ) -> int | None:
     shared = _preprocessing(cv2, np, image, preprocessing)
+    if (sequence := shared.candle_sequence()) is not None:
+        return sequence.count
     if (sequence := shared.sparse_sequence()) is not None:
         return sequence.count
     return select_largest_candle_count_estimate(
@@ -136,6 +162,8 @@ def estimate_periodic_candle_count(
     if expected_count is None and pixel_count_estimate is None:
         return None
     shared = _preprocessing(cv2, np, image, preprocessing)
+    if (sequence := shared.candle_sequence()) is not None:
+        return sequence.count
     if (sequence := shared.sparse_sequence()) is not None:
         return sequence.count
     region_detection = shared.region_detection()
@@ -508,6 +536,22 @@ def _estimate_x_profile_candle_count(
 
 
 def estimate_visible_candle_x_range(
+    cv2,
+    np,
+    image,
+    *,
+    preprocessing: ImageCandlePreprocessing | None = None,
+) -> tuple[float, float] | None:
+    shared = _preprocessing(cv2, np, image, preprocessing)
+    if (sequence := shared.candle_sequence()) is not None:
+        offset = shared.region_detection().region.x_start
+        return offset + sequence.x_start, offset + sequence.x_start + (
+            sequence.count - 1
+        ) * sequence.pitch
+    return _legacy_visible_candle_x_range(cv2, np, image, preprocessing=shared)
+
+
+def _legacy_visible_candle_x_range(
     cv2,
     np,
     image,

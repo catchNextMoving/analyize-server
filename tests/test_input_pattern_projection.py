@@ -61,7 +61,7 @@ def test_db_projection_chooses_strongest_wick_when_source_candles_share_bin() ->
     assert display_levels[1] == 0.0
 
 
-def test_hybrid_projection_applies_ratio_wicks_only_to_image_tail() -> None:
+def test_hybrid_projection_does_not_invent_wick_prices_in_image_tail() -> None:
     candles = [
         _candle(
             index,
@@ -85,7 +85,7 @@ def test_hybrid_projection_applies_ratio_wicks_only_to_image_tail() -> None:
     )
 
     assert display_levels[5] == 1.0
-    assert display_levels[1] == pytest.approx(0.205)
+    assert display_levels[1] == pytest.approx(0.25)
     assert 0.0 not in display_levels[1:]
 
 
@@ -148,48 +148,28 @@ def test_db_input_pattern_uses_absolute_wick_size_for_display() -> None:
     assert abs(display_levels[3] - display_levels[2]) < 0.1
 
 
-def test_input_pattern_projection_preserves_unique_major_upper_wick() -> None:
-    feature_vector: list[float] = []
-    for index in range(48):
-        feature_vector.extend([index / 47, 0.1, 0.1, 0.1])
-    feature_vector[(24 * 4) + 1] = 0.02
-    feature_vector[(24 * 4) + 2] = 0.8
-
-    display_levels = project_feature_input_pattern(tuple(feature_vector))
-
-    assert display_levels[24] == 1.0
-    assert (
-        max(value for index, value in enumerate(display_levels) if index != 24) <= 0.82
-    )
-    assert display_levels[-1] == 0.82
+@pytest.mark.parametrize("wick_channel", [2, 3])
+def test_ratio_only_wick_does_not_change_price_geometry(wick_channel) -> None:
+    prices = [i / 47 for i in range(48)]
+    vector = [value for price in prices for value in (price, 0.1, 0.1, 0.1)]
+    for index in (0, 8, 24, 25, 40, 47):
+        vector[index * 4 + wick_channel] = 0.98
+    assert project_feature_input_pattern(vector) == prices
 
 
-def test_input_pattern_projection_deduplicates_adjacent_major_wick_bins() -> None:
-    feature_vector: list[float] = []
-    for index in range(48):
-        feature_vector.extend([index / 47, 0.1, 0.1, 0.1])
-    feature_vector[(24 * 4) + 2] = 0.8
-    feature_vector[(25 * 4) + 2] = 0.78
-    feature_vector[(8 * 4) + 2] = 0.66
-
-    display_levels = project_feature_input_pattern(tuple(feature_vector))
-
-    assert display_levels[24] == 1.0
-    assert display_levels[25] <= 0.82
-    assert display_levels[8] < 1.0
-
-
-def test_input_pattern_projection_does_not_promote_low_price_wick_as_global_high() -> (
+def test_measured_wick_keeps_its_actual_height_without_becoming_global_extreme() -> (
     None
 ):
-    feature_vector: list[float] = []
-    for index in range(48):
-        feature_vector.extend([index / 47, 0.1, 0.1, 0.1])
-    feature_vector[(8 * 4) + 2] = 0.80
-    feature_vector[(40 * 4) + 2] = 0.78
+    from app.patterns.models import CandleFeaturePoint
 
-    display_levels = project_feature_input_pattern(tuple(feature_vector))
-
-    assert display_levels[8] < 1.0
-    assert display_levels[40] == 1.0
-    assert [index for index, value in enumerate(display_levels) if value == 1.0] == [40]
+    prices = [i / 11 for i in range(12)]
+    vector = [value for price in prices for value in (price, 0.1, 0.8, 0.1)]
+    measured = list(prices)
+    measured[3] += 0.12
+    points = [
+        CandleFeaturePoint(price, 0.1, 0.8, 0.1, display_price_level=display)
+        for price, display in zip(prices, measured, strict=True)
+    ]
+    assert project_feature_input_pattern(vector, image_points=points) == measured
+    assert measured[3] < measured[-1]
+    assert vector[3 * 4] == prices[3]

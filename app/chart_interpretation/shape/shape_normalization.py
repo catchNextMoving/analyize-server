@@ -1,8 +1,6 @@
 from app.patterns.models import CandleFeaturePoint
 from app.shared.numeric import clamp
 
-_IMAGE_PRICE_CURVE_EXPONENT = 0.58
-
 
 def fill_missing_feature_points(
     points: list[CandleFeaturePoint | None],
@@ -74,7 +72,7 @@ def normalize_feature_price_levels(
             (point.price_level - min_price) / (max_price - min_price)
             for point in points
         ]
-    curved_prices = [image_price_level(price) for price in normalized_prices]
+    bounded_prices = [image_price_level(price) for price in normalized_prices]
     return [
         CandleFeaturePoint(
             price_level=float(normalized_price),
@@ -83,12 +81,12 @@ def normalize_feature_price_levels(
             lower_wick_ratio=point.lower_wick_ratio,
             volume_ratio=point.volume_ratio,
         )
-        for point, normalized_price in zip(points, curved_prices, strict=True)
+        for point, normalized_price in zip(points, bounded_prices, strict=True)
     ]
 
 
 def image_price_level(price_level: float) -> float:
-    return clamp(price_level, 0.0, 1.0) ** _IMAGE_PRICE_CURVE_EXPONENT
+    return clamp(price_level, 0.0, 1.0)
 
 
 def _interpolate_feature_point(

@@ -9,10 +9,16 @@ from app.chart_interpretation.image.candle_masks import (
     dominant_close_y,
     infer_color_polarities,
 )
+from app.chart_interpretation.image.candle_sequence import (
+    CandleSequence,
+    attached_stem_bounds,
+)
+from app.chart_interpretation.image.chart_region import ChartRegionDetection
 from app.chart_interpretation.shape.shape_normalization import (
     image_price_level,
     normalize_feature_price_levels,
 )
+from app.patterns.encoding import resample_series
 from app.patterns.models import CandleFeaturePoint
 from app.shared.numeric import clamp
 
@@ -72,6 +78,92 @@ class ShapePointExtraction:
     region_confidence: float = 0.0
     region_method: str | None = None
     region_fallback_used: bool = False
+
+
+def extract_sequence_points(
+    sequence: CandleSequence,
+    region_detection: ChartRegionDetection,
+    target_window_size: int,
+) -> ShapePointExtraction:
+    height = max(1, region_detection.region.height - 1)
+    points = []
+    display = []
+    for candle in sequence.candles:
+        if candle is None:
+            points.append(None)
+            display.append(None)
+            continue
+        span = max(1, candle.low - candle.high)
+        body = (candle.body_bottom - candle.body_top) / span
+        upper = (candle.body_top - candle.high) / span
+        lower = (candle.low - candle.body_bottom) / span
+        points.append(
+            ImageShapePoint(
+                1 - candle.close / height,
+                body if candle.bullish else -body,
+                upper,
+                lower,
+                span / height,
+            )
+        )
+        # A wick is displayed only at its measured price, never at an invented extreme.
+        upper_size = candle.body_top - candle.high
+        lower_size = candle.low - candle.body_bottom
+        y = candle.close
+        if max(upper_size, lower_size) / height >= 0.05:
+            y = candle.high if upper_size >= lower_size else candle.low
+        display.append(1 - y / height)
+    filled = _fill_missing_shape_points(points)
+    observed = [i for i, value in enumerate(display) if value is not None]
+    # Use the same interpolation locations for price and measured display levels.
+    display_points = [
+        None if value is None else ImageShapePoint(value, 0, 0, 0) for value in display
+    ]
+    display_levels = resample_series(
+        [p.price_level for p in _fill_missing_shape_points(display_points)],
+        target_window_size,
+    )
+    columns = [
+        resample_series([getattr(p, attr) for p in filled], target_window_size)
+        for attr in (
+            "price_level",
+            "signed_body_ratio",
+            "upper_wick_ratio",
+            "lower_wick_ratio",
+        )
+    ]
+    close_min, close_max = min(columns[0]), max(columns[0])
+    display_min, display_max = min(display_levels), max(display_levels)
+    result = [
+        CandleFeaturePoint(
+            price_level=(columns[0][i] - close_min) / (close_max - close_min)
+            if close_max > close_min
+            else 0.5,
+            signed_body_ratio=columns[1][i],
+            upper_wick_ratio=columns[2][i],
+            lower_wick_ratio=columns[3][i],
+            display_price_level=(display_levels[i] - display_min)
+            / (display_max - display_min)
+            if display_max > display_min
+            else 0.5,
+        )
+        for i in range(target_window_size)
+    ]
+    coverage = len(observed) / sequence.count
+    return ShapePointExtraction(
+        points=result,
+        direct_detection_count=round(coverage * target_window_size),
+        evidence_count=len(observed),
+        wick_detection_count=sum(
+            1
+            for p in points
+            if p is not None
+            and (p.upper_wick_ratio > 0.02 or p.lower_wick_ratio > 0.02)
+        ),
+        region_confidence=region_detection.confidence,
+        region_method=region_detection.method,
+        region_fallback_used=region_detection.is_fallback,
+    )
 
 
 def extract_binned_candle_points(
@@ -148,9 +240,13 @@ def extract_binned_candle_points(
         if len(body_ys) < 2:
             body_ys = ys
 
-        wick_top = int(np.min(ys))
-        wick_bottom = int(np.max(ys))
         body_top, body_bottom = dominant_body_bounds(np, dominant_mask, body_ys)
+        center_column = min(
+            dominant_mask.shape[1] - 1, max(0, (left + right) // 2 - body_left)
+        )
+        wick_top, wick_bottom = attached_stem_bounds(
+            dominant_mask[:, center_column] > 0, body_top, body_bottom
+        )
         total_range = max(1, wick_bottom - wick_top)
         raw_points.append(
             RawDetectedCandlePoint(
