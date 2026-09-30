@@ -47,7 +47,9 @@ lower_wick_ratio
 
 `chart-window-v1`은 정규화한 log close, 방향 있는 몸통 비율, 윗꼬리 비율, 아랫꼬리 비율을 캔들마다 순서대로 배치한다. 차원은 `window_size * 4`다. 가장 가까운 지원 크기를 선택하며 거리가 같으면 작은 크기를 선택한다. 가격은 min-max 정규화하고 각 채널을 목표 길이로 재표본화한다. 거래량은 임베딩에 포함하지 않는다.
 
-high-low가 양수일 때:
+이미지 source의 가격 채널은 정확한 숫자 가격을 모를 수 있으므로 세로 좌표를 선형 정규화한다. 내부 image point의 선택적 `display_price_level`은 실측 표시 좌표 전용이며 embedding과 외부 checkpoint에는 포함하지 않는다. 4채널 차원과 `chart-window-v1` 직렬화는 유지한다.
+
+DB OHLCV의 high-low가 양수일 때:
 
 ```text
 price_level = log(close)

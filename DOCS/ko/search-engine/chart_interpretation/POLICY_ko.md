@@ -132,12 +132,16 @@ shape point를 만들지 못하면 전체 image fallback은 후보 검색 전에
 
 가격 패널 검출은 candle 추출 전에 가격 panel 경계를 결정한다. 세로형 모바일 화면에서는 반복되는 긴 세로 grid line을 먼저 사용하고 colored foreground를 두 번째 초기 탐지 방식으로 사용하며, 둘 다 실패할 때만 `layout_fallback`으로 초기 후보를 만든다. 그 후보 안에서 정리된 candle 색상 mask의 행별 활성도를 검사해 위쪽 가격 근거와 아래쪽 거래량 근거 사이에 충분히 긴 비활성 간격이 있는지 찾는다. 간격을 찾으면 그 위치에서 경계를 자르고 `price_volume_split`으로 기록하며, 없으면 초기 경계를 유지한다. `chart_region_detected`는 근거 기반 탐지가 성공했을 때만 true이고, `chart_region_fallback_used`는 정제되지 않은 layout 추정을 별도로 기록한다. fallback도 직접 candle 근거가 동일한 품질 임계값을 통과하면 사용할 수 있다. 이 단계에서 거래량 panel을 분리해 거래량 막대가 가짜 저점 candle로 해석되는 것을 방지한다.
 
-이미지 형상 추출은 검출된 가격 panel 안에서 candle 색상 mask를 target window bin으로 나눠 normalized 구조 point를 만든다. chart 상단 지표 범례 band, 가로 overlay, 우측 가격축을 제거한다. 몸통 행은 candle의 최대 행 밀도에 가까운 폭을 가져야 하므로 길고 더 얇은 꼬리가 몸통에 흡수되지 않으며, 정규화한 wick ratio가 검색 특징으로 유지된다. 가격/거래량 분리형 모바일 차트에서 chart 높이 기준으로 큰 vertical 후보가 있으면 길고 가는 overlay 색상보다 굵은 몸통 근거가 있는 candle 색상을 선택한다. 큰 vertical candle은 target bin 평균으로 희석하지 않고 그대로 보존한다. 144 point 출력에서도 전체 높이의 가는 선과 인접 몸통을 구분할 수 있도록 몸통 판별 범위를 추정 candle slot의 충분한 폭으로 유지한다. 같은 윗꼬리 또는 아랫꼬리를 바로 옆 sample이 전체 몸통으로 중복 해석하면 방향별 판정을 대칭적으로 적용해 중복 몸통을 제거하고 인접 sample의 지배적인 꼬리 근거를 유지한다. monochrome fallback에서는 같은 x 위치에 세로로 반복되는 고밀도 사각형 UI를 floating control로 판단해 제외한다. 빈 bin은 주변 feature point로 보간하되, 품질 점수는 최종 point 수가 아니라 직접 검출된 bin 비율, wick 증거 비율, chart region confidence, 출력 coverage를 함께 사용한다. contour 기반 candle 분리는 보조 fallback으로 유지한다.
+이미지 형상 추출은 검출된 가격 panel에서 같은 색의 몸통 직사각형이 반복되는지 먼저 찾는다. 재표본화 전에 몸통 중심으로 규칙적인 candle 간격을 결정하며 몸통 폭만으로 candle 수를 정하지 않는다. red/green 및 red/blue palette를 지원하며 slot별 후보 수를 제한하고 관측한 candle 범위 사이의 연속성을 이용해 떨어진 글자와 overlay를 제외한다. 꼬리는 해당 몸통 중심에 붙은 같은 색의 stem이어야 하며 중간 빈 pixel은 한 개까지만 허용한다. 몸통은 항상 실측 high/low 안에 있어야 한다. 후보 선택은 관측한 가격 변동을 평활화하지 않는다.
+
+이 경로에는 최소 8개 관측 slot과 55% coverage가 필요하다. 연속 누락이 3개 slot 또는 전체의 12% 중 큰 값보다 길면 구조 기반 경로를 사용하지 않는다. 허용된 누락 slot은 보간하지만 직접 검출 및 꼬리 근거에는 관측한 slot만 집계한다. 같은 전처리 cache에서 candle 수와 형상을 함께 결정한다. palette, 간격, coverage가 불충분하면 기존 binned color와 contour/monochrome fallback을 사용한다. binned color 경로도 선택한 몸통에 연결된 stem만 꼬리로 인정한다. monochrome floating control 제외 정책은 유지한다.
+
+이미지 가격은 선형 min-max 정규화로 상대적인 세로 거리를 보존하며 지수 곡선으로 형상을 변형하지 않는다. 실측 꼬리 표시 좌표는 4개 검색 채널과 별도로 보관한다. 매우 가는 candle에서 몸통과 꼬리의 폭이 구별되지 않으면 내부 경계를 확정할 수 없으므로, 큰 꼬리 비율을 임의로 만드는 대신 관측한 끝점을 유지한다. 품질 점수는 coverage와 검출 근거를 합친 휴리스틱이며 OHLC 복원 정확도의 확률이 아니다. OCR 신뢰도와도 별개다. JPEG 압축, 겹친 지표, 구별되지 않는 pixel은 여전히 복원을 제한한다. 상위 서버의 원본 바이트 보존은 추가 손실을 막지만 이미 없는 원본 정보를 복원하지는 못한다.
 
 최초 요청은 `search_options.window_size`를 받지 않는다. image fallback은 항상 다음 차트 근거에서 candle 수를 먼저 결정한 뒤 내부 fixed-window 크기를 선택한다.
 
 1. 차트 우측 상단의 독립된 candle-count 숫자 badge OCR. 작고 정사각형에 가까운 가격축 또는 현재 candle 표시는 제외한다
-2. 가격 panel의 세로 경계 에너지에서 얻은 x축 반복 주기
+2. 관측한 몸통 중심의 규칙적인 간격. 없으면 가격 panel의 세로 경계 에너지에서 얻은 x축 반복 주기
 3. interval과 date range에서 계산한 calendar 또는 평일 candle 수
 4. 색상·monochrome 연결요소 기반 pixel 후보 수
 

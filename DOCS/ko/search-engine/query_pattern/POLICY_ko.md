@@ -73,7 +73,7 @@ DB candle이 아예 없음
 
 접합 과정에서는 DB에서 만든 모든 feature point를 변경하지 않고 그대로 유지한다. 누락 tail이 `N`개면 이미지 추출 결과에는 누락 구간 직전 point 1개와 누락된 `N`개 point가 있어야 한다. 직전 image point를 마지막 DB point에 맞춘 뒤, image 가격 범위를 DB 가격 범위로 scale하여 각 누락 image point가 직전 point에서 움직인 가격 차이를 보존한다. DB 뒤에는 누락된 `N`개 point만 추가한다. 따라서 DB 구간은 authoritative data로 그대로 남고 첫 누락 구간의 상승·하락과 이후 image tail 움직임도 유지된다. 두 가격 범위 중 하나가 flat이면 추가 point의 가격은 마지막 DB 가격에 고정하되 추출된 body, wick, volume ratio는 보존한다.
 
-확정한 projection은 prepared query에 저장한다. 순수 DB와 hybrid의 DB 구간은 실제 OHLC의 절대 꼬리 확장을 사용한다. 보이는 몸통 가격 범위가 평평하면 전부 `0.5`인 선을 반환하지 않고 전체 OHLC high/low 범위를 정규화 span으로 사용한다. 비율만으로 꼬리를 승격하는 정책은 hybrid의 image tail 또는 전체 image fallback에만 적용한다. `extractionConfidence`도 이 단계에서 확정한다. 순수 DB는 `1.0`, hybrid는 DB candle 수와 image tail 품질의 가중값, image fallback은 image shape 품질을 사용한다.
+확정한 projection은 prepared query에 저장한다. 순수 DB와 hybrid의 DB 구간은 실제 OHLC의 절대 꼬리 확장을 사용한다. 보이는 몸통 가격 범위가 평평하면 전부 `0.5`인 선을 반환하지 않고 전체 OHLC high/low 범위를 정규화 span으로 사용한다. 이미지 꼬리 비율만으로 전역 최고·최저점을 만들지 않는다. 전체 image fallback은 측정한 이미지 좌표의 표시값이 있으면 사용하고, 없으면 종가 채널을 사용한다. hybrid image tail은 접합한 종가를 유지한다. `extractionConfidence`도 이 단계에서 확정한다. 순수 DB는 `1.0`, hybrid는 DB candle 수와 image tail 품질의 가중값, image fallback은 image shape 품질을 사용한다.
 
 이 보강은 거래소 API 즉시 호출로 처리하지 않는다. 요청량이 커지면 외부 API rate limit과 비용 문제가 커지기 때문이다. 거래소 API 기반 backfill은 별도 배치/수집 계층에서 다루고, 검색엔진 요청 경로에서는 이미지 기반 꼬리 보강을 우선한다.
 
@@ -82,6 +82,6 @@ DB candle이 아예 없음
 
 ## 표시용 패턴 투영
 
-`input_pattern.points`는 검색과 동일한 query source에서 만든 프론트 표시용 데이터다. 순수 DB source는 authoritative OHLCV의 log close를 resample하고, 꼬리의 절대 log-price 확장이 보이는 몸통 가격 범위에서 충분히 클 때만 표시 선에 포함한다. 몸통 가격 범위가 0이면 실제 꼬리가 모두 `0.5`로 사라지지 않도록 전체 OHLC high/low 범위를 정규화 span으로 사용한다. 여러 원본 candle이 같은 표시 bin으로 축소되면 순회 순서가 아니라 정규화한 절대 확장이 가장 큰 꼬리를 선택한다. Hybrid source는 DB가 담당하는 앞 구간에는 이 authoritative 정책을 적용하고 이미지에서 보강한 tail 구간에만 비율 기반 꼬리 승격을 허용한다. 이미지 fallback source는 4채널 candle feature를 투영한다. 비율 기반 image point에서는 지배적인 윗꼬리나 아랫꼬리가 있으면 위쪽 또는 아래쪽 여백을 확보하고 그 극값을 `1.0` 또는 `0.0`으로 포함한다. 약한 비율 후보는 승격하지 않고 같은 실제 꼬리가 인접 bin에 걸쳐 검출되면 가장 강한 bin 하나로 합친다.
+`input_pattern.points`는 검색과 동일한 query source에서 만든 프론트 표시용 데이터다. 순수 DB source는 authoritative OHLCV의 log close를 resample하고, 꼬리의 절대 log-price 확장이 보이는 몸통 가격 범위에서 충분히 클 때만 표시 선에 포함한다. 몸통 가격 범위가 0이면 실제 꼬리가 모두 `0.5`로 사라지지 않도록 전체 OHLC high/low 범위를 정규화 span으로 사용한다. 여러 원본 candle이 같은 표시 bin으로 축소되면 순회 순서가 아니라 정규화한 절대 확장이 가장 큰 꼬리를 선택한다. Hybrid source는 DB가 담당하는 앞 구간에 authoritative 정책을 적용하고 image tail은 접합한 종가를 유지한다. 전체 image fallback에서 규칙적인 candle sequence가 제공하는 실측 표시값은 4개 검색 채널과 별도로 전달한다. 꼬리 확장이 검출한 panel 높이의 5% 이상일 때만 실제 y 좌표를 표시값으로 사용한다. 표시값은 선형 재표본화와 min-max 정규화만 수행하며 임의의 위·아래 여백이나 극값을 만들지 않는다. 실측 표시 좌표가 없는 전략은 종가 채널을 그대로 표시한다. 꼬리 비율이 크다는 사실만으로 꼬리의 가격 위치를 결정할 수 없다. 표시 전용 값은 검색 vector에 들어가지 않으며 checkpoint schema도 바꾸지 않는다.
 
 [영문 문서](../../../eng/search-engine/query_pattern/POLICY.md)

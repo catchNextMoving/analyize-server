@@ -165,7 +165,9 @@ def _display_price_levels(
             feature_vector=feature_vector,
             detected_candle_count=source.detected_candle_count,
         )
-    return project_feature_input_pattern(feature_vector)
+    return project_feature_input_pattern(
+        feature_vector, image_points=source.image_points
+    )
 
 
 def _warning(code: WarningCode, message: str | None = None) -> WarningMessage:

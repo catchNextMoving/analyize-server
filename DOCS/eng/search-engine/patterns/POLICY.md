@@ -47,7 +47,9 @@ Supported window sizes:
 
 `chart-window-v1` uses four interleaved channels per candle: normalized log-close, signed body ratio, upper-wick ratio and lower-wick ratio. Dimension is `window_size * 4`. The closest supported size is selected; an equal-distance tie selects the smaller size. Price uses min-max normalization and each channel is resampled to the target length. Volume is excluded from the embedding.
 
-For a positive high-low range:
+For image sources, the price channel uses linearly normalized vertical position because exact numeric prices may be unavailable. Optional `display_price_level` on internal image points carries measured display geometry only; it is excluded from the embedding and external checkpoint. The four-channel dimension and `chart-window-v1` serialization remain unchanged.
+
+For a positive high-low range in DB OHLCV:
 
 ```text
 price_level = log(close)
