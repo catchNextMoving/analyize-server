@@ -26,6 +26,7 @@ from app.chart_interpretation.shape.shape_quality import (
 from app.chart_interpretation.shape.shape_sampling import (
     ShapePointExtraction,
     extract_binned_candle_points,
+    extract_sequence_points,
     with_normalized_feature_points,
 )
 from app.contracts.search import WarningMessage
@@ -130,6 +131,7 @@ class ImageShapeExtractor:
             np,
             image,
             selected_window_size,
+            preprocessing=preprocessing,
         )
         quality = _extraction_quality(
             extraction,
@@ -169,7 +171,16 @@ def _extract_with_fallbacks(
     np,
     image,
     target_window_size: int,
+    *,
+    preprocessing: ImageCandlePreprocessing | None = None,
 ) -> ShapePointExtraction:
+    if (
+        preprocessing is not None
+        and (sequence := preprocessing.candle_sequence()) is not None
+    ):
+        return extract_sequence_points(
+            sequence, preprocessing.region_detection(), target_window_size
+        )
     extraction = extract_binned_candle_points(
         cv2,
         np,

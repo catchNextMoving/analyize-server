@@ -535,3 +535,9 @@ HTTP 409 `ACCOUNT_TIER_MISMATCH` rejects changed tiers; HTTP 409 `ACCOUNT_TIER_C
 `search_pipeline_version` is a compatibility wire name whose value is an extensible lowercase engine id. The service preserves the id through `search_context.searchPipelineVersion` and requires the same id at the results stage. `develop` registers only `v1`; engine implementations are added explicitly through the runtime registry.
 
 [Korean counterpart](../../../../ko/search-engine/application/integration/API_CONTRACT_ko.md)
+
+### Candidate failure diagnostics and pending contract
+
+The current wire response keeps `warnings[].code=candidate_search_failed` and the existing `code/message` warning shape. Repository timeout, unavailability, and invalid responses are not distinguishable from that code. Search execution preserves the typed repository failure internally and in structured diagnostics (`failure_reason=repository_timeout|repository_unavailable|repository_invalid_response`). No raw exception, SQL or credentials are sent to clients. A repository timeout can mean statement cancellation, pool acquisition timeout or an exhausted deadline, not necessarily a network outage.
+
+A proposed future optional `warnings[].reason` would expose those bounded reason values. It is **not emitted by this implementation**: the current Spring warning DTO declares only code/message with strict unknown-field handling. Coordinate DTO acceptance, persistence/retrieval and public error mapping before adding the response field. Preserve the generic fallback for reason-absent and previously cached responses. See the separate Spring handoff; never parse diagnostic message text.

@@ -28,4 +28,14 @@ Future equity, ETF, commodity, and other corpora must provide their own stable l
 
 The short-interval `5m`, `15m`, and `30m` candidate corpus is limited to Binance `BTCUSDT` and `ETHUSDT` listings for both `SPOT` and `USD_M_FUTURES`.
 
+## Stored classification contract
+
+Candidate SQL requires the Spring-owned V14 catalog columns `asset_class`, `instrument_type`, and `product_form`, together with the listing metadata columns. Candidate queries compare stored classification columns directly before the candidate limit. There is no JSON conversion, runtime `lower/coalesce`, or exchange/market-type inference in these predicates. Empty filter lists mean unrestricted scope on that axis; resolved same-asset/instrument/product scopes and explicitly selected classes retain their existing meaning. An ETF can be `equity/etf/cash`; cash is not synonymous with crypto spot.
+
+Catalog writers must persist trimmed lowercase values. `product_form` is `cash`, `derivative`, or `unknown`; asset and instrument vocabularies remain extensible. Missing classifications must be recorded as `unknown` unless an authoritative source identifies them. Never infer crypto from a venue at search time. The PostgreSQL candidate mapper also prevents the legacy listing helper from filling missing classification fields from exchange or market type. The helper's inference remains available to explicitly legacy/in-memory callers.
+
+Before rollout, run `python scripts/audit_candidate_catalog.py` with the intended database settings. Exit 0 means all three columns pass; 1 means dirty data; 2 means a missing schema or an inaccessible database. The script uses the normal read-only connection factory, prints aggregate counts only, and makes no data changes. V14 is the supported schema floor; pre-V14 schemas must migrate through Spring rather than use a query fallback.
+
+Data repair and future write validation belong to the catalog owner. Existing V14 backfill already classifies its historical Binance corpus. For later mixed data, preserve established classifications, lowercase/trim existing values once, and turn null/blank values into `unknown`; fill a known classification only from reviewed source metadata. Review legacy aliases such as `stock` -> `equity` separately. Do not rerun V14's blanket crypto backfill on a mixed catalog. The current Spring generic constructor only aliases `stock` for asset class and does not fully canonicalize all three fields: the owner must normalize imports/writes and enforce nonblank canonical values (plus the product-form vocabulary), repair historical exceptions, then refresh affected column statistics through its migration/maintenance flow. Search does not write the catalog or run `ANALYZE`.
+
 [Korean counterpart](../../../ko/search-engine/market_data/POLICY_ko.md)

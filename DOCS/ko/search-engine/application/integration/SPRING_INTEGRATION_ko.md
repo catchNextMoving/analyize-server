@@ -96,3 +96,7 @@ FREE는 외부 AI를 호출하지 않는다. 복잡한 문구에는 `account_tie
 결과 DTO, `search_context`, effective options hash는 유지한다. 검색 Redis가 접수 등급을 보관한다. 변경된 등급은 HTTP 409 `ACCOUNT_TIER_MISMATCH`로 거절하고, `ACCOUNT_TIER_CONTEXT_MISSING`은 등급 기록 만료·누락이므로 새 논리 요청으로 입력 단계를 다시 시작한다. Redis 장애는 HTTP 503으로 중단한다. 검색서버 수신 지원을 먼저 배포하고 전환 시 진행 중 요청을 마친다. 이전 checkpoint는 입력 단계부터 다시 생성한다.
 
 [영문 문서](../../../../eng/search-engine/application/integration/SPRING_INTEGRATION.md)
+
+## 후보 오류 계약 전달사항
+
+현재 검색서버는 `candidate_search_failed`와 기존 warning 형태를 유지한다. 후속 계약안은 선택적 `warnings[].reason`이며 이번 구현은 이를 응답하지 않는다(API 계약 참고). Spring warning DTO는 code/message만 선언하고 알 수 없는 필드를 엄격하게 처리하므로 새 필드를 보내기 전에 DTO 수용을 먼저 반영해야 한다. 현재 Spring의 `SearchEngineFailureCodeMapper.fromResponse`는 warning code만 받아 이 실패를 `SEARCH_ENGINE_UNAVAILABLE`로 바꾸므로 timeout 구분이 사라진다. Spring은 응답 DTO와 결과·체크포인트·오류 저장 및 재조회에서 reason을 보존하고 `repository_timeout`은 timeout 안내(기존 `SEARCH_ENGINE_TIMEOUT` 활용 가능), 실제 repository 접근 불가는 연결 불가 안내로 구분해야 한다. 기존 캐시 응답 등 reason이 없으면 일반 오류 fallback을 유지한다. `repository_invalid_response`는 데이터·인덱스 실패이며 연결 단절의 증거로 쓰지 않는다. 진단 message를 파싱하지 않는다. Spring·프론트 변경은 별도 연동 작업이며 검색서버만 배포해도 현재 공개 오류 코드나 화면 문구가 바뀌지는 않는다. 해당 프로젝트에서 통합·단계별 실패, 저장·재조회, reason 없는 응답을 검증해야 한다.

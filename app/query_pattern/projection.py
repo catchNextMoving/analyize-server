@@ -1,17 +1,11 @@
 from dataclasses import dataclass
 from math import log
-from statistics import median
 from typing import Sequence
 
 from app.market_data.models import Candle
 from app.patterns.encoding import resample_series
+from app.patterns.models import CandleFeaturePoint
 
-_SIGNIFICANT_WICK_MIN_RATIO = 0.65
-_SIGNIFICANT_WICK_BASELINE_MARGIN = 0.20
-_SIGNIFICANT_WICK_CHANNEL_MARGIN = 0.20
-_SIGNIFICANT_WICK_DOMINANT_MARGIN = 0.10
-_WICK_AWARE_BASE_FLOOR = 0.18
-_WICK_AWARE_BASE_CEILING = 0.82
 _DB_DISPLAY_WICK_MIN_CHART_SPAN_RATIO = 0.05
 
 
@@ -38,8 +32,16 @@ def project_db_input_pattern(
 
 def project_feature_input_pattern(
     feature_vector: Sequence[float],
+    *,
+    image_points: Sequence[CandleFeaturePoint] = (),
 ) -> list[float]:
-    return _project_feature_wicks(feature_vector)
+    """Use measured image geometry when available; ratios cannot locate prices."""
+    if image_points and all(p.display_price_level is not None for p in image_points):
+        return resample_series(
+            [float(p.display_price_level) for p in image_points],
+            len(feature_vector) // 4,
+        )
+    return [float(value) for value in feature_vector[0::4]]
 
 
 def project_hybrid_input_pattern(
@@ -61,19 +63,7 @@ def project_hybrid_input_pattern(
     )
     display_levels = _normalize_levels(display_levels)
 
-    tail_start = min(
-        len(display_levels),
-        _resampled_index(
-            len(candles),
-            max(detected_candle_count, len(candles) + 1),
-            len(display_levels),
-        ),
-    )
-    return _project_feature_wicks(
-        feature_vector,
-        base_levels=display_levels,
-        allowed_wick_indices=set(range(tail_start, len(display_levels))),
-    )
+    return display_levels
 
 
 def _apply_db_wicks(
@@ -137,110 +127,6 @@ def _apply_db_wicks(
             ),
         )
         display_levels[target_index] = strongest.value
-
-
-def _project_feature_wicks(
-    feature_vector: Sequence[float],
-    *,
-    base_levels: list[float] | None = None,
-    allowed_wick_indices: set[int] | None = None,
-) -> list[float]:
-    price_levels = [float(value) for value in feature_vector[0::4]]
-    signed_bodies = [abs(float(value)) for value in feature_vector[1::4]]
-    upper_wicks = [float(value) for value in feature_vector[2::4]]
-    lower_wicks = [float(value) for value in feature_vector[3::4]]
-    display_base = list(base_levels) if base_levels is not None else list(price_levels)
-    if len(display_base) != len(price_levels):
-        raise ValueError("base levels must match feature point count")
-    upper_baseline = float(median(upper_wicks)) if upper_wicks else 0.0
-    lower_baseline = float(median(lower_wicks)) if lower_wicks else 0.0
-
-    upper_candidates = {
-        index
-        for index, value in enumerate(upper_wicks)
-        if (allowed_wick_indices is None or index in allowed_wick_indices)
-        and _is_significant_wick(
-            value,
-            baseline=upper_baseline,
-            body=signed_bodies[index],
-            opposite_wick=lower_wicks[index],
-        )
-    }
-    lower_candidates = {
-        index
-        for index, value in enumerate(lower_wicks)
-        if (allowed_wick_indices is None or index in allowed_wick_indices)
-        and _is_significant_wick(
-            value,
-            baseline=lower_baseline,
-            body=signed_bodies[index],
-            opposite_wick=upper_wicks[index],
-        )
-    }
-    upper_extremes = _dominant_wick_indices(
-        upper_wicks,
-        upper_candidates,
-        price_levels=price_levels,
-        is_upper=True,
-    )
-    lower_extremes = _dominant_wick_indices(
-        lower_wicks,
-        lower_candidates,
-        price_levels=price_levels,
-        is_upper=False,
-    )
-    if not upper_extremes and not lower_extremes:
-        return display_base
-
-    floor = _WICK_AWARE_BASE_FLOOR if lower_extremes else 0.0
-    ceiling = _WICK_AWARE_BASE_CEILING if upper_extremes else 1.0
-    display_levels = [floor + (value * (ceiling - floor)) for value in display_base]
-    for index in upper_extremes:
-        display_levels[index] = 1.0
-    for index in lower_extremes:
-        display_levels[index] = 0.0
-    return display_levels
-
-
-def _dominant_wick_indices(
-    values: list[float],
-    candidates: set[int],
-    *,
-    price_levels: list[float],
-    is_upper: bool,
-) -> set[int]:
-    if not candidates:
-        return set()
-    extreme_scores = {
-        index: values[index]
-        + (price_levels[index] if is_upper else 1.0 - price_levels[index])
-        for index in candidates
-    }
-    dominant_floor = max(extreme_scores.values()) - _SIGNIFICANT_WICK_DOMINANT_MARGIN
-    filtered = sorted(
-        index for index in candidates if extreme_scores[index] >= dominant_floor
-    )
-    groups: list[list[int]] = []
-    for index in filtered:
-        if not groups or index > groups[-1][-1] + 1:
-            groups.append([index])
-        else:
-            groups[-1].append(index)
-    return {max(group, key=lambda index: values[index]) for group in groups}
-
-
-def _is_significant_wick(
-    value: float,
-    *,
-    baseline: float,
-    body: float,
-    opposite_wick: float,
-) -> bool:
-    return (
-        value >= _SIGNIFICANT_WICK_MIN_RATIO
-        and value >= baseline + _SIGNIFICANT_WICK_BASELINE_MARGIN
-        and value >= max(body, opposite_wick) + _SIGNIFICANT_WICK_CHANNEL_MARGIN
-    )
 
 
 def _resampled_index(

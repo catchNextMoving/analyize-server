@@ -535,3 +535,9 @@ HTTP 409 `ACCOUNT_TIER_MISMATCH`는 등급 변경을 거절한다. HTTP 409 `ACC
 `search_pipeline_version`은 호환성을 위해 유지하는 wire 필드명이며, 값은 확장 가능한 소문자 엔진 ID다. 서비스는 이 ID를 `search_context.searchPipelineVersion`에 보존하고 results 단계에서 같은 ID인지 검증한다. `develop`은 `v1`만 등록하며, 다른 엔진 구현은 runtime registry에 명시적으로 추가한다.
 
 [영문 문서](../../../../eng/search-engine/application/integration/API_CONTRACT.md)
+
+### 후보 실패 원인과 후속 계약
+
+현재 응답은 `warnings[].code=candidate_search_failed`와 기존 `code/message` warning 형태를 유지한다. 이 code만으로 repository timeout·접근 불가·잘못된 응답을 구별할 수 없다. 검색 실행 결과와 구조화 진단에는 typed repository 원인(`failure_reason=repository_timeout|repository_unavailable|repository_invalid_response`)을 보존한다. 원본 예외·SQL·자격 증명은 응답에 넣지 않는다. repository timeout은 statement 취소·pool 획득 timeout·시간 예산 소진일 수 있으므로 네트워크 단절로 단정하면 안 된다.
+
+후속 계약안은 선택적 `warnings[].reason`으로 위의 제한된 원인 값을 전달하는 것이다. **이번 구현은 해당 필드를 응답하지 않는다.** 현재 Spring warning DTO는 code/message만 선언하고 알 수 없는 필드를 엄격하게 처리한다. 응답 필드 추가 전에 DTO 수용·저장·재조회·공개 오류 매핑을 함께 조정해야 한다. reason이 없는 기존·캐시 응답에는 일반 오류 fallback을 유지한다. 별도 Spring 전달사항을 참고하며 진단 message를 파싱하지 않는다.
