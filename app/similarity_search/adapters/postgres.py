@@ -65,38 +65,11 @@ class PostgresCandidateSearchRepository:
             market_placeholders = ", ".join(["%s"] * len(options.market_types))
             conditions.append(f"upper(market_type) in ({market_placeholders})")
             filter_params.extend(options.market_types)
-        if options.asset_classes:
-            asset_placeholders = ", ".join(["%s"] * len(options.asset_classes))
-            conditions.append(
-                "lower(coalesce(catalog_json ->> 'asset_class', "
-                "case when upper(exchange) in ('BINANCE', 'BYBIT', 'OKX', 'UPBIT', 'BITHUMB', 'COINBASE') "
-                f"then 'crypto' else 'unknown' end)) in ({asset_placeholders})"
-            )
-            filter_params.extend(options.asset_classes)
-        if options.instrument_types:
-            instrument_placeholders = ", ".join(["%s"] * len(options.instrument_types))
-            conditions.append(
-                "lower(coalesce(catalog_json ->> 'instrument_type', "
-                "case upper(market_type) "
-                "when 'SPOT' then 'spot_pair' "
-                "when 'USD_M_FUTURES' then 'perpetual_future' "
-                "when 'COIN_M_FUTURES' then 'futures_contract' "
-                f"else 'unknown' end)) in ({instrument_placeholders})"
-            )
-            filter_params.extend(options.instrument_types)
-        if options.product_forms:
-            product_form_placeholders = ", ".join(["%s"] * len(options.product_forms))
-            conditions.append(
-                "lower(coalesce(catalog_json ->> 'product_form', "
-                "case upper(market_type) "
-                "when 'SPOT' then 'cash' "
-                "when 'USD_M_FUTURES' then 'derivative' "
-                "when 'COIN_M_FUTURES' then 'derivative' "
-                f"else 'unknown' end)) in ({product_form_placeholders})"
-            )
-            filter_params.extend(
-                product_form.value for product_form in options.product_forms
-            )
+        classification_conditions, classification_params = _classification_filters(
+            options
+        )
+        conditions.extend(classification_conditions)
+        filter_params.extend(classification_params)
         if options.start_time_from is not None:
             conditions.append("window_start_time >= %s")
             filter_params.append(options.start_time_from)
@@ -130,13 +103,13 @@ class PostgresCandidateSearchRepository:
                 exchange,
                 market_type,
                 symbol,
-                catalog_json ->> 'listing_id' as listing_id,
-                coalesce(catalog_json ->> 'display_name', symbol) as display_name,
-                catalog_json ->> 'asset_class' as asset_class,
-                catalog_json ->> 'instrument_type' as instrument_type,
-                catalog_json ->> 'product_form' as product_form,
-                catalog_json ->> 'data_provider' as data_provider,
-                catalog_json ->> 'currency' as currency,
+                listing_id,
+                coalesce(display_name, symbol) as display_name,
+                asset_class,
+                instrument_type,
+                product_form,
+                data_provider,
+                currency,
                 interval_code,
                 window_size,
                 window_start_time,
@@ -150,7 +123,9 @@ class PostgresCandidateSearchRepository:
                 volume_trend_slope,
                 embedding <-> %s::vector as vector_distance
             from (
-                select feature.*, to_jsonb(catalog) as catalog_json
+                select feature.*, catalog.asset_class, catalog.instrument_type,
+                       catalog.product_form, catalog.listing_id, catalog.display_name,
+                       catalog.data_provider, catalog.currency
                 from {table_name} feature
                 join market_symbol catalog on catalog.id = feature.market_symbol_id
             ) candidate_feature
@@ -232,9 +207,9 @@ class PostgresCandidateSearchRepository:
                 market_symbol_id=row["market_symbol_id"],
                 listing_id=row.get("listing_id"),
                 display_name=row.get("display_name"),
-                asset_class=row.get("asset_class"),
-                instrument_type=row.get("instrument_type"),
-                product_form=row.get("product_form"),
+                asset_class=row.get("asset_class") or "unknown",
+                instrument_type=row.get("instrument_type") or "unknown",
+                product_form=row.get("product_form") or "unknown",
                 data_provider=row.get("data_provider"),
                 currency=row.get("currency"),
             ),
@@ -273,6 +248,20 @@ def _placeholders(value_count: int) -> str:
 
 def _vector_literal(values: list[float]) -> str:
     return "[" + ",".join(str(float(value)) for value in values) + "]"
+
+
+def _classification_filters(options: SearchOptions) -> tuple[list[str], list[Any]]:
+    conditions: list[str] = []
+    params: list[Any] = []
+    for column, values in (
+        ("asset_class", options.asset_classes),
+        ("instrument_type", options.instrument_types),
+        ("product_form", options.product_forms),
+    ):
+        if not values: continue  # fmt: skip # noqa: E701
+        conditions.append(f"{column} in ({_placeholders(len(values))})")
+        params.extend(values)
+    return conditions, params
 
 
 def _fetch_candidate_candles_batch(

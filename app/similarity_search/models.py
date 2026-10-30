@@ -55,6 +55,17 @@ class SearchOptions:
         ):
             object.__setattr__(self, field_name, tuple(getattr(self, field_name)))
 
+        for field_name in ("asset_classes", "instrument_types"):
+            values = tuple(value.strip().lower() for value in getattr(self, field_name))
+            if any(not value for value in values):
+                raise ValueError(f"{field_name} must not contain blank values")
+            object.__setattr__(self, field_name, values)
+        object.__setattr__(
+            self,
+            "product_forms",
+            tuple(ProductForm(value.strip().lower()) for value in self.product_forms),
+        )
+
         if self.start_time_from is not None:
             require_aware_datetime(self.start_time_from, "start_time_from")
         if self.end_time_to is not None:

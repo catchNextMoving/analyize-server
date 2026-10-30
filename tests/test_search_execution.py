@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from app.application.bootstrap import build_analysis_service
@@ -5,10 +7,17 @@ from app.contracts.search import (
     AnalysisSearchRequest,
     SearchResultsRequest,
 )
+from app.core.config import Settings
+from app.core.monitoring import SearchMonitoring
+from app.core.monitoring_logging import MonitoringJsonFormatter
 from app.market_data.adapters.memory_candles import InMemoryMarketDataRepository
 from app.patterns.models import FEATURE_VERSION, WindowFeature
 from app.shared.enums import CandleInterval, QuerySourceType
-from app.shared.external_io import RepositoryUnavailable
+from app.shared.external_io import (
+    RepositoryInvalidResponse,
+    RepositoryTimeout,
+    RepositoryUnavailable,
+)
 from app.similarity_search.execution import (
     SearchExecutionResult,
     SearchExecutionService,
@@ -67,6 +76,60 @@ def test_search_execution_maps_empty_candidates_to_not_found() -> None:
 
     assert result.status == "not_found"
     assert [warning.code for warning in result.warnings] == ["low_candidate_count"]
+
+
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (RepositoryTimeout("private SQL must not escape"), "repository_timeout"),
+        (
+            RepositoryUnavailable("private host must not escape"),
+            "repository_unavailable",
+        ),
+        (RepositoryInvalidResponse("invalid data"), "repository_invalid_response"),
+    ],
+)
+def test_candidate_failure_reason_is_preserved_without_changing_wire_contract(
+    error, reason, caplog
+) -> None:
+    class FailingCandidateSearch(CandidateSearchRepository):
+        def search(self, query_feature, interval, options): raise error  # fmt: skip
+
+    service = build_analysis_service(
+        market_data=InMemoryMarketDataRepository(),
+        candidate_search=FailingCandidateSearch(),
+    )
+    integrated = service.search(_analysis_request("req-integrated-failure"))
+    progressive = service.search_results(
+        _progressive_request("req-progressive-failure")
+    )
+    for response in (integrated, progressive):
+        warning = next(
+            warning
+            for warning in response.warnings
+            if warning.code == "candidate_search_failed"
+        )
+        assert "reason" not in warning.model_dump()
+        assert "private" not in response.model_dump_json()
+    execution = _execute(FailingCandidateSearch())
+    assert execution.failure_reason == reason
+    assert any(
+        getattr(record, "failure_reason", None) == reason for record in caplog.records
+    )
+    record = next(
+        record
+        for record in caplog.records
+        if getattr(record, "failure_reason", None) == reason
+    )
+    event = json.loads(
+        MonitoringJsonFormatter(SearchMonitoring(Settings())).format(record)
+    )
+    assert event["failure_reason"] == reason
+    assert event["failure_stage"] == "candidate_search"
+    assert "private" not in json.dumps(event)
+    assert integrated.status == "failed"
+    assert progressive.status == "failed"
+    assert progressive.result_set is None
 
 
 def test_search_execution_maps_expected_ranking_failure() -> None:

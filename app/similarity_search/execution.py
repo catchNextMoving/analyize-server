@@ -1,12 +1,19 @@
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from app.contracts.search import AnalysisSearchRequest, WarningMessage
+from app.core.deadline import current_request_id
 from app.core.monitoring import current_monitoring, measure_stage
 from app.market_data.models import Candle
 from app.patterns.models import WindowFeature
 from app.shared.enums import CandleInterval, QuerySourceType, SearchStatus, WarningCode
-from app.shared.external_io import RepositoryError
+from app.shared.external_io import (
+    RepositoryError,
+    RepositoryInvalidResponse,
+    RepositoryTimeout,
+    RepositoryUnavailable,
+)
 from app.similarity_search.engine_registry import (
     SearchEngineRegistry,
     SearchEngineRuntime,
@@ -19,12 +26,15 @@ from app.similarity_search.ports import (
 from app.similarity_search.ranking import RankingDataError, RankingService
 from app.similarity_search.ranking_models import RankedCandidate, RankingWeights
 
+logger = logging.getLogger(__name__)
+
 
 @dataclass(frozen=True)
 class SearchExecutionResult:
     status: SearchStatus
     results: list[RankedCandidate] = field(default_factory=list)
     warnings: list[WarningMessage] = field(default_factory=list)
+    failure_reason: str | None = None
 
 
 class SearchExecutionService:
@@ -77,9 +87,23 @@ class SearchExecutionService:
                     )
                 ],
             )
-        except RepositoryError:
+        except RepositoryError as exc:
+            reason = None
+            if isinstance(exc, RepositoryTimeout): reason = "repository_timeout"  # fmt: skip # noqa: E701
+            elif isinstance(exc, RepositoryUnavailable): reason = "repository_unavailable"  # fmt: skip # noqa: E701
+            elif isinstance(exc, RepositoryInvalidResponse): reason = "repository_invalid_response"  # fmt: skip # noqa: E701
+            logger.warning(
+                "candidate repository failed",
+                extra={
+                    "request_id": current_request_id(),
+                    "failure_stage": "candidate_search",
+                    "failure_reason": reason,
+                    "error_type": type(exc).__name__,
+                },
+            )
             return SearchExecutionResult(
                 status=SearchStatus.FAILED,
+                failure_reason=reason,
                 warnings=[WarningMessage(code=WarningCode.CANDIDATE_SEARCH_FAILED)],
             )
 
