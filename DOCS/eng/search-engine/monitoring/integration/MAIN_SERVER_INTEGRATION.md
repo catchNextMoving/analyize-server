@@ -50,7 +50,7 @@ JSON fields match Alloy: `@timestamp` (UTC ISO 8601), `level`, `service=search-e
 Default environments are `local`, `test`, `dev`, `staging` and `prod`; `MONITORING_ENVIRONMENT` can override them.
 `instance` resolves from `MONITORING_INSTANCE` → `HOSTNAME` → `unknown`; `deployment_slot` from `DEPLOYMENT_SLOT` → `unknown`.
 Central deployment matches these values to Prometheus target and Loki stream labels.
-Optional fields include `request_id`, `flow`, `stage`, `outcome`, `elapsed_ms`, `error_type`, `retry_attempt`, `operation`, `warning_codes`,
+Optional fields include `request_id`, `flow`, `stage`, `failure_stage`, `failure_reason`, `outcome`, `elapsed_ms`, `error_type`, `retry_attempt`, `operation`, `warning_codes`,
 `method`, `route`, `status`, `response_bytes`. Request IDs are included only when they match
 `[A-Za-z0-9_.:-]{1,128}`; this logging restriction does not change the request contract.
 Raw URLs/query strings, prompts, images, filenames, SQL/bind values, headers, credentials, exception messages and

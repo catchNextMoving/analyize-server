@@ -50,7 +50,7 @@ Alloy 호환 필드는 `@timestamp`(UTC ISO 8601), `level`, `service=search-engi
 기본 환경명은 `local`, `test`, `dev`, `staging`, `prod`이며 `MONITORING_ENVIRONMENT`로 재정의할 수 있다.
 `instance`는 `MONITORING_INSTANCE` → `HOSTNAME` → `unknown`, `deployment_slot`은 `DEPLOYMENT_SLOT` → `unknown`이다.
 중앙 배포는 이 값을 Prometheus target 및 Loki 스트림 라벨과 일치시킨다.
-선택 필드는 `request_id`, `flow`, `stage`, `outcome`, `elapsed_ms`, `error_type`, `retry_attempt`, `operation`, `warning_codes`,
+선택 필드는 `request_id`, `flow`, `stage`, `failure_stage`, `failure_reason`, `outcome`, `elapsed_ms`, `error_type`, `retry_attempt`, `operation`, `warning_codes`,
 `method`, `route`, `status`, `response_bytes`다. 요청 ID는 `[A-Za-z0-9_.:-]{1,128}`에 맞을 때만 기록한다.
 이는 로그 제한이며 기존 요청 계약을 바꾸지 않는다. 원본 URL·쿼리 문자열, 프롬프트, 이미지, 파일명,
 SQL·바인드 값, 헤더, 인증정보, 예외 메시지, 스택 지역변수는 이 이벤트에 포함하지 않는다.

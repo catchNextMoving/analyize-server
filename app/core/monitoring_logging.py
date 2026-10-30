@@ -40,6 +40,8 @@ class MonitoringJsonFormatter(logging.Formatter):
             "request_id",
             "flow",
             "stage",
+            "failure_stage",
+            "failure_reason",
             "outcome",
             "elapsed_ms",
             "error_type",

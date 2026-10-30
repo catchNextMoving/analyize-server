@@ -226,9 +226,7 @@ def test_postgres_candidate_search_skips_batch_query_when_there_are_no_candidate
     assert len(connection.calls) == 1
 
 
-def test_postgres_candidate_search_pushes_product_form_into_legacy_market_filter() -> (
-    None
-):
+def test_postgres_candidate_search_pushes_classification_filters_into_catalog() -> None:
     connection = _FakeConnection([[]])
     repository = PostgresCandidateSearchRepository(_FakeConnectionFactory(connection))
 
@@ -241,12 +239,21 @@ def test_postgres_candidate_search_pushes_product_form_into_legacy_market_filter
         ),
         interval=CandleInterval.ONE_HOUR,
         options=SearchOptions(
-            top_k=10, candidate_pool_size=100, product_forms=(ProductForm.CASH,)
+            top_k=10,
+            candidate_pool_size=100,
+            asset_classes=("equity",),
+            instrument_types=("common_stock",),
+            product_forms=(ProductForm.CASH,),
         ),
     )
 
     sql, params = connection.calls[0]
-    assert "catalog_json ->> 'product_form'" in sql
+    assert "asset_class in (%s)" in sql
+    assert "instrument_type in (%s)" in sql
+    assert "product_form in (%s)" in sql
+    assert "to_jsonb" not in sql
+    assert "equity" in params
+    assert "common_stock" in params
     assert "cash" in params
 
 
@@ -324,3 +331,33 @@ def _candle_row(candidate_index: int, open_time: datetime, close_price: float) -
         "volume": 10,
         "quote_asset_volume": close_price * 10,
     }
+
+
+def test_postgres_candidate_does_not_infer_missing_catalog_classification() -> None:
+    row = _candidate_row(
+        101, "BTCUSDT", datetime(2024, 1, 1, tzinfo=timezone.utc), vector_distance=0.1
+    )
+    row.update(asset_class=None, instrument_type=None, product_form=None)
+    connection = _FakeConnection(
+        [[row], _candle_rows(1, row["window_start_time"], first_close=101)]
+    )
+    repository = PostgresCandidateSearchRepository(_FakeConnectionFactory(connection))
+    candidate = repository.search(
+        WindowFeature(12, 48, "chart-window-v1", [0.0] * 48),
+        CandleInterval.ONE_HOUR,
+        SearchOptions(),
+    )[0]
+    assert candidate.listing.asset_class == "unknown"
+    assert candidate.listing.instrument_type == "unknown"
+    assert candidate.listing.product_form == ProductForm.UNKNOWN
+
+
+def test_classification_filter_inputs_are_normalized_once() -> None:
+    options = SearchOptions(
+        asset_classes=(" Equity ",),
+        instrument_types=(" COMMON_STOCK ",),
+        product_forms=(" CASH ",),
+    )
+    assert options.asset_classes == ("equity",)
+    assert options.instrument_types == ("common_stock",)
+    assert options.product_forms == (ProductForm.CASH,)
