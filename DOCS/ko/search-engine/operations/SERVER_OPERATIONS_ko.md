@@ -197,7 +197,17 @@ Get-Content 'C:\project\catchnextmoving\analyze\fastapi-dev.err.log' -Tail 50
 Get-Content 'C:\project\catchnextmoving\analyze\fastapi-dev.err.log' -Tail 50 -Wait
 ```
 
-## 9. 자주 발생하는 문제
+## 9. V2 sidecar 준비 상태 확인하기
+
+V2 검색은 Spring/batch backend가 소유하는 artifact에 의존한다. V40은 범용 엔진 registry를 만들며, 배포 준비 migration V52가 지원 길이 12~144의 빈 `chart_window_price_feature_v2_{window_size}` 구조와 준비 단위 56개를 생성한다. Flyway는 과거 row 복사나 HNSW 생성을 수행하지 않는다. 검색엔진 서버는 이 artifact를 읽기만 하며 생성·백필·인덱스 생성·활성화를 수행하지 않는다.
+
+운영 도구 환경과 적절한 DB 역할에서 backend의 `operations/search_v2/manage.py`로 `preflight`, `status`, 제한된 `backfill`, `index`, `validate`, `status`를 수행한다. 온라인 복사보다 신규 데이터 동기화 writer를 먼저 배포한다. 준비는 `READY`에서 끝나며 활성화·기본 엔진 전환은 실행계획과 서비스 smoke 이후의 별도 단계다. 준비 중 기본 V1을 유지하며 검색 읽기 계정으로 쓰기·인덱스 생성을 수행하지 않는다. 계정·작업 중지·체크포인트·무효 인덱스 복구는 backend의 영문·국문 `search-v2-operations` 문서를 따른다.
+
+Query plan을 확인할 때는 대표 V2 입력으로 `interval_code` partition pruning이 일어나고, 가격 vector 후보 정렬과 limit가 materialized `price_candidates` 단계 안에서 수행되는지 확인한다. `feature_version`, interval, market type, symbol, 시간 조건은 `price_feature` scan에 있어야 한다. 전체 key fixed feature 조인과 catalog 조인도 같은 단계 안에서 수행해 거래량과 asset/instrument/product 조건을 limit 전에 적용해야 한다. 정렬은 `price_feature.price_embedding`을 유지해야 하며, 바깥 쿼리는 제한된 후보의 투영과 결정론적 정렬만 수행해야 한다.
+
+V2 sidecar table이나 필수 column이 없으면 요청은 `CANDIDATE_SEARCH_FAILED`를 포함한 실패 결과를 반환한다. V1 자동 fallback은 없다. Backend artifact 상태를 복구하거나 Spring에서 신규 V2 선택을 중지해야 하며, 이 서비스에 schema 변경 복구 로직을 추가하지 않는다.
+
+## 10. 자주 발생하는 문제
 
 ### 8000번 포트가 이미 사용 중인 경우
 
@@ -228,6 +238,6 @@ http://127.0.0.1:8000/api/v1/health
 
 ## 검색엔진 브랜치 경계
 
-배포 가능한 엔진 ID 검증, 체크포인트 보존, runtime registry는 `develop`에 둔다. 로컬 전용 엔진은 `local`과 `experiment/*`에 두고 `develop`을 `local`로 동기화하되 `local` 전체를 `develop`로 병합하지 않는다. 승인된 엔진은 `develop`에서 만든 별도 승격 브랜치로 옮긴다.
+승격 브랜치는 V1·V2 runtime을 명시적으로 등록한다. Spring은 backend artifact 준비·활성화 후 V2로 요청을 전달한다. 새로운 실험 엔진은 명시적으로 승격하기 전까지 local/experiment 브랜치에 두고 develop에서 만든 전용 브랜치로만 옮긴다. local 전체를 develop로 병합하지 않는다.
 
 [영문 문서](../../../eng/search-engine/operations/SERVER_OPERATIONS.md)

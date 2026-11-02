@@ -123,4 +123,8 @@ JDBC-style URLs are accepted and normalized by removing the `jdbc:` prefix. `aut
 
 Backend selection defines available implementations, not account eligibility. FREE requests always stay local even with OpenAI backends configured. PAID requests may use the configured providers; local-only configuration remains valid. Keep current local-only settings unless external calls are explicitly enabled operationally. Progressive Redis additionally retains an accepted-tier binding for completed TTL plus in-progress TTL; missing bindings require a new input stage.
 
+## V2 retrieval settings
+
+`SEARCH_RETRIEVAL_MODE=ann|exact` defaults to `ann`. ANN uses transaction-local `SEARCH_HNSW_EF_SEARCH=200` (40–1000), strict iterative scan and `SEARCH_HNSW_MAX_SCAN_TUPLES=20000` (1000–1000000); pgvector 0.8 or newer is required. `exact` disables vector-index ordering with an added zero-distance expression and is intended for controlled comparisons. Engine selection remains request-scoped through the registry; these settings never select V2 for a V1 request. Current supported window sizes remain 12–144.
+
 [Korean counterpart](../../../ko/search-engine/operations/CONFIGURATION_ko.md)

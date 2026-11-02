@@ -36,6 +36,8 @@ parts:
 
 입력 이미지와 요청에서 표시용 `input_pattern`, 검색 재개용 `search_context`, 실제 적용된 `effective_search_options`와 hash를 먼저 만든다. Spring은 `input_pattern`을 ASSISTANT 메시지 `contentJson.inputPattern`으로 저장하고 SSE/polling snapshot에 사용한다. `search_context`는 프론트 표시용이 아니라 `/searches/results` 호출을 위해 저장하는 내부 payload다.
 
+Spring은 최상위 `search_pipeline_version: "v1" | "v2"`를 보내며 누락은 `v1`이다. `/input-pattern`은 이를 `search_context.searchPipelineVersion`에 보존한다.
+
 ```text
 POST /api/v1/searches/results
 Content-Type: application/json
@@ -44,7 +46,11 @@ body:
 - SearchResultsRequest
 ```
 
-`input_pattern`, `search_context`, `search_options`를 받아 최종 `result_set`을 반환한다. Spring은 같은 ASSISTANT 메시지에 `contentJson.resultSet`을 추가한다.
+최상위 `search_pipeline_version`, `input_pattern`, `search_context`, `search_options`를 받아 최종 `result_set`을 반환한다. 최상위 버전은 `search_context.searchPipelineVersion`과 같아야 하며 불일치는 HTTP 409 `SEARCH_PIPELINE_VERSION_MISMATCH`다. Spring은 같은 ASSISTANT 메시지에 `contentJson.resultSet`을 추가한다.
+
+V2는 backend가 소유하는 V52 sidecar unit과 HNSW index가 활성화된 뒤에만 Spring이 traffic을 전달해야 한다. 후보 조회는 `feature_version`, `interval_code`, 적용 가능한 복제 metadata를 가격 sidecar에 직접 적용한다. 같은 제한 후보 단계 안에서 원본 fixed feature row와 catalog를 조인해 거래량 및 asset/instrument/product 조건까지 ANN lane limit 전에 적용한다. 따라서 sidecar에는 거래량 요약을 중복 저장하지 않는다. V2 sidecar가 없거나 호환되지 않으면 `CANDIDATE_SEARCH_FAILED`를 포함한 실패 결과를 반환하며 검색엔진 서버가 해당 요청을 V1으로 자동 전환하지 않는다.
+
+V2는 저장된 원본 식별 정보와 알려진 날짜 범위로 입력 구간 제외를 내부에서 계산하며 호출자가 보내는 effective option에는 추가하지 않는다. 후보 limit 전과 시작점 보정 후에 현물·선물 원본 중첩을 제외하고, 최종 결과에서는 같은 코인 쌍·interval의 중복 현물·선물 중 유사도가 높은 하나를 유지한다. 기존 저장 결과는 다시 쓰지 않으므로 변경된 결과를 받으려면 새로운 논리 검색을 시작해야 한다.
 
 ```text
 POST /api/v1/analysis/search
@@ -65,6 +71,7 @@ body:
 ```json
 {
   "request_id": "req-001",
+  "search_pipeline_version": "v1",
   "thread_id": "thread-001",
   "user_message_id": "message-001",
   "image_ref": "spring-managed-attachment-id",
@@ -122,6 +129,7 @@ Request field 규칙:
 
 ```text
 request_id       필수, 앞뒤 공백 제거 후 비어 있지 않은 문자열
+search_pipeline_version  v1 또는 v2; 누락은 v1이며 요청별로 라우팅
 search_profile   검색 시 필수; MVP는 fixed_window만 지원
 distance_metric  MVP는 l2만 지원; cosine은 invalid_request 반환
 window_size      최초 AnalysisSearchRequest(/analysis/search, /searches, /input-pattern)에서는 거절; 차트에서 파생한 뒤 query, search_context, effective_search_options로 반환
@@ -132,6 +140,8 @@ date_range       이미지 tick에서 추정할 수 있으면 생략 가능
 ```
 
 요청의 모든 중첩 단계에서 알 수 없는 필드를 거절한다. JSON endpoint는 FastAPI validation으로 HTTP 422를 반환하고, multipart endpoint는 잘못된 `request` part를 HTTP 400 `invalid_request_json`으로 감싼다. datetime에는 timezone offset이 있어야 하며 내부에서는 UTC로 정규화하고 종료 시각은 시작 시각보다 뒤여야 한다. 검색 수치에는 NaN/Inf를 허용하지 않으며 rerank weight는 음수가 아니고 적어도 하나는 0보다 커야 한다.
+
+V1 rerank 기본값은 `price_shape=0.30`, `candle_shape=0.30`, `wick=0.20`, `volume_pattern=0.15`, `volatility=0.05`다. V2 기본값은 순서대로 `0.50`, `0.07`, `0.07`, `0.30`, `0.06`다. 0을 포함해 명시적으로 전달한 필드는 그대로 보존한다.
 
 `5m`, `15m`, `30m`은 Binance `BTCUSDT`, `ETHUSDT`의 `SPOT`, `USD_M_FUTURES`만 지원한다.
 
@@ -254,6 +264,7 @@ Spring과 프론트엔드는 MVP 연동에서 위 필드명과 의미를 고정 
     ]
   },
   "search_context": {
+    "searchPipelineVersion": "v2",
     "request_id": "123",
     "symbol": "BTCUSDT",
     "timeframe": "1h",
@@ -307,7 +318,7 @@ Spring과 프론트엔드는 MVP 연동에서 위 필드명과 의미를 고정 
 
 `input_pattern.points`는 전체 검색 feature와 구별되는 표시 데이터다. 투영 정책: [입력 패턴 준비](../../query_pattern/POLICY_ko.md).
 
-`/searches/results`에서 `search_context`는 필수이며, 검색엔진 서버는 body와 wick 채널을 포함한 전체 `featureVector`를 사용한다. Spring은 `/input-pattern`이 반환한 `effective_search_options`를 `search_options`로 그대로 전달한다. V2 계약은 canonical options hash 불일치를 HTTP 409 `SEARCH_OPTIONS_MISMATCH`, feature/context version 불일치를 각각 HTTP 409 `FEATURE_VERSION_MISMATCH`, `CONTEXT_SCHEMA_VERSION_MISMATCH`로 반환한다.
+`/searches/results`에서 `search_context`는 필수이며, 검색엔진 서버는 body와 wick 채널을 포함한 전체 `featureVector`를 사용한다. Spring은 `/input-pattern`이 반환한 `effective_search_options`를 `search_options`로 그대로 전달하고 같은 최상위 `search_pipeline_version`을 반복한다. 파이프라인 버전, canonical options hash, feature/context version 불일치는 각각 HTTP 409 `SEARCH_PIPELINE_VERSION_MISMATCH`, `SEARCH_OPTIONS_MISMATCH`, `FEATURE_VERSION_MISMATCH`, `CONTEXT_SCHEMA_VERSION_MISMATCH`로 반환한다.
 
 `input_pattern.extractionMethod`는 프론트 표시용 데이터 출처다. 새 클라이언트는 이 값을 사용해 DB 원본, DB 원본과 image tail의 혼합, 이미지 fallback 중 어느 경로인지 표시한다. `input_pattern.extractionConfidence`는 최종 패턴 자체의 신뢰도다. 순수 authoritative DB 패턴은 `1.0`, hybrid 패턴은 DB 구간과 이미지 품질을 candle 수로 가중한 값, 일반 image fallback은 image shape 품질 점수를 사용한다. Metadata OCR 신뢰도는 `input_pattern.sourceChart.confidence`에 별도로 남으며 DB에서 성공적으로 복원한 패턴 신뢰도를 낮추지 않는다. 기존 내부 검색 계약인 `search_context.querySource`는 그대로 유지한다.
 
@@ -532,7 +543,7 @@ HTTP 409 `ACCOUNT_TIER_MISMATCH`는 등급 변경을 거절한다. HTTP 409 `ACC
 
 ## 요청별 검색엔진
 
-`search_pipeline_version`은 호환성을 위해 유지하는 wire 필드명이며, 값은 확장 가능한 소문자 엔진 ID다. 서비스는 이 ID를 `search_context.searchPipelineVersion`에 보존하고 results 단계에서 같은 ID인지 검증한다. `develop`은 `v1`만 등록하며, 다른 엔진 구현은 runtime registry에 명시적으로 추가한다.
+`search_pipeline_version`은 호환성을 위해 유지하는 wire 필드명이며, 값은 확장 가능한 소문자 엔진 ID다. 서비스는 이 ID를 `search_context.searchPipelineVersion`에 보존하고 results 단계에서 같은 ID인지 검증한다. V1과 V2를 명시적으로 등록한다. Spring은 필요한 backend artifact가 활성화된 뒤 V2를 선택하며, 다른 runtime 추가는 별도 명시적 등록이 필요하다.
 
 [영문 문서](../../../../eng/search-engine/application/integration/API_CONTRACT.md)
 

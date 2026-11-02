@@ -26,11 +26,11 @@ Select a supported window length, normalize and resample four feature channels. 
 
 ## 5. Candidate search and reranking
 
-Read filtered L2 candidates, exclude incomplete candle windows and backfill the candidate target. Rerank using source-appropriate score components and return at most top_k results. [Detailed rules](similarity_search/POLICY.md)
+Route each request by top-level `search_pipeline_version`; omission means `v1`. V1 reads the existing four-channel fixed feature embedding. V2 uses a price-only sidecar ANN lookup, joins the matching fixed feature row, applies price-shape-first reranking and suppresses highly overlapping results. Both routes return at most `top_k` results. [Detailed rules](similarity_search/POLICY.md)
 
 ## 6. Responses and progressive continuation
 
-Integrated search executes the whole flow. Progressive input-pattern stops after preparation and returns a checkpoint; results validates the persisted checkpoint and continues with search. Empty candidates are distinct from dependency failure. Spring owns user-visible persistence and presentation. [Detailed rules](application/POLICY.md)
+Integrated search executes the whole flow. Progressive input-pattern stores the selected pipeline version in `search_context`; results requires its top-level version to match that checkpoint before continuing. Empty candidates are distinct from dependency failure. Spring owns user-visible persistence and presentation. [Detailed rules](application/POLICY.md)
 
 ## Observation
 

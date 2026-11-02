@@ -10,6 +10,7 @@ from app.application.progressive.restoration import (
 from app.application.request import RequestResolutionFailure, SearchRequestResolver
 from app.application.responses import SearchResponseMapper
 from app.application.search_mapping import ranking_weights
+from app.application.source_exclusion import exclude_source_window
 from app.contracts.search import (
     AnalysisSearchRequest,
     AnalysisSearchResponse,
@@ -90,7 +91,9 @@ class AnalysisService:
             market_symbol=market_symbol,
         )
 
-        options = _search_options(request, metadata)
+        options = exclude_source_window(
+            _search_options(request, metadata), search_context
+        )
 
         execution = self.search_execution.execute(
             query_feature=prepared.feature,
@@ -178,7 +181,9 @@ class AnalysisService:
             )
 
         query_feature = feature_from_progressive_request(request)
-        options = _progressive_search_options(request, input_interval)
+        options = exclude_source_window(
+            _progressive_search_options(request, input_interval), request.search_context
+        )
         execution = self.search_execution.execute(
             query_feature=query_feature,
             query_candle_loader=lambda: self.query_candle_loader.load(
