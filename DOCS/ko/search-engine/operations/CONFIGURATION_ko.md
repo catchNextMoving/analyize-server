@@ -122,4 +122,8 @@ JDBC 형식 URL은 `jdbc:` prefix를 제거해 정규화한다. `auto`는 databa
 
 Backend 설정은 사용 가능한 구현을 정하며 계정 권한을 대신하지 않는다. OpenAI backend가 설정되어 있어도 FREE 요청은 로컬에서만 처리한다. PAID는 설정된 공급자를 사용할 수 있고, 로컬 전용 설정도 계속 유효하다. 운영에서 외부 호출을 명시적으로 활성화하기 전까지 기존 로컬 전용 설정을 유지한다. Progressive Redis는 완료 TTL과 진행 중 TTL의 합 동안 접수 등급을 추가 보관하며 기록이 없으면 새 입력 단계가 필요하다.
 
+## V2 후보 조회 설정
+
+`SEARCH_RETRIEVAL_MODE=ann|exact`의 기본값은 `ann`이다. ANN에서는 transaction 범위의 `SEARCH_HNSW_EF_SEARCH=200`(40–1000), strict iterative scan, `SEARCH_HNSW_MAX_SCAN_TUPLES=20000`(1000–1000000)을 사용하며 pgvector 0.8 이상이 필요하다. `exact`는 거리 표현식에 0을 더해 vector index 정렬을 비활성화하는 비교 실험용 모드다. 엔진은 계속 registry를 통해 요청별로 선택하며 이 설정으로 V1 요청이 V2로 바뀌지 않는다. 현재 지원 구간은 12–144봉을 유지한다.
+
 [영문 문서](../../../eng/search-engine/operations/CONFIGURATION.md)

@@ -189,7 +189,17 @@ Follow new error output continuously:
 Get-Content 'C:\project\catchnextmoving\analyze\fastapi-dev.err.log' -Tail 50 -Wait
 ```
 
-## 9. Troubleshooting
+## 9. Verify V2 sidecar readiness
+
+V2 search depends on artifacts owned by the Spring/batch backend. V40 creates the generic engine registry; the release-preparation migration V52 creates empty `chart_window_price_feature_v2_{window_size}` structures and 56 build units for the supported 12–144 lengths. It does not copy historical rows or create HNSW indexes during Flyway. The Search Engine Server reads these artifacts but never creates, backfills, indexes, or activates them.
+
+Use the backend-owned `operations/search_v2/manage.py` from an operator environment with the appropriate database role: `preflight`, `status`, bounded `backfill`, `index`, `validate`, then `status`. Deploy the synchronized batch writer before online copy. Preparation stops at `READY`; activation and the default-engine switch are separate rollout steps after plans and service smoke tests. Keep V1 default during preparation. The search reader must not perform these writes or index builds. Follow the backend's paired `search-v2-operations` runbook for accounts, pauses, checkpoints and invalid-index recovery.
+
+For query-plan verification, use representative V2 inputs and confirm that the plan prunes `interval_code` partitions and performs price-vector candidate ordering/limiting inside the materialized `price_candidates` stage. `feature_version`, interval, market type, symbol, and time filters belong on the `price_feature` scan. The full-key fixed-feature join and catalog join must also occur inside that stage so volume and asset/instrument/product filters are applied before its limit. Ordering must remain on `price_feature.price_embedding`; the outer query should only project and deterministically order the bounded candidates.
+
+If a V2 sidecar table or required column is missing, the request returns a failed result with `CANDIDATE_SEARCH_FAILED`. There is no automatic V1 fallback. Correct the backend artifact state or stop new V2 selection in Spring; do not add schema-changing recovery to this service.
+
+## 10. Troubleshooting
 
 ### Port 8000 is already in use
 
@@ -220,6 +230,6 @@ If process inspection or shutdown is denied, open PowerShell as Administrator, r
 
 ## Engine branch boundary
 
-Deployable engine-id validation, checkpoint preservation, and runtime registry live on `develop`. Local-only engines live on `local` and `experiment/*`; sync `develop` into `local` and never merge `local` wholesale into `develop`. Promote an approved engine through a branch created from `develop`.
+V1 and V2 are explicitly registered runtimes in the promotion branch. Spring routes V2 only after its backend-owned artifacts are prepared and activated. New experimental engines stay on local/experiment branches until explicitly promoted through a dedicated branch from develop; never merge local wholesale into develop.
 
 [Korean counterpart](../../../ko/search-engine/operations/SERVER_OPERATIONS_ko.md)

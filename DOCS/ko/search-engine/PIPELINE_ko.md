@@ -26,11 +26,11 @@
 
 ## 5. 후보 검색과 재정렬
 
-필터를 적용한 L2 후보를 읽고 불완전한 캔들 구간을 제외하며 후보 목표 수를 보충한다. 원본에 맞는 점수 항목으로 재정렬하고 최대 top_k개를 반환한다. [상세 규칙](similarity_search/POLICY_ko.md)
+요청별 최상위 `search_pipeline_version`으로 경로를 선택하며 누락은 `v1`이다. V1은 기존 4채널 fixed feature embedding을 조회한다. V2는 가격 전용 sidecar ANN 조회 후 동일 fixed feature row를 조인하고, 가격 개형 우선 재정렬과 겹침이 큰 결과 억제를 적용한다. 두 경로 모두 최대 `top_k`개를 반환한다. [상세 규칙](similarity_search/POLICY_ko.md)
 
 ## 6. 응답과 단계별 실행
 
-통합 검색은 전체 흐름을 실행한다. 단계별 input-pattern은 준비 후 체크포인트를 반환하고 results는 저장된 체크포인트를 검증한 뒤 검색을 이어간다. 빈 후보와 의존성 실패는 구별한다. 사용자에게 보이는 저장과 표시는 Spring이 담당한다. [상세 규칙](application/POLICY_ko.md)
+통합 검색은 전체 흐름을 실행한다. 단계별 input-pattern은 선택된 파이프라인 버전을 `search_context`에 저장하고, results는 최상위 버전이 체크포인트와 같은지 검증한 뒤 검색을 이어간다. 빈 후보와 의존성 실패는 구별한다. 사용자에게 보이는 저장과 표시는 Spring이 담당한다. [상세 규칙](application/POLICY_ko.md)
 
 ## 관측
 

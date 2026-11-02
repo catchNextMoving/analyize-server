@@ -1,5 +1,6 @@
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from itertools import zip_longest
 from statistics import mean
 
 from app.market_data.adapters.memory_candles import build_fixture_candles
@@ -12,11 +13,20 @@ from app.shared.enums import CandleInterval, SearchProfile
 from app.shared.numeric import linear_slope
 from app.similarity_search.candidate_policy import passes_candidate_filters
 from app.similarity_search.models import CandidateSegment, SearchOptions
+from app.similarity_search.retrieval_policy import (
+    candle_metadata,
+    price_distance,
+    resampled_query,
+    retrieval_targets,
+)
 from app.similarity_search.similarity import l2_distance
 
 
 class InMemoryCandidateSearchRepository:
     """Development adapter that mirrors the future pgvector repository contract."""
+
+    def __init__(self, *, pipeline_version: str = "v1") -> None:
+        self.pipeline_version = pipeline_version
 
     def search(
         self,
@@ -24,6 +34,9 @@ class InMemoryCandidateSearchRepository:
         interval: CandleInterval,
         options: SearchOptions,
     ) -> list[CandidateSegment]:
+        if self.pipeline_version == "v2":
+            return self._search_v2(query_feature, interval, options)
+        options = replace(options, query_window_exclusion=None)
         candidate_intervals = options.candidate_intervals or (interval,)
         candidates = []
         for candidate_interval in candidate_intervals:
@@ -72,6 +85,69 @@ class InMemoryCandidateSearchRepository:
                 candidate.interval.value,
             ),
         )[: options.candidate_pool_size]
+
+    def _search_v2(
+        self,
+        query_feature: WindowFeature,
+        interval: CandleInterval,
+        options: SearchOptions,
+    ) -> list[CandidateSegment]:
+        lanes = []
+        intervals = options.candidate_intervals or (interval,)
+        for size, target_intervals in retrieval_targets(query_feature, intervals):
+            query = resampled_query(query_feature, size)
+            price_lane = []
+            structure_lane = []
+            for candidate_interval in target_intervals:
+                for candidate_id, symbol, drift, wave in (
+                    ("fixture-btc-2024-01", "BTCUSDT", 0.95, 0.7),
+                    ("fixture-eth-2024-03", "ETHUSDT", 0.75, 1.2),
+                    ("fixture-btc-2023-11", "BTCUSDT", -0.15, 1.8),
+                ):
+                    candidate = self._candidate(
+                        candidate_id, symbol, candidate_interval, size, drift, wave
+                    )
+                    feature = build_candle_window_feature(
+                        candidate.candles, window_size=size
+                    )
+                    candidate = replace(
+                        candidate,
+                        candidate_id=f"{candidate_id}:{candidate_interval.value}:{size}",
+                        end_time=candidate.candles[-1].close_time,
+                        vector_distance=price_distance(query, feature),
+                        **candle_metadata(candidate.candles),
+                    )
+                    if not passes_candidate_filters(candidate, options):
+                        continue
+                    price_lane.append((candidate.vector_distance, candidate))
+                    structure_lane.append(
+                        (l2_distance(query.vector, feature.vector), candidate)
+                    )
+            for lane in (price_lane, structure_lane):
+                lanes.append(
+                    [
+                        candidate
+                        for _, candidate in sorted(
+                            lane,
+                            key=lambda item: (
+                                item[0],
+                                item[1].interval != interval,
+                                item[1].candidate_id,
+                            ),
+                        )
+                    ]
+                )
+        candidates = []
+        seen = set()
+        for rank_candidates in zip_longest(*lanes):
+            for candidate in rank_candidates:
+                if candidate is None or candidate.candidate_id in seen:
+                    continue
+                seen.add(candidate.candidate_id)
+                candidates.append(candidate)
+                if len(candidates) >= options.candidate_pool_size:
+                    return candidates
+        return candidates
 
     def _candidate(
         self,
