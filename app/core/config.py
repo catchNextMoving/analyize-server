@@ -65,6 +65,9 @@ class Settings:
     search_idempotency_in_progress_ttl_seconds: int = SEARCH_OPERATION_SLA_SECONDS
     search_idempotency_completed_ttl_seconds: int = 3600
     search_idempotency_retry_after_seconds: int = 5
+    search_retrieval_mode: str = "ann"
+    search_hnsw_ef_search: int = 200
+    search_hnsw_max_scan_tuples: int = 20000
     search_repository_backend: str = "auto"
     search_max_concurrency: int = 4
     ocr_engine_pool_size: int = 1
@@ -180,6 +183,16 @@ class Settings:
             self.search_intent_resolver_backend,
             _SEARCH_INTENT_RESOLVER_BACKENDS,
         )
+
+        _validate_choice(
+            "SEARCH_RETRIEVAL_MODE", self.search_retrieval_mode, {"ann", "exact"}
+        )
+        if not 40 <= self.search_hnsw_ef_search <= 1000:
+            raise ValueError("SEARCH_HNSW_EF_SEARCH must be between 40 and 1000")
+        if not 1000 <= self.search_hnsw_max_scan_tuples <= 1000000:
+            raise ValueError(
+                "SEARCH_HNSW_MAX_SCAN_TUPLES must be between 1000 and 1000000"
+            )
 
         if self.search_repository_backend == "postgres" and not self.database_url:
             raise ValueError(
@@ -612,6 +625,13 @@ def get_settings() -> Settings:
         ),
         search_idempotency_retry_after_seconds=_int_env(
             "SEARCH_IDEMPOTENCY_RETRY_AFTER_SECONDS", "5", min_value=1
+        ),
+        search_retrieval_mode=_env("SEARCH_RETRIEVAL_MODE", "ann"),
+        search_hnsw_ef_search=_int_env(
+            "SEARCH_HNSW_EF_SEARCH", "200", min_value=40, max_value=1000
+        ),
+        search_hnsw_max_scan_tuples=_int_env(
+            "SEARCH_HNSW_MAX_SCAN_TUPLES", "20000", min_value=1000, max_value=1000000
         ),
         search_repository_backend=_env("SEARCH_REPOSITORY_BACKEND", "auto"),
         search_max_concurrency=search_max_concurrency,

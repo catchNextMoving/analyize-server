@@ -3,7 +3,7 @@ from datetime import datetime
 
 from app.market_data.intervals import interval_duration
 from app.market_data.models import CandidateListingRecord, Candle
-from app.patterns.models import SUPPORTED_WINDOW_SIZES
+from app.patterns.models import SUPPORTED_WINDOW_SIZES, WindowFeature
 from app.shared.enums import CandleInterval, DistanceMetric, ProductForm, SearchProfile
 from app.shared.limits import (
     ALLOWED_RESULT_LIMITS,
@@ -12,6 +12,35 @@ from app.shared.limits import (
     ResultLimit,
 )
 from app.shared.validation import require_aware_datetime, require_finite
+
+
+@dataclass(frozen=True)
+class QueryWindowExclusion:
+    """Trusted source identity; overlap spans spot/futures of the same symbol.
+
+    market_type records source provenance, not a restriction on excluded markets.
+    """
+
+    symbol: str
+    exchange: str
+    market_type: str | None
+    interval: CandleInterval
+    start_time: datetime
+    end_time: datetime
+
+    def __post_init__(self) -> None:
+        for field_name in ("symbol", "exchange"):
+            value = getattr(self, field_name)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{field_name} must be a nonempty identity")
+            object.__setattr__(self, field_name, value.strip().upper())
+        if self.market_type is not None:
+            object.__setattr__(self, "market_type", self.market_type.strip().upper())
+        object.__setattr__(self, "interval", CandleInterval(self.interval))
+        require_aware_datetime(self.start_time, "start_time")
+        require_aware_datetime(self.end_time, "end_time")
+        if self.end_time <= self.start_time:
+            raise ValueError("end_time must be later than start_time")
 
 
 @dataclass(frozen=True)
@@ -29,12 +58,17 @@ class SearchOptions:
     start_time_from: datetime | None = None
     end_time_to: datetime | None = None
     exclude_symbols: tuple[str, ...] = ()
+    query_window_exclusion: QueryWindowExclusion | None = None
     min_avg_quote_volume: float | None = None
     min_max_quote_volume: float | None = None
     min_total_quote_volume: float | None = None
     min_volume_spike_ratio: float | None = None
 
     def __post_init__(self) -> None:
+        if self.query_window_exclusion is not None and not isinstance(
+            self.query_window_exclusion, QueryWindowExclusion
+        ):
+            raise ValueError("query_window_exclusion must be a QueryWindowExclusion")
         if self.top_k not in ALLOWED_RESULT_LIMITS:
             raise ValueError(f"top_k must be one of {ALLOWED_RESULT_LIMITS}")
         expected_pool_size = self.top_k * CANDIDATE_POOL_MULTIPLIER
@@ -108,6 +142,7 @@ class CandidateSegment:
     total_quote_volume: float | None = None
     volume_spike_ratio: float | None = None
     volume_trend_slope: float | None = None
+    persisted_feature: WindowFeature | None = None
 
     def __post_init__(self) -> None:
         require_aware_datetime(self.start_time, "start_time")
@@ -130,6 +165,9 @@ class CandidateSegment:
                     "candidate candles must be contiguous and start at start_time"
                 )
         object.__setattr__(self, "candles", candles)
+        if self.persisted_feature is not None:
+            if self.persisted_feature.window_size != self.window_size:
+                raise ValueError("persisted feature window size must match candidate")
 
     @property
     def symbol(self) -> str:

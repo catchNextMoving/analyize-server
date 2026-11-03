@@ -16,3 +16,7 @@ class CandidateSearchRepository(Protocol):
 
 class FeatureTableNotFoundError(RuntimeError):
     pass
+
+
+class SearchIndexNotReadyError(RuntimeError):
+    pass

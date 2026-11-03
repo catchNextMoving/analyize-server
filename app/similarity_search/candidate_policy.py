@@ -1,3 +1,4 @@
+from app.market_data.shape_identity import shape_symbol
 from app.similarity_search.models import CandidateSegment, SearchOptions
 from app.similarity_search.policy import is_supported_short_interval_market
 
@@ -13,6 +14,16 @@ def passes_candidate_filters(
     ):
         return False
     if options.include_symbols and candidate.symbol not in options.include_symbols:
+        return False
+    exclusion = options.query_window_exclusion
+    if exclusion is not None and (
+        shape_symbol(candidate.symbol, candidate.listing.exchange)
+        == shape_symbol(exclusion.symbol, exclusion.exchange)
+        and (candidate.listing.exchange or "").upper() == exclusion.exchange
+        and candidate.interval == exclusion.interval
+        and candidate.start_time < exclusion.end_time
+        and candidate.end_time > exclusion.start_time
+    ):
         return False
     if candidate.symbol in options.exclude_symbols:
         return False

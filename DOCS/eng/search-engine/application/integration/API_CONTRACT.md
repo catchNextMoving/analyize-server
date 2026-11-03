@@ -36,6 +36,8 @@ parts:
 
 This endpoint creates display-oriented `input_pattern`, search-resume `search_context`, and the applied `effective_search_options` plus hash from the submitted image and request. Spring stores `input_pattern` as `contentJson.inputPattern` on the ASSISTANT message and uses it for SSE/polling snapshots. `search_context` is not display data; it is an internal payload to persist and send back to `/searches/results`.
 
+Spring sends top-level `search_pipeline_version: "v1" | "v2"`; omission means `v1`. `/input-pattern` preserves it as `search_context.searchPipelineVersion`.
+
 ```text
 POST /api/v1/searches/results
 Content-Type: application/json
@@ -44,7 +46,11 @@ body:
 - SearchResultsRequest
 ```
 
-This endpoint receives `input_pattern`, `search_context`, and `search_options`, then returns the final `result_set`. Spring appends it to the same ASSISTANT message as `contentJson.resultSet`.
+This endpoint receives top-level `search_pipeline_version`, `input_pattern`, `search_context`, and `search_options`, then returns the final `result_set`. The top-level version must match `search_context.searchPipelineVersion`; mismatch returns HTTP 409 `SEARCH_PIPELINE_VERSION_MISMATCH`. Spring appends the result to the same ASSISTANT message as `contentJson.resultSet`.
+
+For V2, Spring must route traffic only after the backend-owned V52 sidecar units and HNSW indexes are active. Candidate retrieval filters `feature_version`, `interval_code`, and applicable replicated metadata directly on the price sidecar. Inside the same bounded candidate stage it joins the original fixed feature row and catalog, applying volume and asset/instrument/product filters before the ANN lane limit. The sidecar therefore does not duplicate volume summaries. Missing or incompatible V2 sidecar artifacts produce a failed result with `CANDIDATE_SEARCH_FAILED`; the Search Engine Server never changes that request to V1 automatically.
+
+V2 derives input-window exclusion internally from the persisted source identity and known date range; it is not a caller-supplied effective option. Overlap is excluded across spot/futures before candidate limits and after start refinement. Final results retain the highest similarity for overlapping spot/futures siblings of the same pair and interval. Existing persisted result sets are not rewritten; a fresh logical search is required to obtain changed results.
 
 ```text
 POST /api/v1/analysis/search
@@ -65,6 +71,7 @@ Minimum image request:
 ```json
 {
   "request_id": "req-001",
+  "search_pipeline_version": "v1",
   "thread_id": "thread-001",
   "user_message_id": "message-001",
   "image_ref": "spring-managed-attachment-id",
@@ -122,6 +129,7 @@ Request field rules:
 
 ```text
 request_id       required, trimmed non-empty string
+search_pipeline_version  v1 or v2; omission means v1 and routing is request-scoped
 search_profile   required for search; MVP supports fixed_window only
 distance_metric  MVP supports l2 only; cosine returns invalid_request
 window_size      rejected in initial AnalysisSearchRequest payloads (/analysis/search, /searches, /input-pattern); derived from the chart and returned in query, search_context, and effective_search_options
@@ -132,6 +140,8 @@ date_range       optional if metadata extraction can infer it from image ticks
 ```
 
 Unknown fields are rejected at every request nesting level. JSON endpoints use FastAPI validation and return HTTP 422; multipart endpoints wrap an invalid `request` part as HTTP 400 `invalid_request_json`. Datetimes must include a timezone offset, are normalized to UTC internally, and an end time must be later than its start time. Numeric search values must be finite; rerank weights must be non-negative with at least one positive weight.
+
+V1 rerank defaults are `price_shape=0.30`, `candle_shape=0.30`, `wick=0.20`, `volume_pattern=0.15`, and `volatility=0.05`. V2 defaults are `0.50`, `0.07`, `0.07`, `0.30`, and `0.06`. Explicitly supplied fields, including zero, are preserved.
 
 Intervals `5m`, `15m`, and `30m` support only Binance `BTCUSDT` and `ETHUSDT` for `SPOT` and `USD_M_FUTURES`.
 
@@ -254,6 +264,7 @@ Input pattern response:
     ]
   },
   "search_context": {
+    "searchPipelineVersion": "v2",
     "request_id": "123",
     "symbol": "BTCUSDT",
     "timeframe": "1h",
@@ -307,7 +318,7 @@ The `featureVector` array is abbreviated in this example. Its actual length is e
 
 `input_pattern.points` is display data, distinct from the full search feature. Projection policy: [query preparation](../../query_pattern/POLICY.md).
 
-`search_context` is required for `/searches/results`; the server uses its complete `featureVector`, including body and wick channels. Spring passes the `/input-pattern` `effective_search_options` back as `search_options` unchanged. V2 returns HTTP 409 `SEARCH_OPTIONS_MISMATCH` for canonical options-hash mismatch and `FEATURE_VERSION_MISMATCH` or `CONTEXT_SCHEMA_VERSION_MISMATCH` for unsupported versions.
+`search_context` is required for `/searches/results`; the server uses its complete `featureVector`, including body and wick channels. Spring passes the `/input-pattern` `effective_search_options` back as `search_options` unchanged and repeats the same top-level `search_pipeline_version`. The pipeline-version mismatch, canonical options-hash mismatch, and unsupported feature/context versions return HTTP 409 `SEARCH_PIPELINE_VERSION_MISMATCH`, `SEARCH_OPTIONS_MISMATCH`, `FEATURE_VERSION_MISMATCH`, or `CONTEXT_SCHEMA_VERSION_MISMATCH` respectively.
 
 `input_pattern.extractionMethod` is the frontend-facing data provenance field. New clients should use it to show whether the pattern came from stored DB candles, DB candles with an image tail, or image fallback. `input_pattern.extractionConfidence` measures confidence in the resulting pattern: it is `1.0` for a pure authoritative DB pattern, the DB/image-quality weighted value for a hybrid pattern, and the image shape quality score for normal image fallback. Metadata OCR confidence remains separately available as `input_pattern.sourceChart.confidence`; it does not lower a successfully reconstructed DB pattern. The existing internal search contract, `search_context.querySource`, remains unchanged.
 
@@ -532,7 +543,7 @@ HTTP 409 `ACCOUNT_TIER_MISMATCH` rejects changed tiers; HTTP 409 `ACCOUNT_TIER_C
 
 ## Request-scoped search engines
 
-`search_pipeline_version` is a compatibility wire name whose value is an extensible lowercase engine id. The service preserves the id through `search_context.searchPipelineVersion` and requires the same id at the results stage. `develop` registers only `v1`; engine implementations are added explicitly through the runtime registry.
+`search_pipeline_version` is a compatibility wire name whose value is an extensible lowercase engine id. The service preserves the id through `search_context.searchPipelineVersion` and requires the same id at the results stage. V1 and V2 are explicitly registered. Spring selects V2 only after its required backend artifacts are active; adding another runtime requires a separate explicit registration.
 
 [Korean counterpart](../../../../ko/search-engine/application/integration/API_CONTRACT_ko.md)
 
