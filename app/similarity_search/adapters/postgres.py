@@ -402,6 +402,39 @@ def _vector_literal(values: list[float]) -> str:
     return "[" + ",".join(str(float(value)) for value in values) + "]"
 
 
+def _v2_feature_join(window_size: int, channel: str, *, exact: bool) -> str:
+    sidecar_table = _price_feature_table_name(window_size)
+    fixed_table = _feature_table_name(window_size)
+    match = """
+        feature.market_symbol_id = price_feature.market_symbol_id
+        and feature.interval_code = price_feature.interval_code
+        and feature.window_start_time = price_feature.window_start_time
+        and feature.feature_version = price_feature.feature_version
+    """
+    if exact:
+        return f"""
+            from {sidecar_table} price_feature
+            join {fixed_table} feature on {match}
+        """
+    if channel == "price":
+        source_table, source_alias = sidecar_table, "price_feature"
+        lookup_table, lookup_alias = fixed_table, "feature"
+    else:
+        source_table, source_alias = fixed_table, "feature"
+        lookup_table, lookup_alias = sidecar_table, "price_feature"
+    # OFFSET 0 prevents flattening into a full-table hash join before ANN ordering.
+    # Keep the matching row and all filters before LIMIT; never truncate seeds early.
+    return f"""
+        from {source_table} {source_alias}
+        join lateral (
+            select {lookup_alias}.*
+            from {lookup_table} {lookup_alias}
+            where {match}
+            offset 0
+        ) {lookup_alias} on true
+    """
+
+
 def _v2_sidecar_query(
     window_size: int,
     price_vector: tuple[float, ...],
@@ -415,8 +448,7 @@ def _v2_sidecar_query(
     if channel not in {"price", "structure"}:
         raise ValueError("unsupported V2 retrieval channel")
     sidecar_conditions, sidecar_params = _v2_candidate_conditions(interval, options)
-    sidecar_table = _price_feature_table_name(window_size)
-    fixed_table = _feature_table_name(window_size)
+    feature_join = _v2_feature_join(window_size, channel, exact=exact)
     column = (
         "price_feature.price_embedding" if channel == "price" else "feature.embedding"
     )
@@ -452,12 +484,7 @@ def _v2_sidecar_query(
                 feature.volume_spike_ratio,
                 feature.volume_trend_slope,
                 {distance} as vector_distance
-            from {sidecar_table} price_feature
-            join {fixed_table} feature
-              on feature.market_symbol_id = price_feature.market_symbol_id
-             and feature.interval_code = price_feature.interval_code
-             and feature.window_start_time = price_feature.window_start_time
-             and feature.feature_version = price_feature.feature_version
+            {feature_join}
             join market_symbol catalog on catalog.id = price_feature.market_symbol_id
             where {" and ".join(sidecar_conditions)}
             order by {distance}

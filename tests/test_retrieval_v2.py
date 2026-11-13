@@ -116,7 +116,7 @@ def test_v2_uses_price_sidecar_and_joins_fixed_feature_by_complete_pk() -> None:
     assert "price_feature.feature_version = %s" in search_sql
     assert "price_feature.interval_code in (%s)" in search_sql
     assert search_sql.index(
-        "join chart_window_feature_fixed_12 feature"
+        "from chart_window_feature_fixed_12 feature"
     ) < search_sql.index("limit %s")
     assert "feature.embedding::text as feature_embedding" in search_sql
     assert "price_candidates.feature_embedding" in search_sql
@@ -170,7 +170,7 @@ def test_v2_applies_all_filters_before_ann_limit_and_outer_projection() -> None:
     )
     for condition in pre_limit_conditions:
         assert condition in candidate_stage
-    assert "join chart_window_feature_fixed_12 feature" in candidate_stage
+    assert "from chart_window_feature_fixed_12 feature" in candidate_stage
     assert "join market_symbol catalog" in candidate_stage
     assert "catalog.asset_class in (%s)" in candidate_stage
     assert "catalog.instrument_type in (%s)" in candidate_stage
@@ -179,7 +179,7 @@ def test_v2_applies_all_filters_before_ann_limit_and_outer_projection() -> None:
     assert "lower(coalesce" not in sql
     assert "price_feature.price_embedding <-> %s::vector" in candidate_stage
     assert "order by" in candidate_stage
-    assert "join chart_window_feature_fixed_12 feature" not in outer_stage
+    assert "chart_window_feature_fixed_12 feature" not in outer_stage
     assert "join market_symbol catalog" not in outer_stage
     assert "where " not in outer_stage.lower()
     assert "limit " not in outer_stage.lower()
