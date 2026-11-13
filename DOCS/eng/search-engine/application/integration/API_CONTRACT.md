@@ -547,6 +547,8 @@ HTTP 409 `ACCOUNT_TIER_MISMATCH` rejects changed tiers; HTTP 409 `ACCOUNT_TIER_C
 
 `search_pipeline_version` is a compatibility wire name whose value is an extensible lowercase engine id. The service preserves the id through `search_context.searchPipelineVersion` and requires the same id at the results stage. V1 and V2 are explicitly registered. Spring selects V2 only after its required backend artifacts are active; adding another runtime requires a separate explicit registration.
 
+A syntactically valid but unregistered engine id returns HTTP 200 with domain status `invalid_request` and an `invalid_search_option` warning, before provider calls or candidate retrieval. It never falls back to another engine. Progressive key, account-tier and checkpoint conflicts retain their existing HTTP error precedence.
+
 [Korean counterpart](../../../../ko/search-engine/application/integration/API_CONTRACT_ko.md)
 
 ### Candidate failure diagnostics and pending contract

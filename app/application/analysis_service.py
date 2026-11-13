@@ -17,6 +17,7 @@ from app.contracts.search import (
     InputPatternResponse,
     SearchResultsRequest,
     SearchResultsResponse,
+    WarningMessage,
 )
 from app.core.monitoring import observed_search
 from app.query_pattern.models import PreparationFailure
@@ -28,7 +29,8 @@ from app.search_intent.options import (
 from app.search_intent.options import (
     progressive_search_options as _progressive_search_options,
 )
-from app.shared.enums import CandleInterval
+from app.shared.enums import CandleInterval, SearchStatus, WarningCode
+from app.similarity_search.engine_registry import SearchEngineNotRegisteredError
 from app.similarity_search.execution import SearchExecutionService
 
 
@@ -61,7 +63,11 @@ class AnalysisService:
         image_bytes: bytes | None = None,
         image_filename: str | None = None,
     ) -> AnalysisSearchResponse:
-        request = self.search_execution.prepare_request(request)
+        try: request = self.search_execution.prepare_request(request)  # fmt: skip # noqa: E701
+        except SearchEngineNotRegisteredError as exc:
+            return self.response_mapper.request_failure(
+                _unknown_engine_failure(request, exc)
+            )
         resolved = self.request_resolver.resolve(
             request=request,
             image_bytes=image_bytes,
@@ -122,7 +128,13 @@ class AnalysisService:
         image_bytes: bytes | None = None,
         image_filename: str | None = None,
     ) -> InputPatternResponse:
-        request = self.search_execution.prepare_request(request)
+        try: request = self.search_execution.prepare_request(request)  # fmt: skip # noqa: E701
+        except SearchEngineNotRegisteredError as exc:
+            return self.response_mapper.input_pattern_failure(
+                self.response_mapper.request_failure(
+                    _unknown_engine_failure(request, exc)
+                )
+            )
         resolved = self.request_resolver.resolve(
             request=request,
             image_bytes=image_bytes,
@@ -201,3 +213,16 @@ class AnalysisService:
             execution=execution,
             development_adapters=self.development_adapters,
         )
+
+
+def _unknown_engine_failure(
+    request: AnalysisSearchRequest,
+    error: SearchEngineNotRegisteredError,
+) -> RequestResolutionFailure:
+    return RequestResolutionFailure(
+        request=request,
+        status=SearchStatus.INVALID_REQUEST,
+        warnings=[
+            WarningMessage(code=WarningCode.INVALID_SEARCH_OPTION, message=str(error))
+        ],
+    )

@@ -547,6 +547,8 @@ HTTP 409 `ACCOUNT_TIER_MISMATCH`는 등급 변경을 거절한다. HTTP 409 `ACC
 
 `search_pipeline_version`은 호환성을 위해 유지하는 wire 필드명이며, 값은 확장 가능한 소문자 엔진 ID다. 서비스는 이 ID를 `search_context.searchPipelineVersion`에 보존하고 results 단계에서 같은 ID인지 검증한다. V1과 V2를 명시적으로 등록한다. Spring은 필요한 backend artifact가 활성화된 뒤 V2를 선택하며, 다른 runtime 추가는 별도 명시적 등록이 필요하다.
 
+형식은 유효하지만 등록되지 않은 엔진 ID는 공급자 호출이나 후보 조회 전에 HTTP 200과 도메인 상태 `invalid_request`, `invalid_search_option` 경고를 반환한다. 다른 엔진으로 자동 대체하지 않는다. Progressive 키·계정 등급·체크포인트 충돌의 기존 HTTP 오류 우선순위는 유지한다.
+
 [영문 문서](../../../../eng/search-engine/application/integration/API_CONTRACT.md)
 
 ### 후보 실패 원인과 후속 계약
