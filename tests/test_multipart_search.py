@@ -12,6 +12,100 @@ from app.main import create_app
 _VALID_PNG = CANDLE_PNG
 
 
+@pytest.mark.parametrize(
+    "endpoint", ["/api/v1/searches", "/api/v1/searches/input-pattern"]
+)
+@pytest.mark.parametrize("request_filename", [None, "request.json"])
+@pytest.mark.parametrize(
+    "invalid_fields, error_location",
+    [
+        (
+            {
+                "date_range": {
+                    "start_time": "2024-01-02T00:00:00Z",
+                    "end_time": "2024-01-01T00:00:00Z",
+                }
+            },
+            ["date_range"],
+        ),
+        (
+            {
+                "date_range": {
+                    "start_time": "2024-01-01T00:00:00",
+                    "end_time": "2024-01-02T00:00:00Z",
+                }
+            },
+            ["date_range", "start_time"],
+        ),
+        (
+            {
+                "search_options": {
+                    "filters": {
+                        "start_time_from": "2024-01-02T00:00:00Z",
+                        "end_time_to": "2024-01-01T00:00:00Z",
+                    }
+                }
+            },
+            ["search_options", "filters"],
+        ),
+        (
+            {
+                "search_options": {
+                    "rerank_weights": {
+                        "price_shape": 0,
+                        "candle_shape": 0,
+                        "wick": 0,
+                        "volume_pattern": 0,
+                        "volatility": 0,
+                    }
+                }
+            },
+            ["search_options", "rerank_weights"],
+        ),
+        ({"search_options": {"top_k": 11}}, ["search_options", "top_k"]),
+    ],
+    ids=[
+        "reversed-range",
+        "naive-time",
+        "reversed-filter",
+        "zero-weights",
+        "invalid-limit",
+    ],
+)
+def test_multipart_validation_errors_are_json_serializable(
+    monkeypatch,
+    endpoint,
+    request_filename,
+    invalid_fields,
+    error_location,
+) -> None:
+    monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
+    monkeypatch.setenv("METADATA_EXTRACTOR_BACKEND", "heuristic")
+    monkeypatch.setenv("SEARCH_INTENT_RESOLVER_BACKEND", "heuristic")
+    get_settings.cache_clear()
+    client = TestClient(create_app())
+    payload = {
+        "request_id": "req-validation",
+        "prompt_text": "private-prompt",
+        **invalid_fields,
+    }
+
+    response = client.post(
+        endpoint,
+        files={"request": (request_filename, json.dumps(payload), "application/json")},
+    )
+
+    assert response.status_code == 400
+    detail = response.json()["detail"]
+    assert detail["code"] == "invalid_request_json"
+    assert detail["errors"][0]["loc"] == error_location
+    assert detail["errors"][0]["msg"]
+    assert all(
+        "input" not in error and "ctx" not in error for error in detail["errors"]
+    )
+    assert "private-prompt" not in response.text
+
+
 def test_multipart_search_extracts_metadata_from_filename(monkeypatch) -> None:
     monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
     get_settings.cache_clear()

@@ -141,6 +141,8 @@ date_range       optional if metadata extraction can infer it from image ticks
 
 Unknown fields are rejected at every request nesting level. JSON endpoints use FastAPI validation and return HTTP 422; multipart endpoints wrap an invalid `request` part as HTTP 400 `invalid_request_json`. Datetimes must include a timezone offset, are normalized to UTC internally, and an end time must be later than its start time. Numeric search values must be finite; rerank weights must be non-negative with at least one positive weight.
 
+Multipart validation details include the error type, field location, and message, while omitting raw input and internal exception context. Date-range and weight validation failures use the same serializable HTTP 400 response.
+
 V1 rerank defaults are `price_shape=0.30`, `candle_shape=0.30`, `wick=0.20`, `volume_pattern=0.15`, and `volatility=0.05`. V2 defaults are `0.50`, `0.07`, `0.07`, `0.30`, and `0.06`. Explicitly supplied fields, including zero, are preserved.
 
 Intervals `5m`, `15m`, and `30m` support only Binance `BTCUSDT` and `ETHUSDT` for `SPOT` and `USD_M_FUTURES`.

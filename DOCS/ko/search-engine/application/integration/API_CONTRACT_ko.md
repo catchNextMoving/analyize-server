@@ -141,6 +141,8 @@ date_range       이미지 tick에서 추정할 수 있으면 생략 가능
 
 요청의 모든 중첩 단계에서 알 수 없는 필드를 거절한다. JSON endpoint는 FastAPI validation으로 HTTP 422를 반환하고, multipart endpoint는 잘못된 `request` part를 HTTP 400 `invalid_request_json`으로 감싼다. datetime에는 timezone offset이 있어야 하며 내부에서는 UTC로 정규화하고 종료 시각은 시작 시각보다 뒤여야 한다. 검색 수치에는 NaN/Inf를 허용하지 않으며 rerank weight는 음수가 아니고 적어도 하나는 0보다 커야 한다.
 
+Multipart 검증 오류 상세에는 오류 유형, 필드 위치, 메시지를 포함하고 원본 입력과 내부 예외 context는 제외한다. 날짜 범위와 가중치 검증 실패에도 동일하게 직렬화 가능한 HTTP 400 응답을 반환한다.
+
 V1 rerank 기본값은 `price_shape=0.30`, `candle_shape=0.30`, `wick=0.20`, `volume_pattern=0.15`, `volatility=0.05`다. V2 기본값은 순서대로 `0.50`, `0.07`, `0.07`, `0.30`, `0.06`다. 0을 포함해 명시적으로 전달한 필드는 그대로 보존한다.
 
 `5m`, `15m`, `30m`은 Binance `BTCUSDT`, `ETHUSDT`의 `SPOT`, `USD_M_FUTURES`만 지원한다.
