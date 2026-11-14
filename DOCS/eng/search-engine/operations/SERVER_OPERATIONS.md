@@ -79,6 +79,8 @@ Invoke-RestMethod -Uri 'http://127.0.0.1:8000/api/v1/health/readiness' -Method G
 
 Readiness checks every configured PostgreSQL and idempotency Redis dependency. It returns HTTP `200` only when all configured dependencies respond; a configured but unreachable DB or Redis returns `503` with the corresponding `database` or `redis` field set to `unreachable`.
 
+Readiness runs its synchronous dependency checks in the HTTP worker thread pool so a slow database or Redis probe does not block the event loop or the liveness endpoint.
+
 Inspect the process listening on port 8000:
 
 ```powershell

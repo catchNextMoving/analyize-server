@@ -141,6 +141,8 @@ date_range       optional if metadata extraction can infer it from image ticks
 
 Unknown fields are rejected at every request nesting level. JSON endpoints use FastAPI validation and return HTTP 422; multipart endpoints wrap an invalid `request` part as HTTP 400 `invalid_request_json`. Datetimes must include a timezone offset, are normalized to UTC internally, and an end time must be later than its start time. Numeric search values must be finite; rerank weights must be non-negative with at least one positive weight.
 
+Multipart validation details include the error type, field location, and message, while omitting raw input and internal exception context. Date-range and weight validation failures use the same serializable HTTP 400 response.
+
 V1 rerank defaults are `price_shape=0.30`, `candle_shape=0.30`, `wick=0.20`, `volume_pattern=0.15`, and `volatility=0.05`. V2 defaults are `0.50`, `0.07`, `0.07`, `0.30`, and `0.06`. Explicitly supplied fields, including zero, are preserved.
 
 Intervals `5m`, `15m`, and `30m` support only Binance `BTCUSDT` and `ETHUSDT` for `SPOT` and `USD_M_FUTURES`.
@@ -544,6 +546,8 @@ HTTP 409 `ACCOUNT_TIER_MISMATCH` rejects changed tiers; HTTP 409 `ACCOUNT_TIER_C
 ## Request-scoped search engines
 
 `search_pipeline_version` is a compatibility wire name whose value is an extensible lowercase engine id. The service preserves the id through `search_context.searchPipelineVersion` and requires the same id at the results stage. V1 and V2 are explicitly registered. Spring selects V2 only after its required backend artifacts are active; adding another runtime requires a separate explicit registration.
+
+A syntactically valid but unregistered engine id returns HTTP 200 with domain status `invalid_request` and an `invalid_search_option` warning, before provider calls or candidate retrieval. It never falls back to another engine. Progressive key, account-tier and checkpoint conflicts retain their existing HTTP error precedence.
 
 [Korean counterpart](../../../../ko/search-engine/application/integration/API_CONTRACT_ko.md)
 

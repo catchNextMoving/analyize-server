@@ -1,9 +1,13 @@
+import asyncio
 import os
 import subprocess
 import sys
 from contextlib import contextmanager
 from pathlib import Path
+from threading import Event
 
+import httpx
+import pytest
 from fastapi.testclient import TestClient
 
 import app.core.config as config
@@ -11,6 +15,54 @@ import app.main as main
 from app import __version__
 from app.core.config import get_settings
 from app.main import create_app
+
+
+@pytest.mark.parametrize("dependency", ["database", "redis"])
+def test_slow_readiness_dependency_does_not_block_health(monkeypatch, dependency):
+    health_completed = Event()
+    health_completed_during_probe = []
+
+    def probe():
+        health_completed_during_probe.append(health_completed.wait(timeout=2))
+        raise RuntimeError("dependency unavailable")
+
+    class SlowDatabase:
+        def connect(self): return probe()  # fmt: skip # noqa: E704
+
+    class SlowRedis:
+        def ping(self): return probe()  # fmt: skip # noqa: E704
+
+    monkeypatch.setattr(config, "_file_env_values", lambda: {})
+    monkeypatch.setenv("SEARCH_REPOSITORY_BACKEND", "memory")
+    get_settings.cache_clear()
+    app = create_app()
+    app.state.postgres_connection_factory = (
+        SlowDatabase() if dependency == "database" else None
+    )
+    app.state.search_idempotency_redis_client = (
+        SlowRedis() if dependency == "redis" else None
+    )
+
+    async def request_both():
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+
+            async def health():
+                response = await client.get("/api/v1/health")
+                health_completed.set()
+                return response
+
+            return await asyncio.gather(
+                client.get("/api/v1/health/readiness"), health()
+            )
+
+    readiness, health = asyncio.run(request_both())
+
+    assert health.status_code == 200
+    assert readiness.status_code == 503
+    assert readiness.json()[dependency] == "unreachable"
+    assert health_completed_during_probe == [True]
 
 
 def test_release_version_environment_overrides_the_source_default() -> None:
