@@ -7,8 +7,8 @@ from app.market_data.models import Candle
 from app.patterns.models import WindowFeature
 from app.shared.enums import CandleInterval, SearchProfile
 from app.similarity_search.models import CandidateSegment
-from app.similarity_search.ranking import RankingDataError, RankingService
-from app.similarity_search.ranking_models import RankingWeights
+from app.similarity_search.ranking import RankingService
+from app.similarity_search.ranking_models import RankingDataError, RankingWeights
 
 
 def test_reranking_prefers_matching_price_direction() -> None:

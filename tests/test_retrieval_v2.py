@@ -3,14 +3,20 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from app.adapters.postgres import PostgresConnectionFactory
+from app.core.config import Settings
 from app.patterns.models import FEATURE_VERSION, WindowFeature
 from app.shared.enums import CandleInterval, ProductForm
+from app.shared.external_io import RepositoryTimeout, RepositoryUnavailable
 from app.similarity_search.adapters.postgres import PostgresCandidateSearchRepository
+from app.similarity_search.adapters.postgres_fusion import fuse_rows
+from app.similarity_search.adapters.postgres_v2 import (
+    PostgresV2CandidateSearchRepository,
+)
 from app.similarity_search.models import SearchOptions
 from app.similarity_search.ports import SearchIndexNotReadyError
 from app.similarity_search.retrieval_policy import (
     candidate_window_sizes,
-    fuse_rows,
     resampled_query,
 )
 
@@ -98,9 +104,7 @@ def _candle_rows():
 
 def test_v2_uses_price_sidecar_and_joins_fixed_feature_by_complete_pk() -> None:
     connection = _Connection([[_candidate_row()], [], _candle_rows()])
-    repository = PostgresCandidateSearchRepository(
-        _Factory(connection), pipeline_version="v2"
-    )
+    repository = PostgresV2CandidateSearchRepository(_Factory(connection))
 
     candidates = repository.search(_feature(), CandleInterval.ONE_HOUR, SearchOptions())
 
@@ -132,9 +136,7 @@ def test_v2_uses_price_sidecar_and_joins_fixed_feature_by_complete_pk() -> None:
 
 def test_v2_applies_all_filters_before_ann_limit_and_outer_projection() -> None:
     connection = _Connection([[], []])
-    repository = PostgresCandidateSearchRepository(
-        _Factory(connection), pipeline_version="v2"
-    )
+    repository = PostgresV2CandidateSearchRepository(_Factory(connection))
     options = SearchOptions(
         candidate_intervals=(CandleInterval.ONE_HOUR,),
         market_types=("USD_M_FUTURES",),
@@ -203,8 +205,8 @@ def test_missing_v2_sidecar_is_reported_as_index_not_ready() -> None:
     class UndefinedTable(Exception):
         sqlstate = "42P01"
 
-    repository = PostgresCandidateSearchRepository(
-        _Factory(_Connection(error=UndefinedTable())), pipeline_version="v2"
+    repository = PostgresV2CandidateSearchRepository(
+        _Factory(_Connection(error=UndefinedTable()))
     )
 
     with pytest.raises(SearchIndexNotReadyError, match="sidecar"):
@@ -222,3 +224,104 @@ def test_retrieval_resamples_channels_and_fuses_lanes_by_rank() -> None:
         row["market_symbol_id"]
         for row in fuse_rows([[first, second], [first, third]], 3)
     ] == [1, 2, 3]
+
+
+class _DatabaseFailure(Exception):
+    def __init__(self, sqlstate): self.sqlstate = sqlstate  # fmt: skip
+
+
+class _RestartConnection:
+    def __init__(self, result_sets, fail_at=None, sqlstate="57P01"):
+        self.result_sets = list(result_sets)
+        self.fail_at = fail_at
+        self.sqlstate = sqlstate
+        self.query_count = 0
+        self.hnsw_settings = 0
+        self.closed = False
+
+    def execute(self, sql, params=None):
+        if "set_config('hnsw.ef_search'" in sql:
+            self.hnsw_settings += 1
+            return _Result([])
+        if sql.startswith("select set_config"): return _Result([])  # fmt: skip # noqa: E701
+        self.query_count += 1
+        if self.query_count == self.fail_at: raise _DatabaseFailure(self.sqlstate)  # fmt: skip # noqa: E701
+        return _Result(self.result_sets.pop(0))
+
+    def close(self): self.closed = True  # fmt: skip
+
+
+@pytest.mark.parametrize("fail_at", [1, 2, 3])
+def test_v2_replays_all_lanes_and_candle_load_after_connection_failure(fail_at):
+    result_sets = [[_candidate_row()], [], _candle_rows()]
+    first = _RestartConnection(result_sets, fail_at=fail_at)
+    second = _RestartConnection(result_sets)
+    remaining = iter([first, second])
+    opened = []
+
+    def connect(*_args, **_kwargs):
+        connection = next(remaining)
+        opened.append(connection)
+        return connection
+
+    factory = PostgresConnectionFactory(
+        Settings(database_url="postgresql://localhost/test"),
+        connector=connect,
+        database_error_type=_DatabaseFailure,
+    )
+    repository = PostgresV2CandidateSearchRepository(factory, hnsw_ef_search=200)
+    results = repository.search(_feature(), CandleInterval.ONE_HOUR, SearchOptions())
+
+    assert len(results) == 1
+    assert len(opened) == 2
+    assert first.closed and second.closed
+    assert first.hnsw_settings == second.hnsw_settings == 1
+    assert second.query_count == 3
+    assert len(results[0].candles) == 12
+
+
+@pytest.mark.parametrize(
+    ("sqlstate", "error"),
+    [
+        ("57014", RepositoryTimeout),
+        ("42P01", SearchIndexNotReadyError),
+        ("42703", SearchIndexNotReadyError),
+        ("42601", RepositoryUnavailable),
+    ],
+)
+def test_v2_does_not_retry_timeouts_or_permanent_database_failures(sqlstate, error):
+    connection = _RestartConnection([], fail_at=1, sqlstate=sqlstate)
+    opened = []
+
+    def connect(*_args, **_kwargs):
+        opened.append(connection)
+        return connection
+
+    factory = PostgresConnectionFactory(
+        Settings(database_url="postgresql://localhost/test"),
+        connector=connect,
+        database_error_type=_DatabaseFailure,
+    )
+    repository = PostgresV2CandidateSearchRepository(factory)
+    with pytest.raises(error): repository.search(_feature(), CandleInterval.ONE_HOUR, SearchOptions())  # fmt: skip # noqa: E701
+    assert len(opened) == 1
+    assert connection.closed
+
+
+def test_v2_stops_after_one_connection_retry():
+    opened = []
+
+    def connect(*_args, **_kwargs):
+        connection = _RestartConnection([], fail_at=1)
+        opened.append(connection)
+        return connection
+
+    factory = PostgresConnectionFactory(
+        Settings(database_url="postgresql://localhost/test"),
+        connector=connect,
+        database_error_type=_DatabaseFailure,
+    )
+    repository = PostgresV2CandidateSearchRepository(factory)
+    with pytest.raises(RepositoryUnavailable): repository.search(_feature(), CandleInterval.ONE_HOUR, SearchOptions())  # fmt: skip # noqa: E701
+    assert len(opened) == 2
+    assert all(connection.closed for connection in opened)

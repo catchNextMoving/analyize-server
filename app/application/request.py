@@ -4,6 +4,7 @@ from app.application.clarification import (
     metadata_clarification_fields,
     with_missing_chart_metadata_warning,
 )
+from app.application.search_options import integrated_scope_missing_fields
 from app.chart_interpretation.image.chart_image_validation import (
     ChartImageKind,
     LocalChartImageValidator,
@@ -17,7 +18,6 @@ from app.contracts.search import (
 from app.core.monitoring import measure_stage
 from app.market_data.models import ResolvedMarketSymbol
 from app.market_data.resolver import MarketSymbolResolver
-from app.search_intent.options import integrated_scope_missing_fields
 from app.search_intent.resolution import SearchIntentResolver
 from app.shared.enums import (
     DistanceMetric,

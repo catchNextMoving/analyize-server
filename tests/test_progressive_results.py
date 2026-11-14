@@ -226,6 +226,7 @@ def test_search_results_uses_search_context_source_and_reloads_query_candles() -
 
     class SpyRankingService(RankingService):
         def __init__(self) -> None:
+            super().__init__()
             self.query_candle_count = 0
             self.query_source = None
 

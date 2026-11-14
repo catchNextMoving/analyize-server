@@ -1,9 +1,9 @@
 import pytest
 from pydantic import ValidationError
 
+from app.application.search_options import _scope_missing_fields
 from app.chart_interpretation.metadata.models import ExtractedChartMetadata
 from app.contracts.search import AnalysisSearchRequest, SearchFilters
-from app.search_intent.options import _scope_missing_fields
 from app.search_intent.resolution import (
     HeuristicSearchIntentResolver,
     resolution_from_payload,

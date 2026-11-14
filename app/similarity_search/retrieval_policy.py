@@ -1,10 +1,8 @@
 """Bounded deterministic retrieval policy for V2 sidecar search."""
 
 from dataclasses import replace
-from itertools import zip_longest
 from math import ceil, log, sqrt
 from statistics import mean, pstdev
-from typing import Any
 
 from app.market_data.intervals import interval_duration
 from app.market_data.models import Candle
@@ -62,35 +60,6 @@ def resampled_query(query_feature: WindowFeature, window_size: int) -> WindowFea
 
 def lane_row_budget(pool_size: int, lane_count: int) -> int:
     return ceil(RETRIEVAL_OVERFETCH * pool_size / lane_count)
-
-
-def row_identity(row: dict[str, Any]) -> tuple[Any, ...]:
-    return (
-        row["market_symbol_id"],
-        row["interval_code"],
-        row["window_start_time"],
-        row["feature_version"],
-        row["window_size"],
-    )
-
-
-def fuse_rows(lanes: list[list[dict[str, Any]]], limit: int) -> list[dict[str, Any]]:
-    """Fuse by within-lane rank; distances across dimensions are incomparable."""
-
-    selected: list[dict[str, Any]] = []
-    seen: set[tuple[Any, ...]] = set()
-    for rank_rows in zip_longest(*lanes):
-        for row in rank_rows:
-            if row is None:
-                continue
-            identity = row_identity(row)
-            if identity in seen:
-                continue
-            seen.add(identity)
-            selected.append(row)
-            if len(selected) >= limit:
-                return selected
-    return selected
 
 
 def price_distance(query: WindowFeature, candidate: WindowFeature) -> float:

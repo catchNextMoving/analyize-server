@@ -1,6 +1,9 @@
 from dataclasses import dataclass
 from math import isfinite
+from typing import Protocol
 
+from app.market_data.models import Candle
+from app.patterns.models import WindowFeature
 from app.shared.enums import QuerySourceType
 from app.similarity_search.models import CandidateSegment
 
@@ -45,3 +48,21 @@ class RankedCandidate:
     score: float
     scores: SimilarityScores
     query_source: QuerySourceType
+
+
+class RankingDataError(ValueError): pass  # fmt: skip # noqa: E701
+
+
+class RankingStrategy(Protocol):
+    def score(
+        self,
+        query_candles: list[Candle],
+        candidate: CandidateSegment,
+        weights: RankingWeights,
+        query_source: QuerySourceType,
+        query_feature: WindowFeature | None,
+    ) -> RankedCandidate: ...
+
+    def sort_key(
+        self, result: RankedCandidate
+    ) -> tuple[float, float] | tuple[float, float, str]: ...
