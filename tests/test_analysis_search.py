@@ -28,7 +28,7 @@ from app.query_pattern.models import PreparationFailure
 from app.search_intent.options import candidate_intervals, candidate_pool_size
 from app.shared.enums import CandleInterval, TimeframeMode
 from app.shared.external_io import RepositoryResultLimitExceeded
-from app.similarity_search.adapters.postgres import _feature_table_name
+from app.similarity_search.adapters.postgres_filters import _feature_table_name
 from app.similarity_search.models import SearchOptions
 from app.similarity_search.ports import (
     CandidateSearchRepository,

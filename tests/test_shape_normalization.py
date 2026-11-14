@@ -1,10 +1,10 @@
 import pytest
 
+from app.chart_interpretation.shape.shape_models import ImageShapePoint
 from app.chart_interpretation.shape.shape_normalization import (
     normalize_feature_price_levels,
 )
-from app.chart_interpretation.shape.shape_sampling import (
-    ImageShapePoint,
+from app.chart_interpretation.shape.shape_postprocessing import (
     normalize_shape_price_levels,
 )
 from app.patterns.models import CandleFeaturePoint

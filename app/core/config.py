@@ -85,6 +85,15 @@ class Settings:
     db_start_tolerance_intervals: int = 2
 
     def __post_init__(self) -> None:
+        _require_int_at_least("SEARCH_MAX_CONCURRENCY", self.search_max_concurrency, 1)
+        self._normalize_and_validate_labels()
+        self._validate_service()
+        self._validate_database()
+        self._validate_image_limits()
+        self._validate_idempotency()
+        self._validate_execution()
+
+    def _normalize_and_validate_labels(self) -> None:
         object.__setattr__(self, "app_name", self.app_name.strip())
         object.__setattr__(self, "app_env", _normalize_app_env(self.app_env))
         object.__setattr__(self, "api_prefix", self.api_prefix.strip())
@@ -159,6 +168,7 @@ class Settings:
             self.openai_metadata_timezone.strip(),
         )
 
+    def _validate_service(self) -> None:
         if not self.app_name:
             raise ValueError("APP_NAME must not be empty")
         if (
@@ -245,6 +255,7 @@ class Settings:
                 f"{self.openai_metadata_timezone}"
             ) from exc
 
+    def _validate_database(self) -> None:
         _require_int_between(
             "DATABASE_CONNECT_TIMEOUT_SECONDS",
             self.database_connect_timeout_seconds,
@@ -286,6 +297,8 @@ class Settings:
             144,
             MAX_SOURCE_CANDLES,
         )
+
+    def _validate_image_limits(self) -> None:
         _require_int_between(
             "SEARCH_MAX_IMAGE_BYTES",
             self.search_max_image_bytes,
@@ -304,6 +317,8 @@ class Settings:
             1,
             MAX_IMAGE_DIMENSION,
         )
+
+    def _validate_idempotency(self) -> None:
         _require_int_between(
             "SEARCH_IDEMPOTENCY_REDIS_PORT",
             self.search_idempotency_redis_port,
@@ -350,13 +365,13 @@ class Settings:
                 "SEARCH_IDEMPOTENCY_RETRY_AFTER_SECONDS must be less than "
                 "SEARCH_IDEMPOTENCY_IN_PROGRESS_TTL_SECONDS"
             )
-        _require_int_at_least("SEARCH_MAX_CONCURRENCY", self.search_max_concurrency, 1)
-        _require_int_between(
-            "OCR_ENGINE_POOL_SIZE",
-            self.ocr_engine_pool_size,
-            1,
-            self.search_max_concurrency,
-        )
+
+    def _validate_execution(self) -> None:
+        _require_int_at_least("OCR_ENGINE_POOL_SIZE", self.ocr_engine_pool_size, 1)
+        if self.ocr_engine_pool_size > self.search_max_concurrency:
+            raise ValueError(
+                f"OCR_ENGINE_POOL_SIZE must be less than or equal to {self.search_max_concurrency}"
+            )
         logical_cpu_count = os.cpu_count() or 1
         for attribute, variable in (
             ("opencv_num_threads", "OPENCV_NUM_THREADS"),
@@ -365,7 +380,11 @@ class Settings:
         ):
             value = getattr(self, attribute)
             if value is not None:
-                _require_int_between(variable, value, 1, logical_cpu_count)
+                _require_int_at_least(variable, value, 1)
+                if value > logical_cpu_count:
+                    raise ValueError(
+                        f"{variable} must be less than or equal to {logical_cpu_count}"
+                    )
         _require_int_between(
             "OPENAI_REQUEST_TIMEOUT_SECONDS",
             self.openai_request_timeout_seconds,
@@ -432,62 +451,24 @@ def _require_finite_range(
         raise ValueError(f"{name} must be less than or equal to {maximum}")
 
 
-def _int_env(
-    name: str,
-    default: str,
-    min_value: int | None = None,
-    max_value: int | None = None,
-) -> int:
-    raw_value = _env(name, default)
-    try:
-        value = int(raw_value)
+def _int_env(name: str, default: str) -> int:
+    try: return int(_env(name, default))  # fmt: skip # noqa: E701
     except (TypeError, ValueError) as exc:
         raise ValueError(f"{name} must be an integer") from exc
-    if min_value is not None and value < min_value:
-        raise ValueError(f"{name} must be greater than or equal to {min_value}")
-    if max_value is not None and value > max_value:
-        raise ValueError(f"{name} must be less than or equal to {max_value}")
-    return value
 
 
-def _optional_int_env(
-    name: str,
-    *,
-    min_value: int | None = None,
-    max_value: int | None = None,
-) -> int | None:
+def _optional_int_env(name: str) -> int | None:
     raw_value = _optional_env(name)
-    if raw_value is None:
-        return None
-    try:
-        value = int(raw_value)
+    if raw_value is None: return None  # fmt: skip # noqa: E701
+    try: return int(raw_value)  # fmt: skip # noqa: E701
     except ValueError as exc:
         raise ValueError(f"{name} must be an integer") from exc
-    if min_value is not None and value < min_value:
-        raise ValueError(f"{name} must be greater than or equal to {min_value}")
-    if max_value is not None and value > max_value:
-        raise ValueError(f"{name} must be less than or equal to {max_value}")
-    return value
 
 
-def _float_env(
-    name: str,
-    default: str,
-    min_value: float | None = None,
-    max_value: float | None = None,
-) -> float:
-    raw_value = _env(name, default)
-    try:
-        value = float(raw_value)
+def _float_env(name: str, default: str) -> float:
+    try: return float(_env(name, default))  # fmt: skip # noqa: E701
     except (TypeError, ValueError) as exc:
         raise ValueError(f"{name} must be a number") from exc
-    if not isfinite(value):
-        raise ValueError(f"{name} must be finite")
-    if min_value is not None and value < min_value:
-        raise ValueError(f"{name} must be greater than or equal to {min_value}")
-    if max_value is not None and value > max_value:
-        raise ValueError(f"{name} must be less than or equal to {max_value}")
-    return value
 
 
 def _bool_env(name: str, default: str = "false") -> bool:
@@ -500,7 +481,7 @@ def _bool_env(name: str, default: str = "false") -> bool:
     raise ValueError(f"{name} must be a boolean")
 
 
-def _duration_seconds_env(name: str, default: str, min_value: float = 0.0) -> float:
+def _duration_seconds_env(name: str, default: str) -> float:
     raw_value = _env(name, default)
     normalized = raw_value.strip().lower() if raw_value is not None else ""
     match = re.fullmatch(r"(\d+(?:\.\d+)?)(ms|s|m)?", normalized)
@@ -509,25 +490,28 @@ def _duration_seconds_env(name: str, default: str, min_value: float = 0.0) -> fl
     value = float(match.group(1))
     unit = match.group(2) or "s"
     seconds = value * {"ms": 0.001, "s": 1.0, "m": 60.0}[unit]
-    if seconds < min_value:
-        raise ValueError(f"{name} must be greater than or equal to {min_value} seconds")
     return seconds
 
 
 @lru_cache
 def get_settings() -> Settings:
-    app_env = _normalize_app_env(_env("APP_ENV", "local"))
-    metadata_model = _env("OPENAI_METADATA_MODEL", "gpt-5.5")
-    search_max_concurrency = _int_env("SEARCH_MAX_CONCURRENCY", "4", min_value=1)
-    logical_cpu_count = os.cpu_count() or 1
+    app_env = _normalize_app_env(_env("APP_ENV", Settings.app_env))
+    metadata_model = _env("OPENAI_METADATA_MODEL", Settings.openai_metadata_model)
+    search_max_concurrency = _int_env(
+        "SEARCH_MAX_CONCURRENCY", str(Settings.search_max_concurrency)
+    )
     return Settings(
-        app_name=_env("APP_NAME", "Catch Next Moving API"),
+        app_name=_env("APP_NAME", Settings.app_name),
         app_env=app_env,
-        api_prefix=_env("API_PREFIX", "/api/v1"),
-        monitoring_enabled=_bool_env("MONITORING_ENABLED", "false"),
-        monitoring_username=_env("MONITORING_USERNAME", "prometheus"),
+        api_prefix=_env("API_PREFIX", Settings.api_prefix),
+        monitoring_enabled=_bool_env(
+            "MONITORING_ENABLED", str(Settings.monitoring_enabled)
+        ),
+        monitoring_username=_env("MONITORING_USERNAME", Settings.monitoring_username),
         monitoring_password=_optional_env("MONITORING_PASSWORD"),
-        monitoring_json_logs=_bool_env("MONITORING_JSON_LOGS", "false"),
+        monitoring_json_logs=_bool_env(
+            "MONITORING_JSON_LOGS", str(Settings.monitoring_json_logs)
+        ),
         monitoring_log_file=_optional_env("MONITORING_LOG_FILE"),
         monitoring_environment=_optional_env("MONITORING_ENVIRONMENT"),
         monitoring_instance=_optional_env("MONITORING_INSTANCE")
@@ -538,137 +522,113 @@ def get_settings() -> Settings:
         database_password=_database_password(app_env),
         database_connect_timeout_seconds=_int_env(
             "DATABASE_CONNECT_TIMEOUT_SECONDS",
-            "5",
-            min_value=1,
-            max_value=SEARCH_OPERATION_SLA_SECONDS - 1,
+            str(Settings.database_connect_timeout_seconds),
         ),
         database_statement_timeout_seconds=_int_env(
             "DATABASE_STATEMENT_TIMEOUT_SECONDS",
-            "20",
-            min_value=1,
-            max_value=SEARCH_OPERATION_SLA_SECONDS - 1,
+            str(Settings.database_statement_timeout_seconds),
         ),
         database_pool_min_size=_int_env(
-            "DATABASE_POOL_MIN_SIZE",
-            "1",
-            min_value=1,
-            max_value=64,
+            "DATABASE_POOL_MIN_SIZE", str(Settings.database_pool_min_size)
         ),
         database_pool_max_size=_int_env(
-            "DATABASE_POOL_MAX_SIZE",
-            str(search_max_concurrency),
-            min_value=1,
-            max_value=64,
+            "DATABASE_POOL_MAX_SIZE", str(search_max_concurrency)
         ),
         database_pool_acquire_timeout_seconds=_duration_seconds_env(
             "DATABASE_POOL_ACQUIRE_TIMEOUT",
-            "5s",
-            min_value=0.001,
+            str(Settings.database_pool_acquire_timeout_seconds),
         ),
         database_max_source_candles=_int_env(
-            "DATABASE_MAX_SOURCE_CANDLES",
-            str(MAX_SOURCE_CANDLES),
-            min_value=144,
-            max_value=MAX_SOURCE_CANDLES,
+            "DATABASE_MAX_SOURCE_CANDLES", str(Settings.database_max_source_candles)
         ),
         search_max_image_bytes=_int_env(
-            "SEARCH_MAX_IMAGE_BYTES",
-            str(MAX_IMAGE_BYTES),
-            min_value=1,
-            max_value=MAX_IMAGE_BYTES,
+            "SEARCH_MAX_IMAGE_BYTES", str(Settings.search_max_image_bytes)
         ),
         search_max_image_pixels=_int_env(
-            "SEARCH_MAX_IMAGE_PIXELS",
-            str(MAX_IMAGE_PIXELS),
-            min_value=1,
-            max_value=MAX_IMAGE_PIXELS,
+            "SEARCH_MAX_IMAGE_PIXELS", str(Settings.search_max_image_pixels)
         ),
         search_max_image_dimension=_int_env(
-            "SEARCH_MAX_IMAGE_DIMENSION",
-            str(MAX_IMAGE_DIMENSION),
-            min_value=1,
-            max_value=MAX_IMAGE_DIMENSION,
+            "SEARCH_MAX_IMAGE_DIMENSION", str(Settings.search_max_image_dimension)
         ),
         search_idempotency_redis_host=_optional_env("SEARCH_IDEMPOTENCY_REDIS_HOST"),
         search_idempotency_redis_port=_int_env(
-            "SEARCH_IDEMPOTENCY_REDIS_PORT",
-            "6380",
-            min_value=1,
-            max_value=65535,
+            "SEARCH_IDEMPOTENCY_REDIS_PORT", str(Settings.search_idempotency_redis_port)
         ),
         search_idempotency_redis_password=_optional_env(
             "SEARCH_IDEMPOTENCY_REDIS_PASSWORD"
         ),
         search_idempotency_redis_database=_int_env(
-            "SEARCH_IDEMPOTENCY_REDIS_DATABASE", "0", min_value=0
+            "SEARCH_IDEMPOTENCY_REDIS_DATABASE",
+            str(Settings.search_idempotency_redis_database),
         ),
         search_idempotency_redis_connect_timeout_seconds=_duration_seconds_env(
-            "SEARCH_IDEMPOTENCY_REDIS_CONNECT_TIMEOUT", "2s", min_value=0.001
+            "SEARCH_IDEMPOTENCY_REDIS_CONNECT_TIMEOUT",
+            str(Settings.search_idempotency_redis_connect_timeout_seconds),
         ),
         search_idempotency_redis_command_timeout_seconds=_duration_seconds_env(
-            "SEARCH_IDEMPOTENCY_REDIS_COMMAND_TIMEOUT", "2s", min_value=0.001
+            "SEARCH_IDEMPOTENCY_REDIS_COMMAND_TIMEOUT",
+            str(Settings.search_idempotency_redis_command_timeout_seconds),
         ),
         search_idempotency_redis_ssl_enabled=_bool_env(
-            "SEARCH_IDEMPOTENCY_REDIS_SSL_ENABLED", "false"
+            "SEARCH_IDEMPOTENCY_REDIS_SSL_ENABLED",
+            str(Settings.search_idempotency_redis_ssl_enabled),
         ),
         search_idempotency_redis_key_prefix=_env(
             "SEARCH_IDEMPOTENCY_REDIS_KEY_PREFIX",
-            "weasel:chart-search:idempotency",
+            Settings.search_idempotency_redis_key_prefix,
         ),
         search_idempotency_in_progress_ttl_seconds=_int_env(
             "SEARCH_IDEMPOTENCY_IN_PROGRESS_TTL_SECONDS",
-            str(SEARCH_OPERATION_SLA_SECONDS),
-            min_value=SEARCH_OPERATION_SLA_SECONDS,
+            str(Settings.search_idempotency_in_progress_ttl_seconds),
         ),
         search_idempotency_completed_ttl_seconds=_int_env(
-            "SEARCH_IDEMPOTENCY_COMPLETED_TTL_SECONDS", "3600", min_value=1
+            "SEARCH_IDEMPOTENCY_COMPLETED_TTL_SECONDS",
+            str(Settings.search_idempotency_completed_ttl_seconds),
         ),
         search_idempotency_retry_after_seconds=_int_env(
-            "SEARCH_IDEMPOTENCY_RETRY_AFTER_SECONDS", "5", min_value=1
+            "SEARCH_IDEMPOTENCY_RETRY_AFTER_SECONDS",
+            str(Settings.search_idempotency_retry_after_seconds),
         ),
-        search_retrieval_mode=_env("SEARCH_RETRIEVAL_MODE", "ann"),
+        search_retrieval_mode=_env(
+            "SEARCH_RETRIEVAL_MODE", Settings.search_retrieval_mode
+        ),
         search_hnsw_ef_search=_int_env(
-            "SEARCH_HNSW_EF_SEARCH", "200", min_value=40, max_value=1000
+            "SEARCH_HNSW_EF_SEARCH", str(Settings.search_hnsw_ef_search)
         ),
         search_hnsw_max_scan_tuples=_int_env(
-            "SEARCH_HNSW_MAX_SCAN_TUPLES", "20000", min_value=1000, max_value=1000000
+            "SEARCH_HNSW_MAX_SCAN_TUPLES", str(Settings.search_hnsw_max_scan_tuples)
         ),
-        search_repository_backend=_env("SEARCH_REPOSITORY_BACKEND", "auto"),
+        search_repository_backend=_env(
+            "SEARCH_REPOSITORY_BACKEND", Settings.search_repository_backend
+        ),
         search_max_concurrency=search_max_concurrency,
         ocr_engine_pool_size=_int_env(
-            "OCR_ENGINE_POOL_SIZE",
-            "1",
-            min_value=1,
-            max_value=search_max_concurrency,
+            "OCR_ENGINE_POOL_SIZE", str(Settings.ocr_engine_pool_size)
         ),
-        opencv_num_threads=_optional_int_env(
-            "OPENCV_NUM_THREADS", min_value=1, max_value=logical_cpu_count
+        opencv_num_threads=_optional_int_env("OPENCV_NUM_THREADS"),
+        ocr_onnx_intra_op_threads=_optional_int_env("OCR_ONNX_INTRA_OP_THREADS"),
+        ocr_onnx_inter_op_threads=_optional_int_env("OCR_ONNX_INTER_OP_THREADS"),
+        metadata_extractor_backend=_env(
+            "METADATA_EXTRACTOR_BACKEND", Settings.metadata_extractor_backend
         ),
-        ocr_onnx_intra_op_threads=_optional_int_env(
-            "OCR_ONNX_INTRA_OP_THREADS", min_value=1, max_value=logical_cpu_count
-        ),
-        ocr_onnx_inter_op_threads=_optional_int_env(
-            "OCR_ONNX_INTER_OP_THREADS", min_value=1, max_value=logical_cpu_count
-        ),
-        metadata_extractor_backend=_env("METADATA_EXTRACTOR_BACKEND", "local_ocr"),
         search_intent_resolver_backend=_env(
-            "SEARCH_INTENT_RESOLVER_BACKEND", "heuristic"
+            "SEARCH_INTENT_RESOLVER_BACKEND", Settings.search_intent_resolver_backend
         ),
         openai_api_key=_optional_env("OPENAI_API_KEY"),
         openai_metadata_model=metadata_model,
         openai_intent_model=_env("OPENAI_INTENT_MODEL", metadata_model),
         openai_request_timeout_seconds=_int_env(
             "OPENAI_REQUEST_TIMEOUT_SECONDS",
-            "20",
-            min_value=1,
-            max_value=SEARCH_OPERATION_SLA_SECONDS - 1,
+            str(Settings.openai_request_timeout_seconds),
         ),
-        openai_metadata_timezone=_env("OPENAI_METADATA_TIMEZONE", "Asia/Seoul"),
+        openai_metadata_timezone=_env(
+            "OPENAI_METADATA_TIMEZONE", Settings.openai_metadata_timezone
+        ),
         db_min_coverage_ratio=_float_env(
-            "DB_MIN_COVERAGE_RATIO", "0.7", min_value=0.0, max_value=1.0
+            "DB_MIN_COVERAGE_RATIO", str(Settings.db_min_coverage_ratio)
         ),
         db_start_tolerance_intervals=_int_env(
-            "DB_START_TOLERANCE_INTERVALS", "2", min_value=0
+            "DB_START_TOLERANCE_INTERVALS", str(Settings.db_start_tolerance_intervals)
         ),
     )
 

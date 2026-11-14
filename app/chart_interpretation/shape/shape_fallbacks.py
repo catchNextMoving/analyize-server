@@ -4,10 +4,10 @@ from app.chart_interpretation.image.candle_masks import (
     remove_floating_ui_components,
 )
 from app.chart_interpretation.image.chart_region import detect_chart_region
+from app.chart_interpretation.shape.shape_models import ShapePointExtraction
 from app.chart_interpretation.shape.shape_normalization import (
     fill_missing_feature_points,
 )
-from app.chart_interpretation.shape.shape_sampling import ShapePointExtraction
 from app.patterns.models import CandleFeaturePoint
 from app.shared.numeric import clamp
 

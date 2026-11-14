@@ -21,10 +21,9 @@ from app.market_data.models import Candle
 from app.patterns.encoding import build_candle_window_feature
 from app.patterns.models import FEATURE_VERSION, SUPPORTED_WINDOW_SIZES, WindowFeature
 from app.shared.enums import CandleInterval, ProductForm
-from app.similarity_search.adapters.postgres import (
-    PostgresCandidateSearchRepository,
-    _vector_literal,
-)
+from app.similarity_search.adapters.postgres import PostgresCandidateSearchRepository
+from app.similarity_search.adapters.postgres_filters import _vector_literal
+from app.similarity_search.adapters.postgres_rows import _row_to_candidate
 from app.similarity_search.models import SearchOptions
 from app.similarity_search.ranking import RankingService
 from app.similarity_search.ranking_models import RankingWeights
@@ -359,7 +358,7 @@ def test_mixed_corpus_final_top_20_matches_brute_force_ranking(corpus):
                     ),
                 )
             all_candidates.append(
-                repository._row_to_candidate(
+                _row_to_candidate(
                     {
                         "market_symbol_id": index,
                         "exchange": exchange,

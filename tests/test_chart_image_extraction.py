@@ -3,13 +3,20 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.chart_interpretation.image import candle_masks, image_candle_count
+import app.chart_interpretation.image.periodic_candle_count as periodic_candle_count
+import app.chart_interpretation.shape.shape_models as shape_models
+import app.chart_interpretation.shape.shape_postprocessing as shape_postprocessing
+from app.chart_interpretation.image import (
+    candle_masks,
+    image_candle_count,
+    preprocessing,
+)
 from app.chart_interpretation.image.chart_region import (
     _price_volume_split_row,
     detect_chart_region,
 )
 from app.chart_interpretation.metadata.models import ExtractedChartMetadata
-from app.chart_interpretation.shape import chart_shape, shape_sampling
+from app.chart_interpretation.shape import chart_shape
 from app.chart_interpretation.shape.chart_shape import ImageShapeExtractor
 from app.contracts.search import DateRange
 from app.shared.enums import CandleInterval
@@ -19,7 +26,7 @@ np = pytest.importorskip("numpy")
 
 
 def test_wide_connected_candle_run_uses_right_edge_for_last_candle() -> None:
-    center = image_candle_count.edge_candle_run_center(
+    center = preprocessing.edge_candle_run_center(
         311,
         829,
         typical_run_width=8,
@@ -182,7 +189,7 @@ def test_candle_count_preprocessing_reuses_probe_region(monkeypatch) -> None:
     image = np.zeros((420, 760, 3), dtype=np.uint8)
     image[:] = (18, 18, 18)
     _draw_colored_candles(image, count=48)
-    original = image_candle_count.detect_chart_region
+    original = preprocessing.detect_chart_region
     region_calls = 0
 
     def detect_once(*args, **kwargs):
@@ -190,20 +197,20 @@ def test_candle_count_preprocessing_reuses_probe_region(monkeypatch) -> None:
         region_calls += 1
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(image_candle_count, "detect_chart_region", detect_once)
-    preprocessing = image_candle_count.ImageCandlePreprocessing(cv2, np, image)
+    monkeypatch.setattr(preprocessing, "detect_chart_region", detect_once)
+    shared = preprocessing.ImageCandlePreprocessing(cv2, np, image)
 
-    image_candle_count.estimate_visible_candle_x_range(
+    preprocessing.estimate_visible_candle_x_range(
         cv2,
         np,
         image,
-        preprocessing=preprocessing,
+        preprocessing=shared,
     )
     image_candle_count.estimate_candle_count(
         cv2,
         np,
         image,
-        preprocessing=preprocessing,
+        preprocessing=shared,
     )
 
     assert region_calls == 1
@@ -224,7 +231,7 @@ def test_periodic_edge_profile_estimates_dense_candle_count() -> None:
     x_values = np.arange(561, dtype=float)
     profile = 100.0 + 60.0 * np.cos((2.0 * np.pi * x_values) / 2.25)
 
-    count = image_candle_count.periodic_count_from_edge_profile(
+    count = periodic_candle_count.periodic_count_from_edge_profile(
         np,
         profile,
         visible_width=537.0,
@@ -239,7 +246,7 @@ def test_bounded_periodic_count_uses_component_count_as_lower_bound() -> None:
     x_values = np.arange(972, dtype=float)
     profile = 100.0 + 60.0 * np.cos((2.0 * np.pi * x_values) / 20.0)
 
-    count = image_candle_count.bounded_periodic_count_from_edge_profile(
+    count = periodic_candle_count.bounded_periodic_count_from_edge_profile(
         np,
         profile,
         visible_width=875.0,
@@ -259,7 +266,7 @@ def test_physical_candle_count_prefers_repeated_center_spacing() -> None:
         width = 6 if index % 2 == 0 else 7
         detection.candle_mask[5:20, left : left + width] = 255
 
-    estimate = image_candle_count._physical_candle_count_estimate(
+    estimate = periodic_candle_count._physical_candle_count_estimate(
         np,
         detection,
         visible_width=829.0,
@@ -279,7 +286,7 @@ def test_sparse_body_runs_remain_low_confidence_width_fallback() -> None:
     for left, width in ((0, 6), (20, 7), (40, 6), (60, 7)):
         detection.candle_mask[5:20, left : left + width] = 255
 
-    estimate = image_candle_count._physical_candle_count_estimate(
+    estimate = periodic_candle_count._physical_candle_count_estimate(
         np,
         detection,
         visible_width=829.0,
@@ -295,7 +302,7 @@ def test_paired_edge_count_converts_two_edges_per_candle() -> None:
     x_values = np.arange(972, dtype=float)
     profile = 100.0 + 60.0 * np.cos((2.0 * np.pi * x_values) / 2.66)
 
-    count = image_candle_count.paired_edge_candle_count_from_edge_profile(
+    count = periodic_candle_count.paired_edge_candle_count_from_edge_profile(
         np,
         profile,
         visible_width=829.0,
@@ -334,9 +341,9 @@ def test_legacy_color_polarity_detects_korean_blue_red_convention() -> None:
 
 def test_bucket_prefers_dominant_vertical_candle_over_small_mixed_fragments() -> None:
     positioned_points = [
-        shape_sampling.DetectedCandlePoint(
+        shape_models.DetectedCandlePoint(
             x_position=0.0,
-            point=shape_sampling.ImageShapePoint(
+            point=shape_models.ImageShapePoint(
                 price_level=0.1,
                 signed_body_ratio=0.1,
                 upper_wick_ratio=0.1,
@@ -344,9 +351,9 @@ def test_bucket_prefers_dominant_vertical_candle_over_small_mixed_fragments() ->
                 vertical_span=0.02,
             ),
         ),
-        shape_sampling.DetectedCandlePoint(
+        shape_models.DetectedCandlePoint(
             x_position=0.92,
-            point=shape_sampling.ImageShapePoint(
+            point=shape_models.ImageShapePoint(
                 price_level=0.45,
                 signed_body_ratio=-0.19,
                 upper_wick_ratio=0.81,
@@ -354,9 +361,9 @@ def test_bucket_prefers_dominant_vertical_candle_over_small_mixed_fragments() ->
                 vertical_span=0.15,
             ),
         ),
-        shape_sampling.DetectedCandlePoint(
+        shape_models.DetectedCandlePoint(
             x_position=0.96,
-            point=shape_sampling.ImageShapePoint(
+            point=shape_models.ImageShapePoint(
                 price_level=0.42,
                 signed_body_ratio=0.5,
                 upper_wick_ratio=0.0,
@@ -364,9 +371,9 @@ def test_bucket_prefers_dominant_vertical_candle_over_small_mixed_fragments() ->
                 vertical_span=0.015,
             ),
         ),
-        shape_sampling.DetectedCandlePoint(
+        shape_models.DetectedCandlePoint(
             x_position=1.0,
-            point=shape_sampling.ImageShapePoint(
+            point=shape_models.ImageShapePoint(
                 price_level=0.42,
                 signed_body_ratio=0.38,
                 upper_wick_ratio=0.12,
@@ -376,7 +383,7 @@ def test_bucket_prefers_dominant_vertical_candle_over_small_mixed_fragments() ->
         ),
     ]
 
-    bucketed = shape_sampling.bucket_positioned_feature_points(
+    bucketed = shape_postprocessing.bucket_positioned_feature_points(
         positioned_points, target_window_size=2
     )
 
@@ -386,13 +393,13 @@ def test_bucket_prefers_dominant_vertical_candle_over_small_mixed_fragments() ->
 
 def test_late_duplicate_lower_wick_body_is_smoothed_symmetrically() -> None:
     points = [
-        shape_sampling.ImageShapePoint(0.50, 0.1, 0.1, 0.1, 0.04) for _ in range(10)
+        shape_models.ImageShapePoint(0.50, 0.1, 0.1, 0.1, 0.04) for _ in range(10)
     ]
-    points[5] = shape_sampling.ImageShapePoint(0.50, 0.1, 0.1, 0.8, 0.04)
-    points[6] = shape_sampling.ImageShapePoint(0.30, -0.9, 0.1, 0.1, 0.04)
-    points[7] = shape_sampling.ImageShapePoint(0.52, 0.1, 0.1, 0.75, 0.04)
+    points[5] = shape_models.ImageShapePoint(0.50, 0.1, 0.1, 0.8, 0.04)
+    points[6] = shape_models.ImageShapePoint(0.30, -0.9, 0.1, 0.1, 0.04)
+    points[7] = shape_models.ImageShapePoint(0.52, 0.1, 0.1, 0.75, 0.04)
 
-    smoothed = shape_sampling._smooth_isolated_shape_noise(points)
+    smoothed = shape_postprocessing._smooth_isolated_shape_noise(points)
 
     assert smoothed[6].price_level == pytest.approx(0.51)
     assert smoothed[6].signed_body_ratio == pytest.approx(0.1)
@@ -400,12 +407,12 @@ def test_late_duplicate_lower_wick_body_is_smoothed_symmetrically() -> None:
 
 def test_bucket_preserves_major_vertical_candle_without_mixed_directions() -> None:
     points = [
-        shape_sampling.ImageShapePoint(0.5, 0.1, 0.1, 0.1, 0.04),
-        shape_sampling.ImageShapePoint(0.55, 0.15, 0.8, 0.05, 0.42),
-        shape_sampling.ImageShapePoint(0.6, 0.2, 0.15, 0.1, 0.05),
+        shape_models.ImageShapePoint(0.5, 0.1, 0.1, 0.1, 0.04),
+        shape_models.ImageShapePoint(0.55, 0.15, 0.8, 0.05, 0.42),
+        shape_models.ImageShapePoint(0.6, 0.2, 0.15, 0.1, 0.05),
     ]
 
-    chosen = shape_sampling._choose_bucket_point(points, previous_point=None)
+    chosen = shape_postprocessing._choose_bucket_point(points, previous_point=None)
 
     assert chosen is points[1]
 
@@ -508,9 +515,7 @@ def test_test6_shape_preserves_rising_structure_without_volume_artifacts() -> No
     assert np.max(np.abs(np.diff(prices))) < 0.25
     assert np.mean(prices[-18:]) > np.mean(prices[:30]) + 0.55
     image = cv2.imdecode(np.frombuffer(image_path.read_bytes(), np.uint8), 1)
-    sequence = image_candle_count.ImageCandlePreprocessing(
-        cv2, np, image
-    ).candle_sequence()
+    sequence = preprocessing.ImageCandlePreprocessing(cv2, np, image).candle_sequence()
     assert sequence is not None
     red_stem = min((c for c in sequence.candles if c), key=lambda c: abs(c.x - 690))
     # This JPEG stores the entire red stem at the same four-pixel width.
@@ -619,12 +624,12 @@ def test_local_stock_test1_144_points_has_no_wick_only_deep_dip() -> None:
 
 def test_bucket_price_outlier_requires_repeated_support() -> None:
     supported = [
-        shape_sampling.ImageShapePoint(0.41, 0.1, 0.1, 0.1, 0.2),
-        shape_sampling.ImageShapePoint(0.43, 0.1, 0.1, 0.1, 0.2),
+        shape_models.ImageShapePoint(0.41, 0.1, 0.1, 0.1, 0.2),
+        shape_models.ImageShapePoint(0.43, 0.1, 0.1, 0.1, 0.2),
     ]
-    jpeg_ringing_outlier = shape_sampling.ImageShapePoint(0.03, 0.1, 0.1, 0.1, 0.5)
+    jpeg_ringing_outlier = shape_models.ImageShapePoint(0.03, 0.1, 0.1, 0.1, 0.5)
 
-    filtered = shape_sampling.remove_isolated_bucket_price_outlier(
+    filtered = shape_postprocessing.remove_isolated_bucket_price_outlier(
         [jpeg_ringing_outlier, *supported]
     )
 
@@ -632,10 +637,10 @@ def test_bucket_price_outlier_requires_repeated_support() -> None:
 
 
 def test_two_sample_bucket_rejects_wick_only_price_outlier() -> None:
-    wick_only_outlier = shape_sampling.ImageShapePoint(0.03, 0.004, 0.5, 0.5, 0.41)
-    body_supported = shape_sampling.ImageShapePoint(0.45, 1.0, 0.0, 0.0, 0.02)
+    wick_only_outlier = shape_models.ImageShapePoint(0.03, 0.004, 0.5, 0.5, 0.41)
+    body_supported = shape_models.ImageShapePoint(0.45, 1.0, 0.0, 0.0, 0.02)
 
-    filtered = shape_sampling.remove_isolated_bucket_price_outlier(
+    filtered = shape_postprocessing.remove_isolated_bucket_price_outlier(
         [wick_only_outlier, body_supported]
     )
 

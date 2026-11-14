@@ -92,7 +92,14 @@ def test_application_module_import_graph_has_no_cycles() -> None:
 
 
 def test_ranking_calculation_does_not_import_wire_contracts() -> None:
-    for name in ("ranking.py", "ranking_models.py"):
+    for name in (
+        "ranking.py",
+        "ranking_models.py",
+        "ranking_v1.py",
+        "ranking_v2.py",
+        "engine_registry.py",
+        "retrieval_policy.py",
+    ):
         dependencies = _imports(APP_ROOT / "similarity_search" / name)
         assert not any(name.startswith("app.contracts.") for name in dependencies)
 
@@ -103,4 +110,24 @@ def test_use_case_orchestration_does_not_construct_concrete_adapters() -> None:
         name.startswith(("app.adapters.", "app.application.bootstrap"))
         or ".adapters." in name
         for name in dependencies
+    )
+
+
+def test_search_execution_accepts_internal_inputs_only() -> None:
+    tree = ast.parse(
+        (APP_ROOT / "similarity_search" / "execution.py").read_text(encoding="utf-8")
+    )
+    contract_names = {
+        alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and node.module == "app.contracts.search"
+        for alias in node.names
+    }
+    assert contract_names <= {"WarningMessage"}
+
+
+def test_intent_option_policy_does_not_import_request_or_checkpoint_contracts() -> None:
+    dependencies = _imports(APP_ROOT / "search_intent" / "options.py")
+    assert not any(
+        name.startswith(("app.application.", "app.contracts.")) for name in dependencies
     )

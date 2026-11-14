@@ -11,6 +11,7 @@ from app.similarity_search import scoring_v2
 from app.similarity_search.models import CandidateSegment
 from app.similarity_search.ranking import RankingService
 from app.similarity_search.ranking_models import RankingWeights
+from app.similarity_search.ranking_v2 import V2RankingStrategy
 
 SIZES = SUPPORTED_WINDOW_SIZES
 PAIRS = [(left, right) for left in SIZES for right in SIZES]
@@ -108,7 +109,7 @@ def test_ranking_accepts_every_supported_native_length_pair(left_size, right_siz
         vector_distance=0,
         persisted_feature=_feature(right_size),
     )
-    [ranked] = RankingService(pipeline_version="v2").rerank(
+    [ranked] = RankingService(V2RankingStrategy()).rerank(
         query_candles=_candles(left_size),
         candidates=[candidate],
         weights=RankingWeights(),

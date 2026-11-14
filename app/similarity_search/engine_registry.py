@@ -1,17 +1,11 @@
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
-from app.contracts.search import AnalysisSearchRequest
 from app.similarity_search.ports import CandidateSearchRepository
 from app.similarity_search.ranking import RankingService
 from app.similarity_search.ranking_models import RankedCandidate
 
-RequestPolicy = Callable[[AnalysisSearchRequest], AnalysisSearchRequest]
 ResultSelector = Callable[[list[RankedCandidate], int], list[RankedCandidate]]
-
-
-def _identity_policy(request: AnalysisSearchRequest) -> AnalysisSearchRequest:
-    return request
 
 
 def _ranked_prefix(results: list[RankedCandidate], limit: int) -> list[RankedCandidate]:
@@ -22,7 +16,6 @@ def _ranked_prefix(results: list[RankedCandidate], limit: int) -> list[RankedCan
 class SearchEngineRuntime:
     candidate_search: CandidateSearchRepository
     ranking_service: RankingService
-    request_policy: RequestPolicy = _identity_policy
     result_selector: ResultSelector = _ranked_prefix
 
 
@@ -43,9 +36,6 @@ class SearchEngineRegistry:
             return self._runtimes[engine_id]
         except KeyError as exception:
             raise SearchEngineNotRegisteredError(engine_id) from exception
-
-    def prepare_request(self, request: AnalysisSearchRequest) -> AnalysisSearchRequest:
-        return self.require(request.search_pipeline_version).request_policy(request)
 
 
 class SearchEngineNotRegisteredError(ValueError):

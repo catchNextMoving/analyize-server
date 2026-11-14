@@ -19,6 +19,7 @@ from app.similarity_search.execution import SearchExecutionService
 from app.similarity_search.models import CandidateSegment, SearchOptions
 from app.similarity_search.ranking import RankingService
 from app.similarity_search.ranking_models import RankingWeights
+from app.similarity_search.ranking_v2 import V2RankingStrategy
 
 
 def _analysis_request(**overrides) -> AnalysisSearchRequest:
@@ -160,8 +161,7 @@ def test_search_execution_routes_each_request_to_its_repository() -> None:
         engine_runtimes={
             "v2": SearchEngineRuntime(
                 v2_repository,
-                RankingService(pipeline_version="v2"),
-                request_policy=resolve_pipeline_defaults,
+                RankingService(V2RankingStrategy()),
                 result_selector=select_diverse_results,
             )
         },
@@ -206,7 +206,7 @@ def test_v2_ranking_uses_persisted_fixed_feature_and_diversifies_overlap() -> No
         for candle in candles
     ]
     second = _candidate("b", shifted_candles, feature, listing=first.listing)
-    ranked = RankingService(pipeline_version="v2").rerank(
+    ranked = RankingService(V2RankingStrategy()).rerank(
         query_candles=[],
         candidates=[second, first],
         weights=RankingWeights(1, 0, 0, 0, 0),
