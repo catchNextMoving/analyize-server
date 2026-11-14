@@ -15,7 +15,8 @@ permissions:
 jobs:
   automated:
     name: 개발 브랜치 일반 자동 테스트
-    runs-on: ubuntu-latest
+    # Python 3.14.4 setup-python builds are available for Ubuntu 24.04.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - name: 소스 체크아웃
