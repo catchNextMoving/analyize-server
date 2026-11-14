@@ -141,6 +141,8 @@ date_range       이미지 tick에서 추정할 수 있으면 생략 가능
 
 요청의 모든 중첩 단계에서 알 수 없는 필드를 거절한다. JSON endpoint는 FastAPI validation으로 HTTP 422를 반환하고, multipart endpoint는 잘못된 `request` part를 HTTP 400 `invalid_request_json`으로 감싼다. datetime에는 timezone offset이 있어야 하며 내부에서는 UTC로 정규화하고 종료 시각은 시작 시각보다 뒤여야 한다. 검색 수치에는 NaN/Inf를 허용하지 않으며 rerank weight는 음수가 아니고 적어도 하나는 0보다 커야 한다.
 
+Multipart 검증 오류 상세에는 오류 유형, 필드 위치, 메시지를 포함하고 원본 입력과 내부 예외 context는 제외한다. 날짜 범위와 가중치 검증 실패에도 동일하게 직렬화 가능한 HTTP 400 응답을 반환한다.
+
 V1 rerank 기본값은 `price_shape=0.30`, `candle_shape=0.30`, `wick=0.20`, `volume_pattern=0.15`, `volatility=0.05`다. V2 기본값은 순서대로 `0.50`, `0.07`, `0.07`, `0.30`, `0.06`다. 0을 포함해 명시적으로 전달한 필드는 그대로 보존한다.
 
 `5m`, `15m`, `30m`은 Binance `BTCUSDT`, `ETHUSDT`의 `SPOT`, `USD_M_FUTURES`만 지원한다.
@@ -544,6 +546,8 @@ HTTP 409 `ACCOUNT_TIER_MISMATCH`는 등급 변경을 거절한다. HTTP 409 `ACC
 ## 요청별 검색엔진
 
 `search_pipeline_version`은 호환성을 위해 유지하는 wire 필드명이며, 값은 확장 가능한 소문자 엔진 ID다. 서비스는 이 ID를 `search_context.searchPipelineVersion`에 보존하고 results 단계에서 같은 ID인지 검증한다. V1과 V2를 명시적으로 등록한다. Spring은 필요한 backend artifact가 활성화된 뒤 V2를 선택하며, 다른 runtime 추가는 별도 명시적 등록이 필요하다.
+
+형식은 유효하지만 등록되지 않은 엔진 ID는 공급자 호출이나 후보 조회 전에 HTTP 200과 도메인 상태 `invalid_request`, `invalid_search_option` 경고를 반환한다. 다른 엔진으로 자동 대체하지 않는다. Progressive 키·계정 등급·체크포인트 충돌의 기존 HTTP 오류 우선순위는 유지한다.
 
 [영문 문서](../../../../eng/search-engine/application/integration/API_CONTRACT.md)
 

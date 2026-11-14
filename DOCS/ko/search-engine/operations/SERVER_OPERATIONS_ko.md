@@ -87,6 +87,8 @@ Invoke-RestMethod -Uri 'http://127.0.0.1:8000/api/v1/health/readiness' -Method G
 
 readiness는 설정된 PostgreSQL과 idempotency Redis 의존성을 모두 실제 확인한다. 설정된 모든 의존성이 응답할 때만 HTTP `200`이며, 설정된 DB 또는 Redis가 응답하지 않으면 해당 `database` 또는 `redis` 값이 `unreachable`인 `503`을 반환한다.
 
+readiness의 동기 의존성 확인은 HTTP 작업 스레드 풀에서 실행한다. DB나 Redis 응답이 느려져도 이벤트 루프나 liveness endpoint를 막지 않는다.
+
 8000번 포트를 사용하는 프로세스를 확인하려면 다음 명령어를 사용한다.
 
 ```powershell

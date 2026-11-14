@@ -61,7 +61,9 @@ def v2_catalog():
             "create table chart_window_price_feature_v2_12 (market_symbol_id bigint, "
             "exchange text, market_type text, symbol text, interval_code text, "
             "window_start_time timestamptz, window_end_time timestamptz, "
-            "feature_version text, price_embedding vector(12)) partition by list (interval_code)"
+            "feature_version text, price_embedding vector(12), "
+            "primary key(market_symbol_id, interval_code, window_start_time, feature_version)) "
+            "partition by list (interval_code)"
         )
         for interval in ("1h", "4h"):
             connection.execute(
@@ -107,6 +109,32 @@ def v2_catalog():
                         _vector_literal(list(vector[::4])),
                     ),
                 )
+        # Unmatched nearest rows must not consume the bounded candidate budget.
+        connection.execute(
+            "insert into chart_window_price_feature_v2_12 "
+            "select market_symbol_id, exchange, market_type, symbol, interval_code, "
+            "window_start_time - interval '1 day', window_end_time - interval '1 day', "
+            "feature_version, price_embedding from chart_window_price_feature_v2_12 "
+            "where market_symbol_id = 5"
+        )
+        connection.execute(
+            "insert into chart_window_feature_fixed_12 "
+            "select market_symbol_id, exchange, market_type, symbol, interval_code, window_size, "
+            "window_start_time + interval '1 day', window_end_time + interval '1 day', "
+            "feature_version, embedding, price_change_pct, volatility, avg_quote_volume, "
+            "max_quote_volume, total_quote_volume, volume_spike_ratio, volume_trend_slope "
+            "from chart_window_feature_fixed_12 where market_symbol_id = 5"
+        )
+        connection.execute(
+            "create index fixture_structure_hnsw on chart_window_feature_fixed_12 "
+            "using hnsw (embedding vector_l2_ops)"
+        )
+        for interval in ("1h", "4h"):
+            connection.execute(
+                f"create index fixture_price_{interval}_hnsw "
+                f"on chart_window_price_feature_v2_12_{interval} "
+                "using hnsw (price_embedding vector_l2_ops)"
+            )
         yield connection
     finally:
         connection.execute("set search_path to public")
@@ -154,3 +182,37 @@ def test_v2_lanes_filter_stored_classifications_before_limit(
             row["instrument_type"],
             row["product_form"],
         ) == IDENTITIES[row["market_symbol_id"]]
+
+
+@pytest.mark.parametrize("channel", ["price", "structure"])
+def test_v2_ann_can_use_driving_vector_index_across_intervals(v2_catalog, channel):
+    vector = QUERY[::4] if channel == "price" else QUERY
+    options = SearchOptions(
+        candidate_intervals=(CandleInterval.ONE_HOUR, CandleInterval.FOUR_HOURS)
+    )
+    sql, params = _v2_sidecar_query(
+        12, vector, CandleInterval.ONE_HOUR, options, 3, channel=channel
+    )
+
+    with v2_catalog.transaction():
+        # Tiny fixtures otherwise favor sequential scans irrespective of ANN eligibility.
+        v2_catalog.execute("set local enable_seqscan = off")
+        plan = v2_catalog.execute("explain (format json) " + sql, params).fetchone()[
+            "QUERY PLAN"
+        ][0]["Plan"]
+        rows = v2_catalog.execute(sql, params).fetchall()
+
+    nodes, pending = [], [plan]
+    while pending:
+        node = pending.pop()
+        nodes.append(node)
+        pending.extend(node.get("Plans", []))
+    index_names = {node.get("Index Name", "") for node in nodes}
+    expected = (
+        {"fixture_price_1h_hnsw", "fixture_price_4h_hnsw"}
+        if channel == "price"
+        else {"fixture_structure_hnsw"}
+    )
+    assert expected <= index_names
+    assert len(rows) == 3
+    assert all(row["window_start_time"] == START for row in rows)

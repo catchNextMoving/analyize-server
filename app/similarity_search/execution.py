@@ -15,6 +15,7 @@ from app.shared.external_io import (
     RepositoryUnavailable,
 )
 from app.similarity_search.engine_registry import (
+    SearchEngineNotRegisteredError,
     SearchEngineRegistry,
     SearchEngineRuntime,
 )
@@ -69,7 +70,16 @@ class SearchExecutionService:
         query_source: QuerySourceType,
         pipeline_version: str = "v1",
     ) -> SearchExecutionResult:
-        runtime = self.registry.require(pipeline_version)
+        try: runtime = self.registry.require(pipeline_version)  # fmt: skip # noqa: E701
+        except SearchEngineNotRegisteredError as exc:
+            return SearchExecutionResult(
+                status=SearchStatus.INVALID_REQUEST,
+                warnings=[
+                    WarningMessage(
+                        code=WarningCode.INVALID_SEARCH_OPTION, message=str(exc)
+                    )
+                ],
+            )
         candidate_search = runtime.candidate_search
         ranking_service = runtime.ranking_service
         try:

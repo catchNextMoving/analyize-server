@@ -22,7 +22,7 @@ async def health_check(request: Request) -> HealthResponse:
     response_model=ReadinessResponse,
     responses={status.HTTP_503_SERVICE_UNAVAILABLE: {"model": ReadinessResponse}},
 )
-async def readiness_check(
+def readiness_check(
     request: Request,
     response: Response,
 ) -> ReadinessResponse:

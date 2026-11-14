@@ -46,7 +46,7 @@ async def read_multipart_search_request(
                 detail={
                     "code": "invalid_request_json",
                     "message": "request multipart part must be valid AnalysisSearchRequest JSON",
-                    "errors": exc.errors(include_input=False),
+                    "errors": exc.errors(include_input=False, include_context=False),
                 },
             ) from exc
 
