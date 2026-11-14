@@ -38,6 +38,8 @@ Final diversity selection uses the completed similarity score, not the retrieval
 
 Raw candle tables, fixed-window feature tables, and V2 sidecars are separate read sources. Ranking uses complete candle windows. The Python server neither creates sidecar tables nor creates or enables HNSW indexes. Backend V52 owns the supported 56-unit schema; the separate database operator tool owns backfill, index creation and validation. V40 owns only the generic engine registry.
 
-[postgres.py](../../../../../app/similarity_search/adapters/postgres.py)
+V1: [postgres.py](../../../../../app/similarity_search/adapters/postgres.py) · V2: [postgres_v2.py](../../../../../app/similarity_search/adapters/postgres_v2.py) · V2 SQL: [postgres_v2_query.py](../../../../../app/similarity_search/adapters/postgres_v2_query.py)
+
+[Shared read retry boundary](../../code/RUNTIME.md)
 
 [Korean counterpart](../../../../ko/search-engine/similarity_search/code/RETRIEVAL_ko.md)

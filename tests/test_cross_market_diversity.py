@@ -10,7 +10,7 @@ from app.market_data.listings import candidate_listing_from_market
 from app.market_data.shape_identity import shape_symbol
 from app.patterns.encoding import build_candle_window_feature
 from app.shared.enums import CandleInterval, QuerySourceType
-from app.similarity_search.adapters.memory import InMemoryCandidateSearchRepository
+from app.similarity_search.adapters.memory_candidates import build_fixture_candidate
 from app.similarity_search.diversity import select_diverse_results
 from app.similarity_search.models import SearchOptions
 from app.similarity_search.ranking_models import RankedCandidate, SimilarityScores
@@ -27,9 +27,7 @@ def _result(
     exchange="BINANCE",
     interval=CandleInterval.ONE_DAY,
 ):
-    seed = InMemoryCandidateSearchRepository()._candidate(
-        "same-event", symbol, interval, size, 0.9, 0.7
-    )
+    seed = build_fixture_candidate("same-event", symbol, interval, size, 0.9, 0.7)
     delta = timedelta(days=offset)
     candles = tuple(
         replace(c, open_time=c.open_time + delta, close_time=c.close_time + delta)

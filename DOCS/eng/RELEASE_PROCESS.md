@@ -22,6 +22,8 @@ feature/* or fix/*
 
 ## Pull request tests
 
+Both test jobs pin their runner to `ubuntu-24.04`, which has an `actions/setup-python` build for the pinned Python `3.14.4`. Runner upgrades must check Python artifact availability before changing the operating-system version.
+
 `.github/workflows/develop-pull-request-test.yml` runs one `개발 브랜치 일반 자동 테스트` check for pull requests targeting `develop`. `.github/workflows/pull-request-test.yml` runs one `운영 브랜치 일반 자동 테스트` check for pull requests targeting `main`. Both use pinned uv to install the exact development, vision, and OCR dependency set from `uv.lock` with `uv sync --frozen --extra dev --extra vision --extra ocr`, run Ruff lint and format checks, and run `uv run --frozen pytest -q -m "not integration and not local_regression"`. PostgreSQL, Redis, and OpenAI are represented by fakes or mocks.
 
 Pull requests targeting `develop` therefore show only the automated-test check. Open pull requests targeting `main` additionally run `.github/workflows/release-metadata-validation.yml`, whose check is `배포용 릴리즈 정보 검증`, so main release PRs show exactly two checks. Edits made after a pull request is closed or merged skip this validation because the release tag may already exist by then. After a main release PR is merged, the release workflow confirms that both pre-merge check runs succeeded before tagging or deployment.

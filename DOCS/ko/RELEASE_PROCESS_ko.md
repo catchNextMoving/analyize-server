@@ -22,6 +22,8 @@ feature/* 또는 fix/*
 
 ## PR 자동 테스트
 
+두 테스트 작업은 고정된 Python `3.14.4`의 `actions/setup-python` 배포 파일이 있는 `ubuntu-24.04` 실행 환경을 사용한다. 실행 환경의 운영체제를 올리기 전에 해당 Python 버전의 배포 파일 제공 여부를 확인한다.
+
 `.github/workflows/develop-pull-request-test.yml`은 `develop` 대상 PR에서 `개발 브랜치 일반 자동 테스트` check 하나를 실행한다. `.github/workflows/pull-request-test.yml`은 `main` 대상 PR에서 `운영 브랜치 일반 자동 테스트` check 하나를 실행한다. 두 Workflow 모두 고정된 uv로 `uv.lock`의 정확한 development, vision, OCR dependency 집합을 `uv sync --frozen --extra dev --extra vision --extra ocr`로 설치하고 Ruff lint·format 검사와 `uv run --frozen pytest -q -m "not integration and not local_regression"`을 실행하며 PostgreSQL, Redis, OpenAI는 fake 또는 mock으로 대체한다.
 
 따라서 `develop` 대상 PR에는 자동 테스트 하나만 표시된다. 열려 있는 `main` 대상 PR에는 `.github/workflows/release-metadata-validation.yml`의 `배포용 릴리즈 정보 검증`이 추가되어 정확히 두 항목만 표시된다. PR이 닫히거나 머지된 뒤의 편집은 이미 릴리스 tag가 생성되었을 수 있으므로 이 검증을 건너뛴다. main 릴리스 PR이 머지되면 릴리스 Workflow가 머지 전 두 check run의 성공을 다시 확인한 뒤 tag 생성과 배포를 진행한다.

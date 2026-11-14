@@ -27,8 +27,8 @@ from app.similarity_search.ports import (
     CandidateSearchRepository,
     FeatureTableNotFoundError,
 )
-from app.similarity_search.ranking import RankingDataError, RankingService
-from app.similarity_search.ranking_models import RankingWeights
+from app.similarity_search.ranking import RankingService
+from app.similarity_search.ranking_models import RankingDataError, RankingWeights
 
 
 @pytest.mark.parametrize(
