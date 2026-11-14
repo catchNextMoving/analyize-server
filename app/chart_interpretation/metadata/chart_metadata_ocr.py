@@ -4,9 +4,9 @@ from pathlib import Path
 from statistics import mean
 from time import perf_counter
 
-from app.chart_interpretation.image.image_candle_count import (
+from app.chart_interpretation.image.image_candle_count import estimate_candle_count
+from app.chart_interpretation.image.preprocessing import (
     ImageCandlePreprocessing,
-    estimate_candle_count,
     estimate_visible_candle_x_range,
 )
 from app.chart_interpretation.metadata import (

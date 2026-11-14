@@ -11,7 +11,8 @@ from app.contracts.search import (
 from app.market_data.ports import MarketDataRepository, MarketSymbolRepository
 from app.shared.enums import WarningCode
 from app.shared.external_io import ProviderUnavailable, RepositoryUnavailable
-from app.similarity_search.ranking import RankingDataError, RankingService
+from app.similarity_search.ranking import RankingService
+from app.similarity_search.ranking_models import RankingDataError
 
 
 def test_provider_metadata_failure_returns_structured_failed_response() -> None:

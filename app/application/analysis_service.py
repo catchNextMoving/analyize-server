@@ -1,3 +1,5 @@
+from collections.abc import Callable, Mapping
+
 from app.application.progressive.checkpoint import SearchCheckpointBuilder
 from app.application.progressive.progressive_contract import (
     ProgressiveContractValidator,
@@ -10,6 +12,13 @@ from app.application.progressive.restoration import (
 from app.application.request import RequestResolutionFailure, SearchRequestResolver
 from app.application.responses import SearchResponseMapper
 from app.application.search_mapping import ranking_weights
+from app.application.search_options import integrated_search_options as _search_options
+from app.application.search_options import (
+    progressive_scope_missing_fields as _progressive_scope_missing_fields,
+)
+from app.application.search_options import (
+    progressive_search_options as _progressive_search_options,
+)
 from app.application.source_exclusion import exclude_source_window
 from app.contracts.search import (
     AnalysisSearchRequest,
@@ -22,13 +31,6 @@ from app.contracts.search import (
 from app.core.monitoring import observed_search
 from app.query_pattern.models import PreparationFailure
 from app.query_pattern.preparation import QueryPreparationService
-from app.search_intent.options import integrated_search_options as _search_options
-from app.search_intent.options import (
-    progressive_scope_missing_fields as _progressive_scope_missing_fields,
-)
-from app.search_intent.options import (
-    progressive_search_options as _progressive_search_options,
-)
 from app.shared.enums import CandleInterval, SearchStatus, WarningCode
 from app.similarity_search.engine_registry import SearchEngineNotRegisteredError
 from app.similarity_search.execution import SearchExecutionService
@@ -45,6 +47,10 @@ class AnalysisService:
         checkpoint_builder: SearchCheckpointBuilder,
         query_candle_loader: QueryCandleLoader,
         contract_validator: ProgressiveContractValidator,
+        request_policies: Mapping[
+            str, Callable[[AnalysisSearchRequest], AnalysisSearchRequest]
+        ]
+        | None = None,
         development_adapters: bool = False,
     ) -> None:
         self.request_resolver = request_resolver
@@ -54,7 +60,13 @@ class AnalysisService:
         self.checkpoint_builder = checkpoint_builder
         self.query_candle_loader = query_candle_loader
         self.contract_validator = contract_validator
+        self.request_policies = dict(request_policies or {})
         self.development_adapters = development_adapters
+
+    def _prepare_request(self, request: AnalysisSearchRequest) -> AnalysisSearchRequest:
+        self.search_execution.registry.require(request.search_pipeline_version)
+        policy = self.request_policies.get(request.search_pipeline_version)
+        return policy(request) if policy is not None else request
 
     @observed_search("integrated")
     def search(
@@ -63,7 +75,7 @@ class AnalysisService:
         image_bytes: bytes | None = None,
         image_filename: str | None = None,
     ) -> AnalysisSearchResponse:
-        try: request = self.search_execution.prepare_request(request)  # fmt: skip # noqa: E701
+        try: request = self._prepare_request(request)  # fmt: skip # noqa: E701
         except SearchEngineNotRegisteredError as exc:
             return self.response_mapper.request_failure(
                 _unknown_engine_failure(request, exc)
@@ -128,7 +140,7 @@ class AnalysisService:
         image_bytes: bytes | None = None,
         image_filename: str | None = None,
     ) -> InputPatternResponse:
-        try: request = self.search_execution.prepare_request(request)  # fmt: skip # noqa: E701
+        try: request = self._prepare_request(request)  # fmt: skip # noqa: E701
         except SearchEngineNotRegisteredError as exc:
             return self.response_mapper.input_pattern_failure(
                 self.response_mapper.request_failure(

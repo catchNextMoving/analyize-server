@@ -2,7 +2,7 @@ import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from app.contracts.search import AnalysisSearchRequest, WarningMessage
+from app.contracts.search import WarningMessage
 from app.core.deadline import current_request_id
 from app.core.monitoring import current_monitoring, measure_stage
 from app.market_data.models import Candle
@@ -25,8 +25,12 @@ from app.similarity_search.ports import (
     FeatureTableNotFoundError,
     SearchIndexNotReadyError,
 )
-from app.similarity_search.ranking import RankingDataError, RankingService
-from app.similarity_search.ranking_models import RankedCandidate, RankingWeights
+from app.similarity_search.ranking import RankingService
+from app.similarity_search.ranking_models import (
+    RankedCandidate,
+    RankingDataError,
+    RankingWeights,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -54,9 +58,6 @@ class SearchExecutionService:
                 **(engine_runtimes or {}),
             }
         )
-
-    def prepare_request(self, request: AnalysisSearchRequest) -> AnalysisSearchRequest:
-        return self.registry.prepare_request(request)
 
     def execute(
         self,

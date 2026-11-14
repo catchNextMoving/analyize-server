@@ -482,3 +482,20 @@ def test_monitoring_identity_reads_deployment_environment(
 def test_monitoring_identity_rejects_unbounded_or_multiline_values(field, value):
     with pytest.raises(ValueError, match="deployment identifier"):
         Settings(**{field: value})
+
+
+def test_environment_loader_uses_settings_defaults_without_duplicate_values(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(config, "_env", lambda name, default=None: default)
+    assert get_settings() == Settings()
+
+
+@pytest.mark.parametrize("value", [39, 1001])
+def test_environment_and_direct_settings_apply_same_hnsw_limits(
+    monkeypatch, value
+) -> None:
+    monkeypatch.setenv("SEARCH_HNSW_EF_SEARCH", str(value))
+    with pytest.raises(ValueError) as direct: Settings(search_hnsw_ef_search=value)  # fmt: skip # noqa: E701
+    with pytest.raises(ValueError) as environment: get_settings()  # fmt: skip # noqa: E701
+    assert str(environment.value) == str(direct.value)

@@ -6,15 +6,15 @@ import pytest
 from app.patterns.encoding import build_candle_window_feature
 from app.shared.enums import CandleInterval
 from app.similarity_search.adapters.memory import InMemoryCandidateSearchRepository
-from app.similarity_search.adapters.postgres import _v2_sidecar_query
+from app.similarity_search.adapters.memory_candidates import build_fixture_candidate
+from app.similarity_search.adapters.memory_v2 import InMemoryV2CandidateSearchRepository
+from app.similarity_search.adapters.postgres_v2_query import _v2_sidecar_query
 from app.similarity_search.candidate_policy import passes_candidate_filters
 from app.similarity_search.models import QueryWindowExclusion, SearchOptions
 
 
 def _candidate(symbol="BTCUSDT", interval=CandleInterval.ONE_HOUR):
-    return InMemoryCandidateSearchRepository()._candidate(
-        "fixture-query", symbol, interval, 12, 0.9, 0.7
-    )
+    return build_fixture_candidate("fixture-query", symbol, interval, 12, 0.9, 0.7)
 
 
 def _exclusion(candidate, **overrides):
@@ -150,7 +150,7 @@ def test_sql_exclusion_is_applied_before_lane_limit():
 
 
 def test_memory_v2_excludes_query_but_v1_rollback_preserves_baseline():
-    repository = InMemoryCandidateSearchRepository(pipeline_version="v2")
+    repository = InMemoryV2CandidateSearchRepository()
     feature = build_candle_window_feature(_candidate().candles, 12)
     options = SearchOptions()
     baseline = repository.search(feature, CandleInterval.ONE_HOUR, options)
@@ -159,7 +159,7 @@ def test_memory_v2_excludes_query_but_v1_rollback_preserves_baseline():
     filtered = repository.search(feature, CandleInterval.ONE_HOUR, excluded_options)
     assert own.candidate_id not in {candidate.candidate_id for candidate in filtered}
     assert any(candidate.symbol != own.symbol for candidate in filtered)
-    legacy = InMemoryCandidateSearchRepository(pipeline_version="v1")
+    legacy = InMemoryCandidateSearchRepository()
     assert legacy.search(feature, CandleInterval.ONE_HOUR, options) == legacy.search(
         feature, CandleInterval.ONE_HOUR, excluded_options
     )

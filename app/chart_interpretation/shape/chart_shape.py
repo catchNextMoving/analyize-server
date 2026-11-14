@@ -2,10 +2,12 @@ import logging
 from collections.abc import Callable
 from time import perf_counter
 
-from app.chart_interpretation.image.image_candle_count import (
-    ImageCandlePreprocessing,
-    estimate_candle_count,
+from app.chart_interpretation.image.image_candle_count import estimate_candle_count
+from app.chart_interpretation.image.periodic_candle_count import (
     estimate_periodic_candle_count,
+)
+from app.chart_interpretation.image.preprocessing import (
+    ImageCandlePreprocessing,
     estimate_visible_candle_x_range,
 )
 from app.chart_interpretation.metadata.models import ExtractedChartMetadata
@@ -17,6 +19,10 @@ from app.chart_interpretation.shape.shape_fallbacks import (
     extract_colored_candle_points,
     extract_monochrome_candle_points,
 )
+from app.chart_interpretation.shape.shape_models import ShapePointExtraction
+from app.chart_interpretation.shape.shape_postprocessing import (
+    with_normalized_feature_points,
+)
 from app.chart_interpretation.shape.shape_quality import (
     IMAGE_FEATURE_EXTRACTION_FAILED_MESSAGE,
     LOW_IMAGE_QUALITY_MESSAGE,
@@ -24,10 +30,8 @@ from app.chart_interpretation.shape.shape_quality import (
     ImageShapeExtractionResult,
 )
 from app.chart_interpretation.shape.shape_sampling import (
-    ShapePointExtraction,
     extract_binned_candle_points,
     extract_sequence_points,
-    with_normalized_feature_points,
 )
 from app.contracts.search import WarningMessage
 from app.core.deadline import current_request_id

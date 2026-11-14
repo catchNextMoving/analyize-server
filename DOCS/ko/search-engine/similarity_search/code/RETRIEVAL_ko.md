@@ -40,6 +40,8 @@ V2는 인접 길이마다 가격 sidecar lane과 기존 4채널 fixed feature la
 
 원본 캔들 테이블, 고정 구간 feature table, V2 sidecar는 별도 조회 원본이다. 재정렬에는 완전한 캔들 구간을 사용한다. Python 서버는 sidecar table이나 HNSW index를 생성·활성화하지 않는다. 지원 단위 56개의 schema는 backend V52가 만들고 백필·인덱스 생성·검증은 별도 DB 운영 도구가 수행한다. V40은 범용 엔진 registry만 소유한다.
 
-[postgres.py](../../../../../app/similarity_search/adapters/postgres.py)
+V1 구현: [postgres.py](../../../../../app/similarity_search/adapters/postgres.py) · V2: [postgres_v2.py](../../../../../app/similarity_search/adapters/postgres_v2.py) · V2 SQL: [postgres_v2_query.py](../../../../../app/similarity_search/adapters/postgres_v2_query.py)
+
+[공통 읽기 재시도 경계](../../code/RUNTIME_ko.md)
 
 [영문 문서](../../../../eng/search-engine/similarity_search/code/RETRIEVAL.md)

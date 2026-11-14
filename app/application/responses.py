@@ -203,7 +203,8 @@ class SearchResponseMapper:
             request_id=request.request_id,
             result_set=(
                 None
-                if execution.status in {SearchStatus.FAILED, SearchStatus.INVALID_REQUEST}
+                if execution.status
+                in {SearchStatus.FAILED, SearchStatus.INVALID_REQUEST}
                 else _result_set_from_results(results)
             ),
             warnings=[
