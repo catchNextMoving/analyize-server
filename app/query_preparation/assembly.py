@@ -1,18 +1,18 @@
-from app.contracts.search import WarningMessage
-from app.core.monitoring import observed_stage
-from app.patterns.encoding import (
+from app.candle_features.encoding import (
     build_candle_window_feature,
     build_feature_point_window_feature,
     candle_feature_points,
     choose_window_size,
 )
-from app.patterns.models import SUPPORTED_WINDOW_SIZES, CandleFeaturePoint
-from app.query_pattern.models import (
+from app.candle_features.models import SUPPORTED_WINDOW_SIZES, CandleFeaturePoint
+from app.contracts.search import WarningMessage
+from app.core.monitoring import observed_stage
+from app.query_preparation.models import (
     PreparationFailure,
     PreparedQuery,
     ResolvedQuerySource,
 )
-from app.query_pattern.projection import (
+from app.query_preparation.projection import (
     project_db_input_pattern,
     project_feature_input_pattern,
     project_hybrid_input_pattern,

@@ -2,12 +2,12 @@ from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from statistics import mean
 
+from app.candle_features.encoding import build_candle_window_feature
+from app.candle_features.models import WindowFeature
 from app.market_data.adapters.memory_candles import build_fixture_candles
 from app.market_data.intervals import interval_duration
 from app.market_data.listings import candidate_listing_from_market
 from app.market_data.models import Candle
-from app.patterns.encoding import build_candle_window_feature
-from app.patterns.models import WindowFeature
 from app.shared.enums import CandleInterval, SearchProfile
 from app.shared.numeric import linear_slope
 from app.similarity_search.models import CandidateSegment

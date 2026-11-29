@@ -1,8 +1,8 @@
 from dataclasses import replace
 from itertools import zip_longest
 
-from app.patterns.encoding import build_candle_window_feature
-from app.patterns.models import WindowFeature
+from app.candle_features.encoding import build_candle_window_feature
+from app.candle_features.models import WindowFeature
 from app.shared.enums import CandleInterval
 from app.similarity_search.adapters.memory_candidates import build_fixture_candidate
 from app.similarity_search.candidate_policy import passes_candidate_filters

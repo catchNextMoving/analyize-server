@@ -1,7 +1,7 @@
+from app.candle_features.models import WindowFeature
 from app.contracts.search import SearchContext, SearchResultsRequest
 from app.market_data.models import Candle
 from app.market_data.ports import MarketDataRepository
-from app.patterns.models import WindowFeature
 from app.shared.enums import CandleInterval, QuerySourceType
 
 

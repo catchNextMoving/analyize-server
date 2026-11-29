@@ -1,7 +1,7 @@
+from app.candle_features.models import CandleFeaturePoint
 from app.market_data.adapters.memory_candles import build_fixture_candles
-from app.patterns.models import CandleFeaturePoint
-from app.query_pattern.assembly import QueryFeatureAssembler
-from app.query_pattern.models import PreparedQuery, ResolvedQuerySource
+from app.query_preparation.assembly import QueryFeatureAssembler
+from app.query_preparation.models import PreparedQuery, ResolvedQuerySource
 from app.shared.enums import CandleInterval, QuerySourceType
 
 

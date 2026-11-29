@@ -318,7 +318,7 @@ Spring과 프론트엔드는 MVP 연동에서 위 필드명과 의미를 고정 
 
 이 예시의 `featureVector` 배열은 축약했다. 실제 길이는 정확히 `windowSize * 4`이며 window size 48이면 192개 값이다. Request/response validation이 이 차원을 강제한다.
 
-`input_pattern.points`는 전체 검색 feature와 구별되는 표시 데이터다. 투영 정책: [입력 패턴 준비](../../query_pattern/POLICY_ko.md).
+`input_pattern.points`는 전체 검색 feature와 구별되는 표시 데이터다. 투영 정책: [입력 패턴 준비](../../query_preparation/POLICY_ko.md).
 
 `/searches/results`에서 `search_context`는 필수이며, 검색엔진 서버는 body와 wick 채널을 포함한 전체 `featureVector`를 사용한다. Spring은 `/input-pattern`이 반환한 `effective_search_options`를 `search_options`로 그대로 전달하고 같은 최상위 `search_pipeline_version`을 반복한다. 파이프라인 버전, canonical options hash, feature/context version 불일치는 각각 HTTP 409 `SEARCH_PIPELINE_VERSION_MISMATCH`, `SEARCH_OPTIONS_MISMATCH`, `FEATURE_VERSION_MISMATCH`, `CONTEXT_SCHEMA_VERSION_MISMATCH`로 반환한다.
 

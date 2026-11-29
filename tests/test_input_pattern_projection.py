@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from app.market_data.models import Candle
-from app.query_pattern.projection import (
+from app.query_preparation.projection import (
     project_db_input_pattern,
     project_feature_input_pattern,
     project_hybrid_input_pattern,
@@ -160,7 +160,7 @@ def test_ratio_only_wick_does_not_change_price_geometry(wick_channel) -> None:
 def test_measured_wick_keeps_its_actual_height_without_becoming_global_extreme() -> (
     None
 ):
-    from app.patterns.models import CandleFeaturePoint
+    from app.candle_features.models import CandleFeaturePoint
 
     prices = [i / 11 for i in range(12)]
     vector = [value for price in prices for value in (price, 0.1, 0.8, 0.1)]

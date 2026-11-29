@@ -2,11 +2,11 @@ import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from app.candle_features.models import WindowFeature
 from app.contracts.search import WarningMessage
 from app.core.deadline import current_request_id
 from app.core.monitoring import current_monitoring, measure_stage
 from app.market_data.models import Candle
-from app.patterns.models import WindowFeature
 from app.shared.enums import CandleInterval, QuerySourceType, SearchStatus, WarningCode
 from app.shared.external_io import (
     RepositoryError,

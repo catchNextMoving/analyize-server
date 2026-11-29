@@ -1,9 +1,9 @@
 from typing import Any
 
-from app.market_data.shape_identity import shape_symbol_aliases
-from app.patterns.models import (
+from app.candle_features.models import (
     FEATURE_VERSION,
 )
+from app.market_data.shape_identity import shape_symbol_aliases
 from app.shared.enums import CandleInterval
 from app.similarity_search.adapters.postgres_filters import (
     _classification_filters,

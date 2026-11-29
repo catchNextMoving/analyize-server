@@ -3,6 +3,7 @@ import json
 import pytest
 
 from app.application.bootstrap import build_analysis_service
+from app.candle_features.models import FEATURE_VERSION, WindowFeature
 from app.contracts.search import (
     AnalysisSearchRequest,
     SearchResultsRequest,
@@ -11,7 +12,6 @@ from app.core.config import Settings
 from app.core.monitoring import SearchMonitoring
 from app.core.monitoring_logging import MonitoringJsonFormatter
 from app.market_data.adapters.memory_candles import InMemoryMarketDataRepository
-from app.patterns.models import FEATURE_VERSION, WindowFeature
 from app.shared.enums import CandleInterval, QuerySourceType
 from app.shared.external_io import (
     RepositoryInvalidResponse,

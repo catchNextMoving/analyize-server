@@ -28,9 +28,9 @@ from app.market_data.adapters.postgres_candles import PostgresMarketDataReposito
 from app.market_data.adapters.postgres_symbols import PostgresMarketSymbolRepository
 from app.market_data.ports import MarketDataRepository, MarketSymbolRepository
 from app.market_data.resolver import MarketSymbolResolver
-from app.query_pattern.assembly import QueryFeatureAssembler
-from app.query_pattern.preparation import QueryPreparationService
-from app.query_pattern.source import QuerySourceResolver
+from app.query_preparation.assembly import QueryFeatureAssembler
+from app.query_preparation.preparation import QueryPreparationService
+from app.query_preparation.source import QuerySourceResolver
 from app.search_intent.adapters.openai_search_intent import OpenAISearchIntentResolver
 from app.search_intent.resolution import (
     HeuristicSearchIntentResolver,

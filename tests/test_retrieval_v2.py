@@ -4,8 +4,8 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from app.adapters.postgres import PostgresConnectionFactory
+from app.candle_features.models import FEATURE_VERSION, WindowFeature
 from app.core.config import Settings
-from app.patterns.models import FEATURE_VERSION, WindowFeature
 from app.shared.enums import CandleInterval, ProductForm
 from app.shared.external_io import RepositoryTimeout, RepositoryUnavailable
 from app.similarity_search.adapters.postgres import PostgresCandidateSearchRepository

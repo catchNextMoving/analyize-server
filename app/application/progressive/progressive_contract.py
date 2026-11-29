@@ -1,13 +1,13 @@
 from dataclasses import dataclass
 
-from app.contracts.search import SearchResultsRequest
-from app.contracts.versions import CONTEXT_SCHEMA_VERSION
-from app.core.canonical import canonical_json_hash
-from app.patterns.models import (
+from app.candle_features.models import (
     FEATURE_VERSION,
     PER_CANDLE_FEATURE_COUNT,
     SUPPORTED_WINDOW_SIZES,
 )
+from app.contracts.search import SearchResultsRequest
+from app.contracts.versions import CONTEXT_SCHEMA_VERSION
+from app.core.canonical import canonical_json_hash
 from app.shared.enums import DistanceMetric, SearchProfile, SearchStatus, WarningCode
 
 

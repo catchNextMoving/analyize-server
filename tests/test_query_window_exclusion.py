@@ -3,7 +3,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from app.patterns.encoding import build_candle_window_feature
+from app.candle_features.encoding import build_candle_window_feature
 from app.shared.enums import CandleInterval
 from app.similarity_search.adapters.memory import InMemoryCandidateSearchRepository
 from app.similarity_search.adapters.memory_candidates import build_fixture_candidate

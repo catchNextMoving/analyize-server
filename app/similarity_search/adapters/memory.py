@@ -1,6 +1,6 @@
 from dataclasses import replace
 
-from app.patterns.models import WindowFeature
+from app.candle_features.models import WindowFeature
 from app.shared.enums import CandleInterval
 from app.similarity_search.adapters.memory_candidates import (
     _with_distance,

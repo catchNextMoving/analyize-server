@@ -1,9 +1,9 @@
 from dataclasses import dataclass
 from datetime import datetime
 
+from app.candle_features.models import SUPPORTED_WINDOW_SIZES, WindowFeature
 from app.market_data.intervals import interval_duration
 from app.market_data.models import CandidateListingRecord, Candle
-from app.patterns.models import SUPPORTED_WINDOW_SIZES, WindowFeature
 from app.shared.enums import CandleInterval, DistanceMetric, ProductForm, SearchProfile
 from app.shared.limits import (
     ALLOWED_RESULT_LIMITS,

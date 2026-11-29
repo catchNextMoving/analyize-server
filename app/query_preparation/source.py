@@ -2,6 +2,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from math import ceil
 
+from app.candle_features.encoding import choose_window_size
 from app.chart_interpretation.metadata.models import ExtractedChartMetadata
 from app.chart_interpretation.shape.chart_shape import ImageShapeExtractor
 from app.chart_interpretation.shape.shape_quality import (
@@ -12,8 +13,7 @@ from app.contracts.search import WarningMessage
 from app.market_data.intervals import interval_duration
 from app.market_data.models import Candle, ResolvedMarketSymbol
 from app.market_data.ports import MarketDataRepository
-from app.patterns.encoding import choose_window_size
-from app.query_pattern.models import PreparationFailure, ResolvedQuerySource
+from app.query_preparation.models import PreparationFailure, ResolvedQuerySource
 from app.shared.enums import (
     MissingFieldCode,
     QuerySourceType,

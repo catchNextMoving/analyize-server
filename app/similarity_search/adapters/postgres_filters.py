@@ -1,6 +1,6 @@
 from typing import Any
 
-from app.patterns.models import (
+from app.candle_features.models import (
     SUPPORTED_WINDOW_SIZES,
 )
 from app.similarity_search.models import SearchOptions

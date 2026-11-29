@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 
+from app.candle_features.models import CandleFeaturePoint
 from app.contracts.search import WarningMessage
-from app.patterns.models import CandleFeaturePoint
 
 MIN_SHAPE_EXTRACTION_QUALITY = 0.35
 IMAGE_FEATURE_EXTRACTION_FAILED_MESSAGE = (

@@ -1,12 +1,12 @@
 from typing import Any
 
-from app.market_data.intervals import interval_duration
-from app.market_data.listings import candidate_listing_from_market
-from app.market_data.models import Candle
-from app.patterns.models import (
+from app.candle_features.models import (
     FEATURE_VERSION,
     WindowFeature,
 )
+from app.market_data.intervals import interval_duration
+from app.market_data.listings import candidate_listing_from_market
+from app.market_data.models import Candle
 from app.shared.enums import CandleInterval, SearchProfile
 from app.shared.external_io import RepositoryInvalidResponse
 from app.similarity_search.models import CandidateSegment
