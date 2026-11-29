@@ -6,6 +6,7 @@ from idempotency_support import install_passthrough_idempotency
 from image_support import CANDLE_PNG
 
 from app.application.bootstrap import build_analysis_service
+from app.candle_features.models import CandleFeaturePoint, WindowFeature
 from app.chart_interpretation.metadata.models import ExtractedChartMetadata
 from app.chart_interpretation.shape.chart_shape import ImageShapeExtractor
 from app.chart_interpretation.shape.shape_quality import (
@@ -23,8 +24,7 @@ from app.market_data.adapters.memory_symbols import InMemoryMarketSymbolReposito
 from app.market_data.intervals import interval_duration
 from app.market_data.ports import MarketDataRepository
 from app.market_data.resolver import MarketSymbolResolver
-from app.patterns.models import CandleFeaturePoint, WindowFeature
-from app.query_pattern.models import PreparationFailure
+from app.query_preparation.models import PreparationFailure
 from app.search_intent.options import candidate_intervals, candidate_pool_size
 from app.shared.enums import CandleInterval, TimeframeMode
 from app.shared.external_io import RepositoryResultLimitExceeded

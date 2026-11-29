@@ -3,11 +3,11 @@ from dataclasses import replace
 from typing import Any
 
 from app.adapters.postgres import PostgresConnectionFactory
-from app.core.deadline import current_request_id
-from app.patterns.models import (
+from app.candle_features.models import (
     FEATURE_VERSION,
     WindowFeature,
 )
+from app.core.deadline import current_request_id
 from app.shared.enums import CandleInterval
 from app.similarity_search.adapters.postgres_filters import (
     _classification_filters,

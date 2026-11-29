@@ -29,8 +29,8 @@ from app.contracts.search import (
     WarningMessage,
 )
 from app.core.monitoring import observed_search
-from app.query_pattern.models import PreparationFailure
-from app.query_pattern.preparation import QueryPreparationService
+from app.query_preparation.models import PreparationFailure
+from app.query_preparation.preparation import QueryPreparationService
 from app.shared.enums import CandleInterval, SearchStatus, WarningCode
 from app.similarity_search.engine_registry import SearchEngineNotRegisteredError
 from app.similarity_search.execution import SearchExecutionService

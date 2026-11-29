@@ -1,3 +1,5 @@
+from app.candle_features.encoding import resample_series
+from app.candle_features.models import CandleFeaturePoint
 from app.chart_interpretation.image.candle_detection import (
     prepare_color_candle_detection,
 )
@@ -25,8 +27,6 @@ from app.chart_interpretation.shape.shape_postprocessing import (
     bucket_positioned_feature_points,
     normalize_shape_price_levels,
 )
-from app.patterns.encoding import resample_series
-from app.patterns.models import CandleFeaturePoint
 from app.shared.numeric import clamp
 
 _SAMPLES_PER_TARGET_CANDLE = 3

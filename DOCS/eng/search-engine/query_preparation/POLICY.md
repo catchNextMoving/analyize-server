@@ -1,4 +1,4 @@
-# Query Pattern Policy
+# Search Query Preparation Policy
 
 [Documentation map](../INDEX.md) · [End-to-end flow](../PIPELINE.md)
 
@@ -84,4 +84,4 @@ A test DB missing all May/June data is not treated as recent lag and must not be
 
 `input_pattern.points` are frontend display data derived from the same query source used by search. A pure database source resamples log-close levels from authoritative OHLCV and includes a wick only when its absolute log-price extension is material relative to the visible body range. If that body range is zero, the full OHLC high/low range becomes the normalization span so real wicks remain visible instead of collapsing every point to `0.5`. When multiple source candles map to one display bin, the largest normalized absolute extension wins; loop order does not choose the displayed direction. A hybrid source applies this authoritative policy to its DB-covered prefix and retains aligned close levels in its image tail. For full image fallback, the regular candle sequence carries optional measured display levels separately from its four search channels. A wick is included only at its observed y coordinate when its extension reaches 5% of the detected panel height. Display levels are linearly resampled and min-max normalized without reserved headroom or forced extrema. Strategies without that measured geometry display the close channel unchanged. Ratio dominance alone cannot locate a wick's price. These display-only values do not enter the search vector or change the checkpoint schema.
 
-[Korean counterpart](../../../ko/search-engine/query_pattern/POLICY_ko.md)
+[Korean counterpart](../../../ko/search-engine/query_preparation/POLICY_ko.md)

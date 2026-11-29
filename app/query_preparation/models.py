@@ -1,8 +1,8 @@
 from dataclasses import dataclass
 
+from app.candle_features.models import CandleFeaturePoint, WindowFeature
 from app.contracts.search import WarningMessage
 from app.market_data.models import Candle
-from app.patterns.models import CandleFeaturePoint, WindowFeature
 from app.shared.enums import MissingFieldCode, QuerySourceType, SearchStatus
 
 

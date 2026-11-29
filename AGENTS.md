@@ -23,10 +23,10 @@ Service identity: `Historical Chart-Shape Similarity Search for All Charted Inve
 - `app/application`: integrated/progressive use-case orchestration, response mapping, checkpoints, and dependency assembly in `bootstrap.py`.
 - `app/chart_interpretation`: image admission, OCR/metadata and shape extraction; feature-owned external metadata adapters.
 - `app/search_intent`: supported natural-language intent and effective-option resolution; feature-owned intent adapters.
-- `app/query_pattern`: DB/image source selection, tail preparation, feature assembly, and input-pattern projection.
+- `app/query_preparation`: DB/image source selection, tail preparation, feature assembly, and input-pattern projection.
 - `app/similarity_search`: search options/candidates, internal ranking weights/scores/results, retrieval ports, filtering, scoring/reranking, execution, and PostgreSQL/memory adapters. External result mapping belongs to `app/application`.
 - `app/market_data`: candle/listing/market models, identity policies, read ports, and PostgreSQL/memory adapters.
-- `app/patterns`: shared window-feature models, version/constants, and pure encoding used by chart interpretation and search.
+- `app/candle_features`: shared window-feature models, version/constants, and pure encoding used by chart interpretation and search.
 - `app/contracts`: common Pydantic request/response schemas and checkpoint schema version; serialization remains stable.
 - `app/adapters`: shared PostgreSQL/Redis/OpenAI connections and Redis coordination storage.
 - `app/core`: environment configuration, concurrency, deadline, monitoring, and idempotency coordination.

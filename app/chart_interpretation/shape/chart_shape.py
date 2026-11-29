@@ -2,6 +2,7 @@ import logging
 from collections.abc import Callable
 from time import perf_counter
 
+from app.candle_features.encoding import choose_window_size
 from app.chart_interpretation.image.image_candle_count import estimate_candle_count
 from app.chart_interpretation.image.periodic_candle_count import (
     estimate_periodic_candle_count,
@@ -36,7 +37,6 @@ from app.chart_interpretation.shape.shape_sampling import (
 from app.contracts.search import WarningMessage
 from app.core.deadline import current_request_id
 from app.core.monitoring import observed_stage
-from app.patterns.encoding import choose_window_size
 from app.shared.enums import WarningCode
 from app.shared.numeric import clamp
 

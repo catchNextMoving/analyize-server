@@ -3,9 +3,13 @@ from math import isfinite, sin, sqrt
 
 import pytest
 
+from app.candle_features.models import (
+    FEATURE_VERSION,
+    SUPPORTED_WINDOW_SIZES,
+    WindowFeature,
+)
 from app.market_data.listings import candidate_listing_from_market
 from app.market_data.models import Candle
-from app.patterns.models import FEATURE_VERSION, SUPPORTED_WINDOW_SIZES, WindowFeature
 from app.shared.enums import CandleInterval, QuerySourceType, SearchProfile
 from app.similarity_search import scoring_v2
 from app.similarity_search.models import CandidateSegment

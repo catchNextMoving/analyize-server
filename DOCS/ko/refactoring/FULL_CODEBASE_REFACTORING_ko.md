@@ -118,7 +118,7 @@
 
 현재 처리 상태: 빈 `request_id` 후속 계약을 포함해 1단계 발견 사항을 모두 해결했다. integrated와 progressive 계약 전체에서 request identifier를 trim하고 빈 값을 거절한다.
 
-주요 코드: [analysis.py](../../../app/contracts/search.py), [시장 모델](../../../app/market_data/models.py), [패턴 모델](../../../app/patterns/models.py), [검색 모델](../../../app/similarity_search/models.py), [canonical.py](../../../app/core/canonical.py), [search_intent.py](../../../app/search_intent/resolution.py)
+주요 코드: [analysis.py](../../../app/contracts/search.py), [시장 모델](../../../app/market_data/models.py), [패턴 모델](../../../app/candle_features/models.py), [검색 모델](../../../app/similarity_search/models.py), [canonical.py](../../../app/core/canonical.py), [search_intent.py](../../../app/search_intent/resolution.py)
 
 검증: 알 수 없는 필드, 허용되지 않은 결과 수, timezone·기간, NaN/Infinity, feature 차원, domain 불변식과 내부 update 재검증을 추가했다.
 
@@ -376,8 +376,8 @@
 
 - integrated 검색과 progressive `/input-pattern`은 metadata, intent, catalog 해석 직후이면서 market candle 조회와 이미지 feature 추출 전 필수 scope를 검증한다. 이미지·prompt·파일명·catalog가 필수 scope 값을 채울 수 있으므로 metadata 해석 자체는 이 검증보다 먼저 유지한다.
 - [SearchRequestResolver](../../../app/application/request.py)가 metadata 추출, intent 반영, 요청 검증과 market symbol 해석을 담당한다.
-- [QueryPreparationService](../../../app/query_pattern/preparation.py)는 source resolution과 feature assembly를 조정하는 façade다.
-- [QuerySourceResolver](../../../app/query_pattern/source.py)가 DB/image query source 선택, coverage 판정, fallback과 tail patch source 준비를 담당한다. [QueryFeatureAssembler](../../../app/query_pattern/assembly.py)는 fixed-window feature 생성, hybrid tail 정렬, confidence 계산과 frontend price-level projection을 담당한다.
+- [QueryPreparationService](../../../app/query_preparation/preparation.py)는 source resolution과 feature assembly를 조정하는 façade다.
+- [QuerySourceResolver](../../../app/query_preparation/source.py)가 DB/image query source 선택, coverage 판정, fallback과 tail patch source 준비를 담당한다. [QueryFeatureAssembler](../../../app/query_preparation/assembly.py)는 fixed-window feature 생성, hybrid tail 정렬, confidence 계산과 frontend price-level projection을 담당한다.
 - [SearchExecutionService](../../../app/similarity_search/execution.py)는 후보 조회와 reranking을 계속 담당하고, [SearchResponseMapper](../../../app/application/responses.py)가 외부 응답 조립을 담당한다.
 - [search_options.py](../../../app/search_intent/options.py)는 integrated/progressive가 하나의 `SearchOptions` builder와 scope 규칙을 공유하게 한다. [market_policy.py](../../../app/market_data/policy.py)는 quote asset 및 market type 우선순위의 단일 출처이며 interval duration은 계속 `market_data/intervals.py`에 중앙화되어 있다.
 - `AnalysisService`는 얇은 흐름 coordinator가 됐다. Source resolution과 feature assembly 동작은 각 책임 component를 직접 테스트하고, `QueryPreparationService`에는 façade 조정에 집중한 테스트만 둔다. 임시 private 호환 위임 메서드는 제거했다.

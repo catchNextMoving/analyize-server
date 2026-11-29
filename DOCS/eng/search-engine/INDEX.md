@@ -10,8 +10,8 @@ Start with scope and the pipeline. Use the owning feature for policy changes, co
 | [chart_interpretation/code/LOCAL_VERIFICATION](chart_interpretation/code/LOCAL_VERIFICATION.md) | Manual image and provider smoke checks |
 | [search_intent/POLICY](search_intent/POLICY.md) | Supported expressions, merge rules and tier behavior |
 | [search_intent/code/ADAPTERS](search_intent/code/ADAPTERS.md) | Intent provider implementation |
-| [query_pattern/POLICY](query_pattern/POLICY.md) | DB/image selection, coverage, tails and display projection |
-| [patterns/POLICY](patterns/POLICY.md) | Shared feature channels, window sizes and versions |
+| [query_preparation/POLICY](query_preparation/POLICY.md) | DB/image selection, coverage, tails and display projection |
+| [candle_features/POLICY](candle_features/POLICY.md) | Shared feature channels, window sizes and versions |
 | [similarity_search/POLICY](similarity_search/POLICY.md) | Candidate validity, filters and reranking |
 | [similarity_search/code/RETRIEVAL](similarity_search/code/RETRIEVAL.md) | Feature-table routing and PostgreSQL reads |
 | [market_data/POLICY](market_data/POLICY.md) | Catalog identity and available corpus |

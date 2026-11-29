@@ -8,7 +8,7 @@ import psycopg
 import pytest
 from psycopg.rows import dict_row
 
-from app.patterns.models import FEATURE_VERSION
+from app.candle_features.models import FEATURE_VERSION
 from app.shared.enums import CandleInterval, ProductForm
 from app.similarity_search.adapters.postgres_filters import _vector_literal
 from app.similarity_search.adapters.postgres_v2_query import _v2_sidecar_query

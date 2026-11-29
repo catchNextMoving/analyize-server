@@ -27,7 +27,7 @@ from app.contracts.search import (
     SearchResultsResponse,
     WarningMessage,
 )
-from app.query_pattern.models import PreparationFailure, PreparedQuery
+from app.query_preparation.models import PreparationFailure, PreparedQuery
 from app.shared.enums import (
     MissingFieldCode,
     ResultSetStatus,

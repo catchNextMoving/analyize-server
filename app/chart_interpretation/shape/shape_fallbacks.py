@@ -1,3 +1,4 @@
+from app.candle_features.models import CandleFeaturePoint
 from app.chart_interpretation.image.candle_detection import sparse_monochrome_foreground
 from app.chart_interpretation.image.candle_masks import (
     clean_monochrome_component_mask,
@@ -8,7 +9,6 @@ from app.chart_interpretation.shape.shape_models import ShapePointExtraction
 from app.chart_interpretation.shape.shape_normalization import (
     fill_missing_feature_points,
 )
-from app.patterns.models import CandleFeaturePoint
 from app.shared.numeric import clamp
 
 

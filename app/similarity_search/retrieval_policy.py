@@ -4,15 +4,15 @@ from dataclasses import replace
 from math import ceil, log, sqrt
 from statistics import mean, pstdev
 
-from app.market_data.intervals import interval_duration
-from app.market_data.models import Candle
-from app.patterns.encoding import build_candle_window_feature, resample_series
-from app.patterns.models import (
+from app.candle_features.encoding import build_candle_window_feature, resample_series
+from app.candle_features.models import (
     PER_CANDLE_FEATURE_COUNT,
     SUPPORTED_WINDOW_SIZES,
     WINDOW_STRIDES,
     WindowFeature,
 )
+from app.market_data.intervals import interval_duration
+from app.market_data.models import Candle
 from app.shared.enums import CandleInterval
 from app.shared.numeric import linear_slope
 from app.similarity_search.candidate_policy import passes_candidate_filters

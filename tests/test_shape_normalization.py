@@ -1,5 +1,6 @@
 import pytest
 
+from app.candle_features.models import CandleFeaturePoint
 from app.chart_interpretation.shape.shape_models import ImageShapePoint
 from app.chart_interpretation.shape.shape_normalization import (
     normalize_feature_price_levels,
@@ -7,7 +8,6 @@ from app.chart_interpretation.shape.shape_normalization import (
 from app.chart_interpretation.shape.shape_postprocessing import (
     normalize_shape_price_levels,
 )
-from app.patterns.models import CandleFeaturePoint
 
 
 def test_primary_and_fallback_shape_paths_share_price_normalization() -> None:

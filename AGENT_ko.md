@@ -23,10 +23,10 @@ Spring 백엔드는 인증, 권한, 사용자 대상 데이터 저장, 결제 �
 - `app/application`: 통합·단계별 흐름 조율, 응답 매핑, 체크포인트와 `bootstrap.py`의 의존성 조립.
 - `app/chart_interpretation`: 이미지 판별, OCR·메타데이터·형상 추출과 기능 소유 외부 메타데이터 어댑터.
 - `app/search_intent`: 지원 자연어 의도·유효 옵션 해석과 기능 소유 의도 해석 어댑터.
-- `app/query_pattern`: DB·이미지 원본 선택, 꼬리 구간 준비, feature 조립과 입력 패턴 투영.
+- `app/query_preparation`: DB·이미지 원본 선택, 꼬리 구간 준비, feature 조립과 입력 패턴 투영.
 - `app/similarity_search`: 검색 옵션·후보, 내부 랭킹 가중치·점수·결과, 조회 인터페이스, 필터, 점수·재정렬, 실행과 PostgreSQL·메모리 어댑터. 외부 결과 매핑은 `app/application`에 둔다.
 - `app/market_data`: 캔들·listing·시장 모델, 식별 정책, 조회 인터페이스와 PostgreSQL·메모리 어댑터.
-- `app/patterns`: 차트 해석과 검색이 공유하는 구간 feature 모델·버전·상수와 순수 인코딩.
+- `app/candle_features`: 차트 해석과 검색이 공유하는 구간 feature 모델·버전·상수와 순수 인코딩.
 - `app/contracts`: 공통 Pydantic 요청·응답 스키마와 체크포인트 스키마 버전. 직렬화 계약 유지.
 - `app/adapters`: 공유 PostgreSQL·Redis·OpenAI 연결과 Redis 조율 저장소.
 - `app/core`: 환경 설정, 동시성, deadline, 모니터링과 멱등 실행 조율.

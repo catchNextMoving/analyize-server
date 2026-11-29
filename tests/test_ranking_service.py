@@ -2,9 +2,9 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from app.candle_features.models import WindowFeature
 from app.market_data.listings import candidate_listing_from_market
 from app.market_data.models import Candle
-from app.patterns.models import WindowFeature
 from app.shared.enums import CandleInterval, SearchProfile
 from app.similarity_search.models import CandidateSegment
 from app.similarity_search.ranking import RankingService

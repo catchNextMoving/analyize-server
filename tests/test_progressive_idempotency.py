@@ -21,6 +21,7 @@ from app.application.progressive.progressive_search import (
     ProgressiveResponseValidationError,
     validate_progressive_response_json,
 )
+from app.candle_features.models import FEATURE_VERSION
 from app.contracts.search import (
     EffectiveSearchOptionRequest,
     InputPatternResponse,
@@ -38,7 +39,6 @@ from app.core.idempotency import (
     IdempotencyRequestInProgress,
 )
 from app.main import create_app
-from app.patterns.models import FEATURE_VERSION
 from app.shared.enums import SearchStatus
 
 _VALID_PNG = CANDLE_PNG

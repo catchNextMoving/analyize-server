@@ -19,7 +19,7 @@ from app.contracts.versions import CONTEXT_SCHEMA_VERSION
 from app.core.canonical import canonical_json_hash
 from app.market_data.adapters.memory_candles import build_fixture_candles
 from app.market_data.listings import candidate_listing_from_market
-from app.query_pattern.models import PreparedQuery
+from app.query_preparation.models import PreparedQuery
 from app.shared.enums import CandleInterval, QuerySourceType, SearchProfile, WarningCode
 from app.similarity_search.models import CandidateSegment
 from app.similarity_search.ranking_models import RankedCandidate, SimilarityScores

@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-from app.patterns.models import CandleFeaturePoint
+from app.candle_features.models import CandleFeaturePoint
 
 
 @dataclass(frozen=True)

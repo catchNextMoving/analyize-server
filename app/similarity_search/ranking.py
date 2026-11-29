@@ -1,7 +1,7 @@
 from dataclasses import replace
 
+from app.candle_features.models import WindowFeature
 from app.market_data.models import Candle
-from app.patterns.models import WindowFeature
 from app.shared.enums import QuerySourceType
 from app.similarity_search.models import CandidateSegment
 from app.similarity_search.ranking_models import (

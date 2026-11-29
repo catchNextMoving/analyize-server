@@ -14,7 +14,7 @@ from app.contracts.versions import CONTEXT_SCHEMA_VERSION
 from app.core.canonical import canonical_json_hash
 from app.market_data.listings import product_form_for_instrument_type
 from app.market_data.models import ResolvedMarketSymbol
-from app.query_pattern.models import PreparedQuery
+from app.query_preparation.models import PreparedQuery
 from app.search_intent.options import (
     normalize_asset_class,
     query_asset_class,

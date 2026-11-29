@@ -10,8 +10,8 @@
 | [chart_interpretation/code/LOCAL_VERIFICATION](chart_interpretation/code/LOCAL_VERIFICATION_ko.md) | 수동 이미지·제공자 smoke test |
 | [search_intent/POLICY](search_intent/POLICY_ko.md) | 지원 표현·병합 규칙·등급 동작 |
 | [search_intent/code/ADAPTERS](search_intent/code/ADAPTERS_ko.md) | 의도 해석 제공자 구현 |
-| [query_pattern/POLICY](query_pattern/POLICY_ko.md) | DB/이미지 선택·coverage·꼬리 보완·표시 투영 |
-| [patterns/POLICY](patterns/POLICY_ko.md) | 공유 특징 채널·구간 크기·버전 |
+| [query_preparation/POLICY](query_preparation/POLICY_ko.md) | DB/이미지 선택·coverage·꼬리 보완·표시 투영 |
+| [candle_features/POLICY](candle_features/POLICY_ko.md) | 공유 특징 채널·구간 크기·버전 |
 | [similarity_search/POLICY](similarity_search/POLICY_ko.md) | 후보 유효성·필터·재정렬 |
 | [similarity_search/code/RETRIEVAL](similarity_search/code/RETRIEVAL_ko.md) | feature table 선택·PostgreSQL 조회 |
 | [market_data/POLICY](market_data/POLICY_ko.md) | catalog 식별자·지원 데이터 |

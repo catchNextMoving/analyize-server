@@ -1,4 +1,4 @@
-# 공유 패턴 인코딩 정책
+# 캔들 특징 인코딩 정책
 
 [문서 안내](../INDEX_ko.md) · [전체 처리 흐름](../PIPELINE_ko.md)
 
@@ -58,7 +58,7 @@ upper_wick_ratio = (high - max(open, close)) / (high - low)
 lower_wick_ratio = (min(open, close) - low) / (high - low)
 ```
 
-인코딩 구현: [encoding.py](../../../../app/patterns/encoding.py)
+인코딩 구현: [encoding.py](../../../../app/candle_features/encoding.py)
 
 ## 오프라인 구간 생성 간격
 
@@ -69,6 +69,6 @@ window size -> stride
 48 / 72 / 96 / 120 / 144 -> 12
 ```
 
-[구간·버전 상수](../../../../app/patterns/models.py)
+[구간·버전 상수](../../../../app/candle_features/models.py)
 
-[영문 문서](../../../eng/search-engine/patterns/POLICY.md)
+[영문 문서](../../../eng/search-engine/candle_features/POLICY.md)
