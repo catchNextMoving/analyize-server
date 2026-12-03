@@ -18,8 +18,8 @@ logger = logging.getLogger(__name__)
 
 
 CHART_METADATA_PROMPT = """\
-This image is a financial chart screenshot. It may show a cryptocurrency,
-stock, ETF, index, commodity, or another instrument.
+Inspect the supplied image for a financial candlestick chart. Return null for
+instrument_name, symbol and interval when the image does not show a price chart.
 Extract source-chart metadata for a chart-shape similarity search pipeline.
 
 Fields:
@@ -40,6 +40,9 @@ Fields:
 - uncertain_fields
 
 Do not convert a stock name into a cryptocurrency pair. Do not guess symbol or interval when unknown.
+Read the plotted instrument and active candle interval from their visible labels.
+Ignore watchlists, order books, comparison tickers, unselected tabs and the chart's visible range.
+Return null for the interval if the selected label is missing, ambiguous or unsupported.
 Recognize localized timeframe labels. In Korean chart UIs, 5분/15분/30분 mean
 5m/15m/30m, 일 means 1d, and 주 means 1w.
 For visible_start_time and visible_end_time, infer an approximate range when:
@@ -88,7 +91,7 @@ class OpenAIChartMetadataExtractor(ChartMetadataExtractor):
         if (
             request.account_tier == AccountTier.FREE
             or not image_bytes
-            or not fallback.missing_fields
+            or (not fallback.missing_fields and fallback.image_metadata_visible)
         ):
             return fallback
 
@@ -123,6 +126,8 @@ class OpenAIChartMetadataExtractor(ChartMetadataExtractor):
                 exchange=fallback.exchange,
                 chart_type=fallback.chart_type,
                 confidence=fallback.confidence,
+                image_instrument_visible=fallback.image_instrument_visible,
+                image_interval_visible=fallback.image_interval_visible,
                 uncertain_fields=fallback.uncertain_fields,
                 visible_time_ticks=fallback.visible_time_ticks,
                 date_range_is_inferred=fallback.date_range_is_inferred,
@@ -165,9 +170,32 @@ class OpenAIChartMetadataExtractor(ChartMetadataExtractor):
             else parsed.date_range
         )
 
+        source = request.source_chart
         return ExtractedChartMetadata(
-            symbol=request.symbol or fallback.symbol or parsed_symbol,
-            interval=request.interval or fallback.interval or parsed_interval,
+            symbol=request.symbol
+            or (source.symbol if source else None)
+            or (fallback.symbol if fallback.image_instrument_visible else None)
+            or parsed_symbol
+            or fallback.symbol,
+            image_instrument_visible=fallback.image_instrument_visible
+            or (
+                not low_confidence
+                and parsed.confidence is not None
+                and bool(
+                    parsed_symbol
+                    or (
+                        parsed.instrument_name
+                        and "instrument_name" not in uncertain_fields
+                    )
+                )
+            ),
+            image_interval_visible=fallback.image_interval_visible
+            or (parsed.confidence is not None and parsed_interval is not None),
+            interval=request.interval
+            or (source.interval if source else None)
+            or (fallback.interval if fallback.image_interval_visible else None)
+            or parsed_interval
+            or fallback.interval,
             date_range=request.date_range or fallback.date_range or parsed_date_range,
             warnings=warnings,
             instrument_name=parsed.instrument_name or fallback.instrument_name,

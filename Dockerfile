@@ -30,6 +30,8 @@ RUN --mount=type=cache,target=/home/appuser/.cache/uv,uid=10001,gid=10001 \
     uv sync --frozen --no-dev --extra vision --extra ocr --no-install-project
 
 COPY --chown=appuser:appuser app ./app
+COPY --chown=appuser:appuser scripts/prepare_korean_ocr.py ./scripts/
+RUN python scripts/prepare_korean_ocr.py
 
 RUN --mount=type=cache,target=/home/appuser/.cache/uv,uid=10001,gid=10001 \
     uv sync --frozen --no-dev --extra vision --extra ocr --no-editable

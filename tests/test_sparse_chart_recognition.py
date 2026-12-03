@@ -175,11 +175,16 @@ def test_broken_date_is_not_reinterpreted_as_month_day(text):
 @pytest.mark.parametrize("method", ["extract_input_pattern", "search"])
 def test_zoomed_chart_reaches_search_preparation(method):
     service = build_analysis_service()
+    image = sparse_chart()
+    cv2.putText(
+        image, "BR/USDT", (80, 160), cv2.FONT_HERSHEY_SIMPLEX, 2, (245, 245, 245), 3
+    )
+    cv2.putText(image, "1D", (90, 580), cv2.FONT_HERSHEY_SIMPLEX, 2, (245, 245, 245), 3)
     response = getattr(service, method)(
         AnalysisSearchRequest(
             request_id="sparse-chart", search_options={"search_profile": "fixed_window"}
         ),
-        image_bytes=encode_image(sparse_chart()),
+        image_bytes=encode_image(image),
     )
     assert response.status in {"ok", "not_found"}
     assert response.input_pattern is not None

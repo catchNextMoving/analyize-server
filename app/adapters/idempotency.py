@@ -16,7 +16,7 @@ from app.core.idempotency import (
     IdempotencyStoreUnavailable,
 )
 
-_IDEMPOTENCY_EXECUTION_VERSION = "account-policy-v1"
+_IDEMPOTENCY_EXECUTION_VERSION = "image-metadata-v1"
 
 
 logger = logging.getLogger(__name__)

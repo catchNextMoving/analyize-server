@@ -16,6 +16,21 @@ class MarketSymbolResolver:
     def __init__(self, repository: MarketSymbolRepository) -> None:
         self.repository = repository
 
+    def resolve_image_listing(
+        self, symbol: str, exchange: str, market_type_hint: str | None
+    ) -> ResolvedMarketSymbol | None:
+        """Look up an observed pair on its source venue without synthesizing a listing."""
+        normalized = _normalize_symbol(symbol)
+        matches = [
+            item
+            for item in self.repository.find_by_symbol(normalized)
+            if _normalize_exchange(item.exchange) == _normalize_exchange(exchange)
+            and item.exchange
+        ]
+        if not matches: return None  # fmt: skip # noqa: E701
+        chosen = _choose_best_match(matches, market_type_hint, exchange)
+        return _resolved_from_market_symbol(normalized, chosen, is_inferred=False)
+
     def resolve(
         self,
         symbol: str,
