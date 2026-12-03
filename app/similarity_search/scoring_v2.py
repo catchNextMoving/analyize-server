@@ -4,9 +4,9 @@ from collections.abc import Sequence
 from math import ceil, floor, isfinite, log, log1p, sqrt
 from statistics import pstdev
 
+from app.candle_features.encoding import resample_series
+from app.candle_features.models import PER_CANDLE_FEATURE_COUNT, WindowFeature
 from app.market_data.models import Candle
-from app.patterns.encoding import resample_series
-from app.patterns.models import PER_CANDLE_FEATURE_COUNT, WindowFeature
 from app.shared.enums import QuerySourceType
 
 DIRECTION_POINTS = 12

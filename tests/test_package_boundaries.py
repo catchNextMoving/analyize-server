@@ -7,8 +7,8 @@ APP_ROOT = Path(__file__).resolve().parents[1] / "app"
 FEATURES = {
     "chart_interpretation",
     "market_data",
-    "patterns",
-    "query_pattern",
+    "candle_features",
+    "query_preparation",
     "search_intent",
     "similarity_search",
 }
@@ -47,13 +47,13 @@ def test_feature_logic_does_not_import_transport_or_concrete_adapters() -> None:
 def test_shared_models_and_pattern_encoding_remain_independent() -> None:
     paths = [
         *list((APP_ROOT / "shared").rglob("*.py")),
-        *list((APP_ROOT / "patterns").rglob("*.py")),
+        *list((APP_ROOT / "candle_features").rglob("*.py")),
         APP_ROOT / "market_data" / "models.py",
         APP_ROOT / "market_data" / "ports.py",
     ]
     allowed = (
         "app.shared.",
-        "app.patterns.",
+        "app.candle_features.",
         "app.market_data.models",
     )
     violations = [

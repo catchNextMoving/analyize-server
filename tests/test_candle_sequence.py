@@ -2,6 +2,11 @@ from pathlib import Path
 
 import pytest
 
+from app.candle_features.encoding import (
+    build_feature_point_window_feature,
+    resample_series,
+)
+from app.candle_features.models import CandleFeaturePoint
 from app.chart_interpretation.image.candle_sequence import (
     attached_stem_bounds,
     detect_candle_sequence,
@@ -16,9 +21,7 @@ from app.chart_interpretation.shape.shape_normalization import (
     normalize_feature_price_levels,
 )
 from app.chart_interpretation.shape.shape_sampling import extract_sequence_points
-from app.patterns.encoding import build_feature_point_window_feature, resample_series
-from app.patterns.models import CandleFeaturePoint
-from app.query_pattern.projection import project_feature_input_pattern
+from app.query_preparation.projection import project_feature_input_pattern
 from app.shared.enums import CandleInterval
 
 cv2 = pytest.importorskip("cv2")

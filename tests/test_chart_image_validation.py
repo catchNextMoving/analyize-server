@@ -16,6 +16,42 @@ from app.contracts.search import AnalysisSearchRequest
 from app.shared.enums import SearchStatus
 
 
+@pytest.mark.parametrize("method", ["search", "extract_input_pattern"])
+@pytest.mark.parametrize("visible_label", [None, "BTC/USDT", "1h"])
+def test_visible_candles_with_incomplete_image_metadata_need_a_labeled_image(
+    method, visible_label
+):
+    from app.chart_interpretation.metadata.chart_metadata_ocr import (
+        LocalChartMetadataExtractor,
+    )
+
+    box = ((20, 12), (150, 12), (150, 38), (20, 38))
+    records = [(box, visible_label, 1.0)] if visible_label else []
+    service = build_analysis_service(
+        metadata_extractor=LocalChartMetadataExtractor(
+            ocr_engine=Mock(run=Mock(return_value=records))
+        )
+    )
+    service.query_preparation.prepare = Mock(
+        side_effect=AssertionError("unlabeled candle crop reached search")
+    )
+    request = AnalysisSearchRequest(
+        request_id="unlabeled",
+        symbol="BTCUSDT",
+        interval="1h",
+        search_options={"search_profile": "fixed_window"},
+    )
+    response = getattr(service, method)(
+        request,
+        image_bytes=encode_image(candle_image()),
+        image_filename="BTCUSDT_1h.png",
+    )
+    assert response.status == SearchStatus.NEEDS_CLARIFICATION
+    assert response.missing_fields == ["image"]
+    assert response.warnings[0].code == "image_replacement_required"
+    assert response.input_pattern is None
+
+
 @pytest.mark.parametrize(
     "light,monochrome,hollow",
     [

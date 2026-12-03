@@ -6,6 +6,7 @@ from idempotency_support import install_passthrough_idempotency
 from image_support import CANDLE_PNG
 
 from app.application.bootstrap import build_analysis_service
+from app.candle_features.models import CandleFeaturePoint, WindowFeature
 from app.chart_interpretation.metadata.models import ExtractedChartMetadata
 from app.chart_interpretation.shape.chart_shape import ImageShapeExtractor
 from app.chart_interpretation.shape.shape_quality import (
@@ -23,8 +24,7 @@ from app.market_data.adapters.memory_symbols import InMemoryMarketSymbolReposito
 from app.market_data.intervals import interval_duration
 from app.market_data.ports import MarketDataRepository
 from app.market_data.resolver import MarketSymbolResolver
-from app.patterns.models import CandleFeaturePoint, WindowFeature
-from app.query_pattern.models import PreparationFailure
+from app.query_preparation.models import PreparationFailure
 from app.search_intent.options import candidate_intervals, candidate_pool_size
 from app.shared.enums import CandleInterval, TimeframeMode
 from app.shared.external_io import RepositoryResultLimitExceeded
@@ -140,6 +140,19 @@ def test_initial_window_size_is_rejected(monkeypatch) -> None:
 
 
 def test_external_chart_image_search_does_not_require_crypto_metadata() -> None:
+    class EquityImageReader:
+        def extract(self, request, image_bytes=None, image_filename=None):
+            return ExtractedChartMetadata(
+                symbol=None,
+                interval=CandleInterval.ONE_DAY,
+                date_range=None,
+                warnings=[],
+                asset_class="stock",
+                instrument_name="온코닉테라퓨틱스",
+                image_instrument_visible=True,
+                image_interval_visible=True,
+            )
+
     class ForbiddenMarketDataRepository(MarketDataRepository):
         def get_candles(
             self,
@@ -180,6 +193,7 @@ def test_external_chart_image_search_does_not_require_crypto_metadata() -> None:
 
     service = build_analysis_service(
         market_data=ForbiddenMarketDataRepository(),
+        metadata_extractor=EquityImageReader(),
         image_shape_extractor=FixtureImageShapeExtractor(),
     )
     request = AnalysisSearchRequest.model_validate(
@@ -203,14 +217,14 @@ def test_external_chart_image_search_does_not_require_crypto_metadata() -> None:
     assert response.query_source == "image_extracted"
     assert response.query is not None
     assert response.query.symbol is None
-    assert response.query.interval is None
+    assert response.query.interval == CandleInterval.ONE_DAY
     assert response.input_pattern is not None
     assert response.input_pattern.source_chart is not None
     assert response.input_pattern.source_chart.asset_class == "equity"
     assert response.input_pattern.source_chart.instrument_name == "온코닉테라퓨틱스"
     assert response.search_context is not None
     assert response.search_context.symbol is None
-    assert response.search_context.timeframe is None
+    assert response.search_context.timeframe == "1d"
     assert len(response.results) == 10
     assert "db_ohlcv_not_found" not in {warning.code for warning in response.warnings}
 
@@ -689,6 +703,7 @@ def test_analysis_search_requires_instrument_type_for_same_instrument_scope(
         data={
             "request": (
                 '{"request_id":"req-same-instrument-missing",'
+                '"source_chart":{"exchange":"BINANCE"},'
                 '"search_options":{"search_profile":"fixed_window","top_k":10,'
                 '"filters":{"instrument_type_scope":"SAME_INSTRUMENT_TYPE"}}}'
             )
@@ -760,7 +775,7 @@ def test_progressive_results_uses_timeframe_clarification_code(
     assert body["warnings"] == [{"code": "missing_chart_metadata", "message": None}]
 
 
-def test_integrated_scope_uses_timeframe_clarification_code() -> None:
+def test_integrated_chart_with_unreadable_timeframe_requests_labeled_image() -> None:
     class MissingTimeframeMetadataExtractor:
         def extract(self, request, image_bytes=None, image_filename=None):
             return ExtractedChartMetadata(
@@ -790,8 +805,10 @@ def test_integrated_scope_uses_timeframe_clarification_code() -> None:
     response = service.search(request, image_bytes=CANDLE_PNG)
 
     assert response.status == "needs_clarification"
-    assert response.missing_fields == ["timeframe"]
-    assert [warning.code for warning in response.warnings] == ["missing_chart_metadata"]
+    assert response.missing_fields == ["image"]
+    assert [warning.code for warning in response.warnings] == [
+        "image_replacement_required"
+    ]
 
 
 def test_integrated_scope_validation_skips_query_preparation() -> None:
@@ -799,6 +816,9 @@ def test_integrated_scope_validation_skips_query_preparation() -> None:
         def extract(self, request, image_bytes=None, image_filename=None):
             return ExtractedChartMetadata(
                 symbol=None,
+                instrument_name="Example equity",
+                image_instrument_visible=True,
+                image_interval_visible=True,
                 interval=CandleInterval.ONE_HOUR,
                 date_range=DateRange(
                     start_time=datetime(2024, 1, 1, tzinfo=timezone.utc),
@@ -855,6 +875,9 @@ def test_input_pattern_scope_validation_skips_query_preparation() -> None:
         def extract(self, request, image_bytes=None, image_filename=None):
             return ExtractedChartMetadata(
                 symbol=None,
+                instrument_name="Example equity",
+                image_instrument_visible=True,
+                image_interval_visible=True,
                 interval=CandleInterval.ONE_HOUR,
                 date_range=DateRange(
                     start_time=datetime(2024, 1, 1, tzinfo=timezone.utc),

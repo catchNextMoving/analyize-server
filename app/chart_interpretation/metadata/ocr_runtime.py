@@ -1,9 +1,11 @@
 from collections.abc import Callable
 from functools import lru_cache
+from pathlib import Path
 from queue import Empty, Queue
 from threading import Lock
 from typing import Any, Protocol
 
+from app.chart_interpretation.metadata.korean_timeframe import read_outlined_timeframe
 from app.core.deadline import SearchDeadlineExceeded, remaining_timeout_seconds
 from app.core.monitoring import (
     measure_stage,
@@ -42,6 +44,7 @@ class RapidOcrEngine:
         self._onnx_intra_op_threads = onnx_intra_op_threads
         self._onnx_inter_op_threads = onnx_inter_op_threads
         self._engine: Any | None = None
+        self._korean_engine: Any | None = None
         self._open_lock = Lock()
         self._inference_lock = Lock()
 
@@ -80,7 +83,34 @@ class RapidOcrEngine:
         try:
             with measure_stage("ocr_inference"):
                 result = engine(image)
-            return _normalized_ocr_result(result)
+            records = _normalized_ocr_result(result)
+            if self._engine_factory is None and any(
+                "KRW" in text.upper() and box[0][1] < image.shape[0] * 0.2
+                for box, text, _ in records
+            ):
+                import rapidocr
+
+                model = (
+                    Path(rapidocr.__file__).parent
+                    / "models"
+                    / "korean_PP-OCRv5_rec_mobile.onnx"
+                )
+                if model.is_file():
+                    if self._korean_engine is None:
+                        self._korean_engine = _rapid_ocr_factory(
+                            intra_op_threads=self._onnx_intra_op_threads,
+                            inter_op_threads=self._onnx_inter_op_threads,
+                            korean_model=model,
+                        )()
+                    with measure_stage("ocr_inference"):
+                        korean_records = _normalized_ocr_result(
+                            self._korean_engine(image)
+                        )
+                    if korean_records:
+                        records = read_outlined_timeframe(
+                            image, korean_records, self._korean_engine.recognize_txt
+                        )
+            return records
         except Exception as exc:
             raise OcrExecutionFailed("local OCR execution failed") from exc
         finally:
@@ -150,13 +180,27 @@ def _normalized_ocr_result(result: Any) -> list[tuple[Any, str, float]]:
 
 
 def _rapid_ocr_factory(
-    *, intra_op_threads: int | None, inter_op_threads: int | None
+    *,
+    intra_op_threads: int | None,
+    inter_op_threads: int | None,
+    korean_model: Path | None = None,
 ) -> Callable[[], Any]:
     try:
         from rapidocr import RapidOCR
     except ImportError as exc:
         raise OcrDependencyUnavailable("rapidocr is required for local OCR") from exc
     params = {}
+    if korean_model:
+        from rapidocr import LangRec, ModelType, OCRVersion
+
+        params.update(
+            {
+                "Rec.model_path": str(korean_model),
+                "Rec.lang_type": LangRec.KOREAN,
+                "Rec.ocr_version": OCRVersion.PPOCRV5,
+                "Rec.model_type": ModelType.MOBILE,
+            }
+        )
     if intra_op_threads is not None:
         params["EngineConfig.onnxruntime.intra_op_num_threads"] = intra_op_threads
     if inter_op_threads is not None:

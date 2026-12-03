@@ -29,13 +29,13 @@ The metadata extractor is selected with `METADATA_EXTRACTOR_BACKEND`. The safe d
 
 ```text
 local_ocr
-  - trusts request fields and filename/prompt hints first
+  - uses structured source fields and reads the instrument and active interval from chart pixels
   - decodes images and writes debug crops with OpenCV
   - reads symbol, interval, and x-axis tick text with RapidOCR ONNX runtime
   - estimates date_range with a rule parser
 
 hybrid
-  - calls OpenAI vision only when local_ocr still has missing fields
+  - calls OpenAI vision for eligible requests when local OCR leaves metadata missing or cannot confirm the required chart labels
   - safely falls back to local_ocr when OPENAI_API_KEY is absent
   - enable only after product policy and user consent allow external image transfer
 
@@ -46,13 +46,9 @@ openai
 
 The OpenAI vision prompt supports stock, ETF, index, commodity, forex, and cryptocurrency source charts and does not convert a source instrument name into a cryptocurrency symbol.
 
-Local OCR principles:
+An attached image must show both a candlestick plot and readable evidence of the source instrument and active supported timeframe. Text hints and request fields can fill metadata values, but cannot establish that the labels are present. Ambiguous selections and missing labels return `needs_clarification` with `missing_fields=["image"]` and `image_replacement_required` before intent resolution or market lookup. A visible date range is optional for pixel-based extraction.
 
-```text
-Trust structured request/UI values and prompt/filename hints first.
-Use local OCR only for missing image-derived fields.
-When metadata remains incomplete but image-shape extraction is usable, continue with image_extracted search.
-```
+KRW-market screenshots can use a Korean recognizer for labels such as 일 and 주. Docker prepares its weights at build time. For a local OCR installation, run `python scripts/prepare_korean_ocr.py` once after installing the OCR extra. The chart legend can identify a venue and resolution directly. Tab selection uses label contrast, selection borders and underlines. Indonesian price labels distinguish hourly `j` and daily `H` from English hour labels. When a pair-switch icon resembles part of the ticker, OCR reads the ticker again with the icon excluded.
 
 Local OCR uses a process-local, bounded pool of independent RapidOCR instances. The default pool size is one; deployment can increase it through `OCR_ENGINE_POOL_SIZE` to run multiple OCR calls concurrently without sharing one mutable model instance. A request waits only within its remaining search-operation budget for a pool slot.
 
@@ -68,11 +64,11 @@ OpenAIChartMetadataExtractor
 
 LocalChartMetadataExtractor
   - local-first stage used by every metadata backend
-  - fills metadata with request field > filename/prompt hint > OCR result precedence
+  - for the instrument and interval, uses structured source fields, then visible labels, then text hints
   - estimates the visible date range by linearly interpolating x-axis tick positions
 ```
 
-The server returns `needs_clarification` only when no image is usable or the selected search scope truly requires missing metadata. The extractor internally tracks `symbol`, `interval`, and `date_range`, but public response fields use the following closed set:
+The server returns `needs_clarification` when an attached image lacks the required visual evidence or when required search metadata is missing. The extractor internally tracks `symbol`, `interval`, and `date_range`, but public response fields use the following closed set:
 
 ```text
 missing_fields:
@@ -86,15 +82,15 @@ missing_fields:
 
 Public responses map internal `interval` to `timeframe`. If there is no date range and no image from which to reconstruct the query pattern, they use `image` rather than exposing internal `date_range`.
 
-The aggregate local OCR confidence remains a diagnostic summary across symbol, interval, time ticks, and date range. Field acceptance is evaluated independently. A directly read interval uses the confidence of its matching OCR/visual candidate. When the interval is inferred from date-range duration and candle count, the local extraction records a fit confidence derived from duration error and time-tick confidence; the adapter evaluates that explicit confidence instead of looking for a nonexistent OCR interval candidate. An inferred date range still requires at least two sufficiently confident time ticks. A low aggregate score adds `low_metadata_confidence` but does not discard another field whose own evidence passes the threshold. Hybrid mode routes only the still-missing fields to the OpenAI backend. Local-only mode continues with accepted fields and independently usable image-shape evidence or asks the user for clarification.
+The aggregate local OCR confidence remains a diagnostic summary across symbol, interval, time ticks, and date range. Field acceptance is evaluated independently. A directly read interval uses the confidence of its matching OCR/visual candidate. When the interval is inferred from date-range duration and candle count, the local extraction records a fit confidence derived from duration error and time-tick confidence; the adapter evaluates that explicit confidence instead of looking for a nonexistent OCR interval candidate. An inferred date range still requires at least two sufficiently confident time ticks. A low aggregate score adds `low_metadata_confidence` but does not discard another field whose own evidence passes the threshold. Hybrid mode can also request visual confirmation when image labels are unresolved. Local-only mode continues with accepted fields and independently usable image-shape evidence or asks the user for clarification.
 
-When `symbol + interval + date_range` are all present and the source instrument is a supported cryptocurrency, the pipeline proceeds to DB OHLCV lookup. If metadata is incomplete or the source is an external asset such as a stock, successful image-shape extraction continues with `query_source=image_extracted`. Nullable external-catalog `exchange` and `market_type` values remain unresolved rather than being coerced to Binance; Binance fallback is used only for a recognized cryptocurrency symbol identity. The server returns `needs_clarification` only when there is no usable image or when an explicit scope such as `SAME_SYMBOL_ONLY`, `EXACT_TIMEFRAME`, or `SAME_TIME_UNIT` truly requires the missing field.
+A resolved supported listing, timeframe and date range permit DB OHLCV lookup. When an image supplies only a trading pair and no venue or explicitly requested listing, the search uses its chart pixels. A venue mismatch also uses the image. A missing date range can use this same path.
 
 Date ranges are the one field where approximate inference is allowed. Local interpolation requires at least two usable x-axis date ticks. Date parsing consumes the complete label: a clipped year such as `6-09-03 09:00` must not be reinterpreted as June 9, and an invalid full date must not fall back to a valid substring. When fewer than two usable ticks remain, local OCR leaves the date range unresolved; otherwise it may estimate `visible_start_time` and `visible_end_time`, returning `date_range_is_inferred=true` and `date_range_inference_reason`. An unresolved date range can still use the image-shape path and does not invent a DB lookup period.
 
 For Korean mobile stock charts, selected `일` and `주` tabs map to `1d` and `1w`. The x-axis parser accepts `YY/MM/DD` and `MM/DD`, increments the year when the month order rolls from December to January, and selects the dominant bottom tick row so annotation dates on highs or lows are not mixed into the time axis.
 
-Source-chart metadata is preserved in both `input_pattern.sourceChart` and `search_context.sourceChart`. `sourceChart` includes `assetClass`, `instrumentName`, `symbol`, `exchange`, `interval`, `dateRange`, `instrumentType`, `chartType`, `confidence`, `visibleTimeTicks`, and `dateRangeIsInferred`. The source chart symbol and candidate search symbols are different concepts; a missing source symbol does not block the default `ANY_SYMBOL` search.
+Source-chart metadata is preserved in both `input_pattern.sourceChart` and `search_context.sourceChart`. `sourceChart` includes `assetClass`, `instrumentName`, `symbol`, `exchange`, `interval`, `dateRange`, `instrumentType`, `chartType`, `confidence`, `visibleTimeTicks`, and `dateRangeIsInferred`. The source chart symbol and candidate search symbols are different concepts; a visually confirmed external instrument name can support `ANY_SYMBOL` without a catalog symbol.
 
 When the chart image does not explicitly show a timezone, the default timezone is `OPENAI_METADATA_TIMEZONE`. The default is `Asia/Seoul`. Daily candles shown as `09:00` in mobile Binance-style screenshots are interpreted with this default timezone.
 

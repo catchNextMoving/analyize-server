@@ -3,12 +3,12 @@ from dataclasses import replace
 from typing import Any
 
 from app.adapters.postgres import PostgresConnectionFactory
-from app.core.deadline import current_request_id, remaining_timeout_seconds
-from app.market_data.intervals import interval_duration
-from app.patterns.models import (
+from app.candle_features.models import (
     WINDOW_STRIDES,
     WindowFeature,
 )
+from app.core.deadline import current_request_id, remaining_timeout_seconds
+from app.market_data.intervals import interval_duration
 from app.shared.enums import CandleInterval
 from app.similarity_search.adapters.postgres_filters import (
     _price_feature_table_name,

@@ -18,11 +18,11 @@ Resolve chart identity/time information and supported prompt conditions. Respect
 
 ## 3. Source selection and pattern preparation
 
-Prefer authoritative DB candles when metadata and coverage allow. Patch usable DB tails from image structure; otherwise use image fallback where allowed. Insufficient image quality requests clarification; failed tail patching stops with not_found. [Detailed rules](query_pattern/POLICY.md)
+Prefer authoritative DB candles when metadata and coverage allow. Patch usable DB tails from image structure; otherwise use image fallback where allowed. Insufficient image quality requests clarification; failed tail patching stops with not_found. [Detailed rules](query_preparation/POLICY.md)
 
 ## 4. Fixed-window encoding
 
-Select a supported window length, normalize and resample four feature channels. Display points and full search features share the source but serve different purposes. [Detailed rules](patterns/POLICY.md)
+Select a supported window length, normalize and resample four feature channels. Display points and full search features share the source but serve different purposes. [Detailed rules](candle_features/POLICY.md)
 
 ## 5. Candidate search and reranking
 

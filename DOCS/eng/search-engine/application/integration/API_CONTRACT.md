@@ -318,7 +318,7 @@ Input pattern response:
 
 The `featureVector` array is abbreviated in this example. Its actual length is exactly `windowSize * 4` (192 values for window size 48), and response/request validation enforces that dimension.
 
-`input_pattern.points` is display data, distinct from the full search feature. Projection policy: [query preparation](../../query_pattern/POLICY.md).
+`input_pattern.points` is display data, distinct from the full search feature. Projection policy: [query preparation](../../query_preparation/POLICY.md).
 
 `search_context` is required for `/searches/results`; the server uses its complete `featureVector`, including body and wick channels. Spring passes the `/input-pattern` `effective_search_options` back as `search_options` unchanged and repeats the same top-level `search_pipeline_version`. The pipeline-version mismatch, canonical options-hash mismatch, and unsupported feature/context versions return HTTP 409 `SEARCH_PIPELINE_VERSION_MISMATCH`, `SEARCH_OPTIONS_MISMATCH`, `FEATURE_VERSION_MISMATCH`, or `CONTEXT_SCHEMA_VERSION_MISMATCH` respectively.
 

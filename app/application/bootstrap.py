@@ -28,9 +28,9 @@ from app.market_data.adapters.postgres_candles import PostgresMarketDataReposito
 from app.market_data.adapters.postgres_symbols import PostgresMarketSymbolRepository
 from app.market_data.ports import MarketDataRepository, MarketSymbolRepository
 from app.market_data.resolver import MarketSymbolResolver
-from app.query_pattern.assembly import QueryFeatureAssembler
-from app.query_pattern.preparation import QueryPreparationService
-from app.query_pattern.source import QuerySourceResolver
+from app.query_preparation.assembly import QueryFeatureAssembler
+from app.query_preparation.preparation import QueryPreparationService
+from app.query_preparation.source import QuerySourceResolver
 from app.search_intent.adapters.openai_search_intent import OpenAISearchIntentResolver
 from app.search_intent.resolution import (
     HeuristicSearchIntentResolver,
@@ -169,7 +169,9 @@ def build_analysis_service(
     """Assemble explicit overrides with local defaults; production calls use create_analysis_service."""
     market_data = market_data or InMemoryMarketDataRepository()
     candidate_search = candidate_search or InMemoryCandidateSearchRepository()
-    resolved_metadata_extractor = metadata_extractor or ChartMetadataExtractor()
+    resolved_metadata_extractor = metadata_extractor or LocalChartMetadataExtractor(
+        ocr_engine=get_rapid_ocr_engine_pool(1, 2, 1)
+    )
     resolved_intent_resolver = search_intent_resolver or HeuristicSearchIntentResolver()
     request_resolver = SearchRequestResolver(
         image_validator=image_validator or LocalChartImageValidator(),

@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 
+from app.candle_features.models import CandleFeaturePoint
 from app.chart_interpretation.metadata.models import ExtractedChartMetadata
 from app.chart_interpretation.shape.chart_shape import (
     ImageExtractionQuality,
@@ -10,9 +11,8 @@ from app.contracts.search import DateRange
 from app.market_data.adapters.memory_candles import build_fixture_candles
 from app.market_data.models import ResolvedMarketSymbol
 from app.market_data.ports import MarketDataRepository
-from app.patterns.models import CandleFeaturePoint
-from app.query_pattern.models import PreparationFailure
-from app.query_pattern.source import QuerySourceResolver
+from app.query_preparation.models import PreparationFailure
+from app.query_preparation.source import QuerySourceResolver
 from app.shared.enums import CandleInterval
 
 

@@ -19,12 +19,12 @@ app/
     adapters/
   search_intent/
     adapters/
-  query_pattern/
+  query_preparation/
   similarity_search/
     adapters/
   market_data/
     adapters/
-  patterns/
+  candle_features/
   contracts/
   adapters/
   core/
@@ -36,16 +36,18 @@ scripts/
 
 ## Functional Modules and Dependencies
 
+`candle_features` encodes each candle's price level, body and two wicks as numbers. For example, a 24-candle window has 96 values. Search queries and historical candidates share this encoding. For each request, `query_preparation` selects DB candles, image data or a combination of both and assembles a `PreparedQuery` with the encoded search vector and display price levels.
+
 The top-level packages follow cohesive search capabilities. Image/OCR/shape processing, progressive checkpoint handling and concrete external adapters use further nesting where needed. These are cooperating modules within this search server, not separately deployed services or independent DDD bounded contexts.
 
 | Module | Owned models and responsibility | Input -> output |
 | --- | --- | --- |
 | `chart_interpretation` | `ExtractedChartMetadata`, `ImageShapeExtractionResult`; image admission, OCR, metadata and shape extraction | Request metadata/image -> interpreted metadata and image candle points |
 | `search_intent` | `SearchIntentResolution`; supported intent, scope and effective-option resolution | User conditions and metadata -> structured intent and resolved scope policy |
-| `query_pattern` | `ResolvedQuerySource`, `PreparedQuery`, `PreparationFailure`; DB/image source choice, tail preparation, feature assembly and projection | Metadata, market identity and image -> prepared pattern or explicit failure |
+| `query_preparation` | `ResolvedQuerySource`, `PreparedQuery`, `PreparationFailure`; DB/image source choice, tail preparation, feature assembly and projection | Metadata, market identity and image -> prepared pattern or explicit failure |
 | `similarity_search` | `SearchOptions`, `CandidateSegment`, `RankingWeights`, `RankedCandidate`, `SearchExecutionResult`; candidate-read port, filtering, similarity calculation and ranking | Feature, candle loader and options -> ranked results/status/warnings |
 | `market_data` | `Candle`, `CandidateListingRecord`, `MarketSymbol`, `ResolvedMarketSymbol`; candle/symbol-read ports and listing/identity policy | Symbol/time/market identity -> resolved listing and source candles |
-| `patterns` | `CandleFeaturePoint`, `WindowFeature`, feature version and window constants; shared fixed-window encoding | Candles or feature points -> validated window embedding |
+| `candle_features` | `CandleFeaturePoint`, `WindowFeature`, feature version and window constants; shared fixed-window encoding | Candles or feature points -> validated window embedding |
 | `application` | Integrated/progressive orchestration, response mapping, checkpoint validation and dependency assembly | Validated exchange request -> validated exchange response |
 | `contracts` | Existing Pydantic exchange schemas and context schema version | Common request/response, warning and checkpoint contracts |
 | `api` | FastAPI routes, multipart parsing and HTTP error conversion | HTTP -> application calls |
@@ -58,8 +60,8 @@ The top-level packages follow cohesive search capabilities. Image/OCR/shape proc
 - `application/bootstrap.py` owns concrete implementation selection and object assembly. `create_analysis_service` uses runtime settings; `build_analysis_service` accepts explicit overrides with local defaults. `AnalysisService` receives its components explicitly and coordinates requests without constructing adapters. In-memory defaults and development-adapter warning semantics remain unchanged; warning objects are created per response.
 - Feature logic imports market/candidate read ports and models, never HTTP routes, application orchestration or concrete adapters. `market_data/ports.py` owns candle/symbol read contracts; `similarity_search/ports.py` owns candidate retrieval and its feature-table error.
 - Each feature keeps its own I/O implementation nearby: `chart_interpretation/adapters` for OpenAI metadata, `search_intent/adapters` for OpenAI intent, and `market_data/adapters` / `similarity_search/adapters` for PostgreSQL and memory reads. They use the shared connections in `adapters`; SQL remains in adapters and shared candidate filtering remains in `similarity_search/candidate_policy.py`.
-- `patterns` depends only on market candle models and small shared values. Both chart shape extraction and candidate reranking need the same encoding, so placing it inside `query_pattern` would introduce a reverse dependency on query preparation.
-- `query_pattern` consumes chart interpretation, market contracts and pattern encoding. `similarity_search` consumes market/pattern models and candidate contracts; it does not call query preparation. `search_intent/options.py` owns pure timeframe, result-budget and metadata classification policies. `application/search_options.py` maps integrated/progressive requests and checkpoints into the `SearchOptions` model owned by similarity search.
+- `candle_features` depends only on market candle models and small shared values. Both chart shape extraction and candidate reranking need the same encoding, so placing it inside `query_preparation` would introduce a reverse dependency on query preparation.
+- `query_preparation` consumes chart interpretation, market contracts and pattern encoding. `similarity_search` consumes market/pattern models and candidate contracts; it does not call query preparation. `search_intent/options.py` owns pure timeframe, result-budget and metadata classification policies. `application/search_options.py` maps integrated/progressive requests and checkpoints into the `SearchOptions` model owned by similarity search.
 - `contracts` retains stable Pydantic exchange schemas. Ranking consumes internal `RankingWeights` and returns `RankedCandidate` with `SimilarityScores`; `application/search_mapping.py` converts weights and creates external results, listing metadata, chart references and explanation text. Common warnings and some feature inputs still use shared contracts; complete isolation of every feature from exchange schemas is not claimed.
 - `SearchEngineRegistry` selects internal candidate/ranking runtimes only; it does not accept or modify HTTP request models. `AnalysisService` applies request policies supplied by `bootstrap.py`, including V2 omitted-weight defaults.
 - V1/V2 PostgreSQL repositories live in `adapters/postgres.py` and `adapters/postgres_v2.py`; memory implementations live in `memory.py` and `memory_v2.py`. Shared row conversion/candle loading belongs to `postgres_rows.py`, table/filter helpers to `postgres_filters.py`, V2 SQL to `postgres_v2_query.py`, and DB-row lane fusion to `postgres_fusion.py`. Database column names do not enter `retrieval_policy.py`.
@@ -104,8 +106,8 @@ Put a change in the feature that owns its policy or calculation. Put provider/SQ
 
 - [chart_interpretation](../chart_interpretation/POLICY.md)
 - [search_intent](../search_intent/POLICY.md)
-- [query_pattern](../query_pattern/POLICY.md)
-- [patterns](../patterns/POLICY.md)
+- [query_preparation](../query_preparation/POLICY.md)
+- [candle_features](../candle_features/POLICY.md)
 - [similarity_search](../similarity_search/POLICY.md)
 - [market_data](../market_data/POLICY.md)
 - [application](../application/POLICY.md)

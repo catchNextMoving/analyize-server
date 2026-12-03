@@ -1,13 +1,13 @@
 from math import isfinite, log
 
-from app.market_data.models import Candle
-from app.patterns.models import (
+from app.candle_features.models import (
     FEATURE_VERSION,
     PER_CANDLE_FEATURE_COUNT,
     SUPPORTED_WINDOW_SIZES,
     CandleFeaturePoint,
     WindowFeature,
 )
+from app.market_data.models import Candle
 from app.shared.numeric import clamp
 
 

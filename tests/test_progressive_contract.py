@@ -1,6 +1,7 @@
 from app.application.progressive.progressive_contract import (
     ProgressiveContractValidator,
 )
+from app.candle_features.models import FEATURE_VERSION
 from app.contracts.search import (
     EffectiveSearchOptionRequest,
     InputPattern,
@@ -9,7 +10,6 @@ from app.contracts.search import (
 )
 from app.contracts.versions import CONTEXT_SCHEMA_VERSION
 from app.core.canonical import canonical_json_hash
-from app.patterns.models import FEATURE_VERSION
 
 
 def _valid_request() -> SearchResultsRequest:

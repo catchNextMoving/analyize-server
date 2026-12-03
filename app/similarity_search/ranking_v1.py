@@ -1,9 +1,9 @@
 from math import log
 from statistics import mean, pstdev
 
+from app.candle_features.encoding import build_candle_window_feature, resample_series
+from app.candle_features.models import PER_CANDLE_FEATURE_COUNT, WindowFeature
 from app.market_data.models import Candle
-from app.patterns.encoding import build_candle_window_feature, resample_series
-from app.patterns.models import PER_CANDLE_FEATURE_COUNT, WindowFeature
 from app.shared.enums import QuerySourceType
 from app.shared.numeric import clamp, linear_slope
 from app.similarity_search.models import CandidateSegment

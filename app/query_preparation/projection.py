@@ -2,9 +2,9 @@ from dataclasses import dataclass
 from math import log
 from typing import Sequence
 
+from app.candle_features.encoding import resample_series
+from app.candle_features.models import CandleFeaturePoint
 from app.market_data.models import Candle
-from app.patterns.encoding import resample_series
-from app.patterns.models import CandleFeaturePoint
 
 _DB_DISPLAY_WICK_MIN_CHART_SPAN_RATIO = 0.05
 

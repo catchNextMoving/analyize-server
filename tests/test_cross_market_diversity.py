@@ -5,10 +5,10 @@ import pytest
 
 from app.application.bootstrap import build_analysis_service
 from app.application.source_exclusion import exclude_source_window
+from app.candle_features.encoding import build_candle_window_feature
 from app.contracts.search import AnalysisSearchRequest, SearchResultsRequest
 from app.market_data.listings import candidate_listing_from_market
 from app.market_data.shape_identity import shape_symbol
-from app.patterns.encoding import build_candle_window_feature
 from app.shared.enums import CandleInterval, QuerySourceType
 from app.similarity_search.adapters.memory_candidates import build_fixture_candidate
 from app.similarity_search.diversity import select_diverse_results

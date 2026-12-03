@@ -36,6 +36,14 @@ def test_market_symbol_resolver_infers_base_symbol_from_catalog() -> None:
     assert resolved.is_inferred is True
 
 
+def test_image_venue_must_have_the_displayed_pair_in_the_catalog():
+    resolver = MarketSymbolResolver(InMemoryMarketSymbolRepository())
+    assert resolver.resolve_image_listing("BTC/USDC", "Deribit", None) is None
+    assert resolver.resolve_image_listing("ETH/DAI", "Coinbase", None) is None
+    listing = resolver.resolve_image_listing("BTC/USDC", "Binance", None)
+    assert listing and listing.listing_id == "binance-spot-btcusdc"
+
+
 def test_market_symbol_resolver_preserves_nullable_external_market_type() -> None:
     resolver = MarketSymbolResolver(
         InMemoryMarketSymbolRepository(

@@ -39,13 +39,19 @@ def _detect_candle_color_masks(cv2, np, hsv, target_window_size: int):
     legacy_green_mask, legacy_red_mask = _legacy_candle_color_masks(
         cv2, np, hsv, 25, 25
     )
-    legacy_polarity_hints = _legacy_color_polarity_hints(np, hsv, legacy_green_mask)
-    legacy_score = _score_candle_color_mask(
+    green_score = _score_candle_color_mask(
         cv2, np, legacy_green_mask, target_window_size
     )
-    legacy_score += _score_candle_color_mask(
-        cv2, np, legacy_red_mask, target_window_size
-    )
+    red_score = _score_candle_color_mask(cv2, np, legacy_red_mask, target_window_size)
+    # A red-dominated plot can have blue down candles. Require two strong
+    # body populations before replacing the green mask in the existing palette.
+    if red_score > 10 * green_score:
+        blue = cv2.inRange(hsv, (96, saturation_floor, value_floor), (128, 255, 255))
+        blue_score = _score_candle_color_mask(cv2, np, blue, target_window_size)
+        if blue_score > max(100, 4 * green_score, red_score * 0.15):
+            legacy_green_mask, green_score = blue, blue_score
+    legacy_polarity_hints = _legacy_color_polarity_hints(np, hsv, legacy_green_mask)
+    legacy_score = green_score + red_score
     if legacy_score > max(2000, hsv.shape[0] * 2):
         return _ColorMaskSelection(
             masks=[legacy_green_mask, legacy_red_mask],

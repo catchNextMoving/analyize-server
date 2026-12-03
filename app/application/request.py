@@ -88,6 +88,10 @@ class SearchRequestResolver:
                 request=request, status=SearchStatus.FAILED, warnings=metadata.warnings
             )
 
+        if image_bytes is not None and not metadata.image_metadata_visible:
+            return _image_validation_failure(
+                request, ChartImageKind.REPLACEMENT_REQUIRED
+            )
         with measure_stage("intent_resolution"):
             intent_resolution = self.search_intent_resolver.resolve(request, metadata)
         request = intent_resolution.request
@@ -116,18 +120,30 @@ class SearchRequestResolver:
             return validation_failure
 
         market_symbol = None
-        if metadata.symbol:
+        # A pair alone is shared by many venues. Preserve externally captured
+        # chart pixels when no listing or venue was supplied or identified.
+        image_only_identity = image_bytes is not None and not (
+            metadata.exchange
+            or request.symbol
+            or (request.source_chart and request.source_chart.symbol)
+        )
+        if metadata.symbol and not image_only_identity:
             source_market_type_hint = (
                 query_market_type_hint(request)
                 if (metadata.asset_class or "crypto").lower() == "crypto"
                 else None
             )
             try:
-                market_symbol = self.market_symbol_resolver.resolve(
-                    metadata.symbol,
-                    market_type_hint=source_market_type_hint,
-                    exchange_hint=metadata.exchange,
-                )
+                if image_bytes is not None and metadata.exchange:
+                    market_symbol = self.market_symbol_resolver.resolve_image_listing(
+                        metadata.symbol, metadata.exchange, source_market_type_hint
+                    )
+                else:
+                    market_symbol = self.market_symbol_resolver.resolve(
+                        metadata.symbol,
+                        market_type_hint=source_market_type_hint,
+                        exchange_hint=metadata.exchange,
+                    )
             except RepositoryError:
                 return RequestResolutionFailure(
                     request=request,
@@ -137,6 +153,7 @@ class SearchRequestResolver:
                         _warning(WarningCode.MARKET_SYMBOL_LOOKUP_FAILED),
                     ],
                 )
+        if market_symbol:
             metadata = replace(
                 metadata,
                 symbol=market_symbol.symbol,

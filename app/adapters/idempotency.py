@@ -4,6 +4,7 @@ from hashlib import sha256
 from typing import Any, Protocol
 from uuid import uuid4
 
+from app.candle_features.models import FEATURE_VERSION
 from app.contracts.versions import CONTEXT_SCHEMA_VERSION
 from app.core.canonical import canonical_json
 from app.core.deadline import current_request_id
@@ -14,9 +15,8 @@ from app.core.idempotency import (
     IdempotencyCompletionLost,
     IdempotencyStoreUnavailable,
 )
-from app.patterns.models import FEATURE_VERSION
 
-_IDEMPOTENCY_EXECUTION_VERSION = "account-policy-v1"
+_IDEMPOTENCY_EXECUTION_VERSION = "image-metadata-v1"
 
 
 logger = logging.getLogger(__name__)

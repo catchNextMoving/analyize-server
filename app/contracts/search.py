@@ -12,7 +12,7 @@ from pydantic import (
     model_validator,
 )
 
-from app.patterns.models import (
+from app.candle_features.models import (
     FEATURE_VERSION,
     PER_CANDLE_FEATURE_COUNT,
     SUPPORTED_WINDOW_SIZES,

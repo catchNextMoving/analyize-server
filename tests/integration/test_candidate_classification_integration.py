@@ -16,10 +16,14 @@ import psycopg
 import pytest
 from psycopg.rows import dict_row
 
+from app.candle_features.encoding import build_candle_window_feature
+from app.candle_features.models import (
+    FEATURE_VERSION,
+    SUPPORTED_WINDOW_SIZES,
+    WindowFeature,
+)
 from app.market_data.adapters.catalog_contract import audit_catalog
 from app.market_data.models import Candle
-from app.patterns.encoding import build_candle_window_feature
-from app.patterns.models import FEATURE_VERSION, SUPPORTED_WINDOW_SIZES, WindowFeature
 from app.shared.enums import CandleInterval, ProductForm
 from app.similarity_search.adapters.postgres import PostgresCandidateSearchRepository
 from app.similarity_search.adapters.postgres_filters import _vector_literal

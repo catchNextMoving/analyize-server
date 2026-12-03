@@ -185,6 +185,7 @@ def test_multipart_input_pattern_endpoint_returns_progressive_contract(
         data={
             "request": (
                 '{"request_id":"req-input-pattern",'
+                '"source_chart":{"exchange":"BINANCE"},'
                 '"search_options":{"search_profile":"fixed_window","top_k":10}}'
             )
         },
@@ -234,6 +235,7 @@ def test_multipart_search_compatibility_includes_progressive_snapshot(
         data={
             "request": (
                 '{"request_id":"req-progressive-compat",'
+                '"source_chart":{"exchange":"BINANCE"},'
                 '"search_options":{"search_profile":"fixed_window","top_k":10}}'
             )
         },

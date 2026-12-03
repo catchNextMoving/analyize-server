@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from app.patterns.models import WindowFeature
+from app.candle_features.models import WindowFeature
 from app.shared.enums import CandleInterval, ProductForm
 from app.shared.external_io import RepositoryInvalidResponse
 from app.similarity_search.adapters.postgres import PostgresCandidateSearchRepository

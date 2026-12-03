@@ -118,7 +118,7 @@ The order follows data from the external boundary through foundation and orchest
 
 Current disposition: all Phase 1 findings, including the follow-up blank-`request_id` contract, are resolved. Request identifiers are trimmed and empty values are rejected across integrated and progressive contracts.
 
-Primary code: [analysis.py](../../../app/contracts/search.py), [market models](../../../app/market_data/models.py), [pattern models](../../../app/patterns/models.py), [search models](../../../app/similarity_search/models.py), [canonical.py](../../../app/core/canonical.py), [search_intent.py](../../../app/search_intent/resolution.py)
+Primary code: [analysis.py](../../../app/contracts/search.py), [market models](../../../app/market_data/models.py), [pattern models](../../../app/candle_features/models.py), [search models](../../../app/similarity_search/models.py), [canonical.py](../../../app/core/canonical.py), [search_intent.py](../../../app/search_intent/resolution.py)
 
 Verification covers unknown fields, result limits, timezone/range errors, non-finite values, feature dimensions, domain invariants, and validation after internal updates.
 
@@ -376,8 +376,8 @@ The fourth Phase 5 batch validates scope earlier, centralizes shared policy mapp
 
 - Integrated search and progressive `/input-pattern` validate required scope after metadata, intent, and catalog resolution but before market-candle reads or image-feature extraction. Metadata interpretation remains before this check because image, prompt, filename, and catalog evidence can supply required scope values.
 - [SearchRequestResolver](../../../app/application/request.py) owns metadata extraction, intent application, request validation, and market-symbol resolution.
-- [QueryPreparationService](../../../app/query_pattern/preparation.py) is the façade that coordinates source resolution and feature assembly.
-- [QuerySourceResolver](../../../app/query_pattern/source.py) owns DB/image query-source selection, coverage evaluation, fallback, and tail-patch source preparation. [QueryFeatureAssembler](../../../app/query_pattern/assembly.py) owns fixed-window feature construction, hybrid-tail alignment, confidence calculation, and frontend price-level projection.
+- [QueryPreparationService](../../../app/query_preparation/preparation.py) is the façade that coordinates source resolution and feature assembly.
+- [QuerySourceResolver](../../../app/query_preparation/source.py) owns DB/image query-source selection, coverage evaluation, fallback, and tail-patch source preparation. [QueryFeatureAssembler](../../../app/query_preparation/assembly.py) owns fixed-window feature construction, hybrid-tail alignment, confidence calculation, and frontend price-level projection.
 - [SearchExecutionService](../../../app/similarity_search/execution.py) continues to own candidate lookup and reranking, while [SearchResponseMapper](../../../app/application/responses.py) owns external response construction.
 - [search_options.py](../../../app/search_intent/options.py) uses one integrated/progressive `SearchOptions` builder and shared scope rules. [market_policy.py](../../../app/market_data/policy.py) is the single source for quote-asset and market-type priority; interval duration remains centralized in `market_data/intervals.py`.
 - `AnalysisService` is now a thin flow coordinator. Source-resolution and feature-assembly behaviors are tested against their owning components, while `QueryPreparationService` retains a focused façade-coordination test. The temporary private compatibility delegates have been removed.

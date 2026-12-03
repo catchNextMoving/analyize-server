@@ -1,6 +1,6 @@
 from typing import Protocol
 
-from app.patterns.models import WindowFeature
+from app.candle_features.models import WindowFeature
 from app.shared.enums import CandleInterval
 from app.similarity_search.models import CandidateSegment, SearchOptions
 

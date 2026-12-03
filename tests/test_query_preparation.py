@@ -6,10 +6,10 @@ from app.contracts.search import DateRange
 from app.market_data.adapters.memory_candles import build_fixture_candles
 from app.market_data.models import ResolvedMarketSymbol
 from app.market_data.ports import MarketDataRepository
-from app.query_pattern.assembly import QueryFeatureAssembler
-from app.query_pattern.models import PreparedQuery
-from app.query_pattern.preparation import QueryPreparationService
-from app.query_pattern.source import QuerySourceResolver
+from app.query_preparation.assembly import QueryFeatureAssembler
+from app.query_preparation.models import PreparedQuery
+from app.query_preparation.preparation import QueryPreparationService
+from app.query_preparation.source import QuerySourceResolver
 from app.shared.enums import CandleInterval, QuerySourceType
 
 

@@ -48,6 +48,7 @@ class LocalMetadataExtraction:
     asset_class: str | None = None
     instrument_type: str | None = None
     product_form: ProductForm | None = None
+    exchange: str | None = None
     debug_images: tuple[str, ...] = ()
     warnings: tuple[WarningMessage, ...] = ()
 
@@ -55,8 +56,8 @@ class LocalMetadataExtraction:
 class LocalChartMetadataExtractor(ChartMetadataExtractor):
     """Extracts chart metadata with local OpenCV/OCR and rule parsing.
 
-    Structured request fields and lightweight filename/prompt hints still win.
-    OCR fills missing fields and leaves OpenAI as a higher-cost fallback option.
+    Structured source fields take precedence. Visible chart labels take
+    precedence over incidental filename or prompt hints.
     """
 
     def __init__(
@@ -108,8 +109,19 @@ class LocalChartMetadataExtractor(ChartMetadataExtractor):
             (symbol_is_usable, interval_is_usable, date_range_is_usable)
         )
 
-        symbol = fallback.symbol or (local.symbol if symbol_is_usable else None)
-        interval = fallback.interval or (local.interval if interval_is_usable else None)
+        source = request.source_chart
+        symbol = (
+            request.symbol
+            or (source.symbol if source else None)
+            or (local.symbol if symbol_is_usable else fallback.symbol)
+        )
+        visible_interval = interval_is_usable and bool(local.interval_candidates)
+        interval = (
+            request.interval
+            or (source.interval if source else None)
+            or (local.interval if visible_interval else fallback.interval)
+            or (local.interval if interval_is_usable else None)
+        )
         date_range = fallback.date_range or (
             local.date_range if date_range_is_usable else None
         )
@@ -126,15 +138,17 @@ class LocalChartMetadataExtractor(ChartMetadataExtractor):
             symbol=symbol,
             interval=interval,
             date_range=date_range,
+            image_instrument_visible=symbol_is_usable,
+            image_interval_visible=visible_interval,
             warnings=warnings,
             instrument_name=fallback.instrument_name,
             asset_class=fallback.asset_class
-            or (local.asset_class if symbol_is_usable else None),
+            or ((local.asset_class or "crypto") if symbol_is_usable else None),
             instrument_type=fallback.instrument_type
             or (local.instrument_type if symbol_is_usable else None),
             product_form=fallback.product_form
             or (local.product_form if symbol_is_usable else None),
-            exchange=fallback.exchange,
+            exchange=fallback.exchange or local.exchange,
             chart_type=fallback.chart_type,
             confidence=local.confidence,
             uncertain_fields=uncertain_fields,
@@ -245,7 +259,8 @@ def _extract_local_chart_metadata(
     debug_images = chart_ocr_debug.write_debug_images(cv2, image, debug_dir)
     started_at = perf_counter()
     try:
-        raw_ocr_result = (ocr_engine or get_rapid_ocr_engine()).run(image)
+        runner = ocr_engine or get_rapid_ocr_engine()
+        raw_ocr_result = runner.run(image)
     except OcrRuntimeError as exc:
         logger.warning(
             "Local OCR metadata extraction failed",
@@ -267,11 +282,33 @@ def _extract_local_chart_metadata(
     symbol_candidates = chart_ocr_candidates.symbol_candidates(
         ocr_candidates, image.shape[0]
     )
+    if symbol_candidates and symbol_candidates[0].text.startswith(("E", "1")):
+        title = symbol_candidates[0]
+        text_region = chart_layout_recognition.text_after_pair_switch_icon(
+            cv2, np, image, title
+        )
+        if text_region is not None:
+            reread = chart_ocr_candidates.parse_ocr_result(runner.run(text_region))
+            confirmed = [
+                (item.text.upper().replace(" ", "").replace("/", ""), item.confidence)
+                for item in reread
+                if item.confidence >= 0.8
+            ]
+            if len(confirmed) == 1 and confirmed[0][0] in (title.text, title.text[1:]):
+                symbol, confidence = confirmed[0]
+                symbol_candidates[0] = OcrTextCandidate(
+                    symbol, min(title.confidence, confidence), title.box
+                )
+            else: symbol_candidates = []  # fmt: skip # noqa: E701
     interval_candidates = chart_ocr_candidates.interval_candidates(
         ocr_candidates, image.shape[0], image
     )
+    exchange, legend_interval = chart_ocr_candidates.chart_legend(
+        ocr_candidates, image.shape[0]
+    )
+    if exchange: interval_candidates = [legend_interval] if legend_interval else []  # fmt: skip # noqa: E701
     selected_mobile_interval = None
-    if not interval_candidates:
+    if not interval_candidates and asset_class == "equity":
         selected_mobile_interval = (
             chart_layout_recognition.selected_mobile_timeframe_candidate(cv2, np, image)
         )
@@ -344,6 +381,7 @@ def _extract_local_chart_metadata(
         asset_class=asset_class,
         instrument_type=instrument_type,
         product_form=product_form,
+        exchange=exchange,
         debug_images=tuple(debug_images),
     )
 

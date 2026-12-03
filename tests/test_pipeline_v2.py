@@ -6,12 +6,12 @@ from idempotency_support import install_passthrough_idempotency
 
 from app.application.bootstrap import build_analysis_service
 from app.application.pipeline_policy import resolve_pipeline_defaults
+from app.candle_features.models import FEATURE_VERSION, WindowFeature
 from app.contracts.search import AnalysisSearchRequest, SearchResultsRequest
 from app.core.config import get_settings
 from app.main import create_app
 from app.market_data.listings import candidate_listing_from_market
 from app.market_data.models import Candle
-from app.patterns.models import FEATURE_VERSION, WindowFeature
 from app.shared.enums import CandleInterval, QuerySourceType, SearchProfile
 from app.similarity_search.diversity import select_diverse_results
 from app.similarity_search.engine_registry import SearchEngineRuntime

@@ -1,4 +1,4 @@
-# Shared Pattern Encoding Policy
+# Candle Feature Encoding Policy
 
 [Documentation map](../INDEX.md) · [End-to-end flow](../PIPELINE.md)
 
@@ -58,7 +58,7 @@ upper_wick_ratio = (high - max(open, close)) / (high - low)
 lower_wick_ratio = (min(open, close) - low) / (high - low)
 ```
 
-Encoding implementation: [encoding.py](../../../../app/patterns/encoding.py)
+Encoding implementation: [encoding.py](../../../../app/candle_features/encoding.py)
 
 ## Offline window grid
 
@@ -69,6 +69,6 @@ window size -> stride
 48 / 72 / 96 / 120 / 144 -> 12
 ```
 
-[Window/version constants](../../../../app/patterns/models.py)
+[Window/version constants](../../../../app/candle_features/models.py)
 
-[Korean counterpart](../../../ko/search-engine/patterns/POLICY_ko.md)
+[Korean counterpart](../../../ko/search-engine/candle_features/POLICY_ko.md)

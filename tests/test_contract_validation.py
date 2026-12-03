@@ -4,6 +4,7 @@ from math import inf, nan
 import pytest
 from pydantic import ValidationError
 
+from app.candle_features.models import FEATURE_VERSION, WindowFeature
 from app.contracts.search import (
     AnalysisSearchRequest,
     DateRange,
@@ -12,7 +13,6 @@ from app.contracts.search import (
     SearchOptionRequest,
 )
 from app.market_data.models import Candle
-from app.patterns.models import FEATURE_VERSION, WindowFeature
 from app.shared.enums import DistanceMetric, QuerySourceType, SearchProfile
 from app.similarity_search.models import SearchOptions
 

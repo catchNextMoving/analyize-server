@@ -2,13 +2,16 @@
 .github
 .venv
 .pytest_cache
+.tmp
+testImg
 **/__pycache__
 *.py[cod]
 *.log
 .env
 .env.*
 DOCS
-scripts
+scripts/*
+!scripts/prepare_korean_ocr.py
 tests
 AGENTS.md
 AGENT_ko.md
