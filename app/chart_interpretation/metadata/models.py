@@ -22,6 +22,13 @@ class ExtractedChartMetadata:
     candle_count_hint: int | None = None
     date_range_is_inferred: bool = False
     date_range_inference_reason: str | None = None
+    # Independent of request, filename and prompt hints. Populated by pixel readers.
+    image_instrument_visible: bool = False
+    image_interval_visible: bool = False
+
+    @property
+    def image_metadata_visible(self) -> bool:
+        return self.image_instrument_visible and self.image_interval_visible
 
     @property
     def missing_fields(self) -> list[str]:

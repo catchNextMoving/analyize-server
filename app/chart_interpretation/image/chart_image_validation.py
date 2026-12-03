@@ -62,25 +62,58 @@ class LocalChartImageValidator:
             image = cv2.resize(
                 image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA
             )
-        region = detect_chart_region(cv2, np, image, 48)
-        y0, y1, x0, x1 = region.region.as_tuple()
-        image = image[y0:y1, x0:x1]
-        hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
-        masks = detect_candle_color_masks(cv2, np, hsv, 48).masks
-        if not region.is_fallback and _dense_candle_evidence(cv2, np, masks):
-            return ChartImageKind.CANDLESTICK
-        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-        masks = [*masks, cv2.inRange(gray, 0, 100), cv2.inRange(gray, 155, 255)]
-        candidates = []
-        for mask in masks:
-            density = cv2.countNonZero(mask) / mask.size
-            if 0.0001 < density < 0.40:
-                candidates.extend(_wicked_bodies(cv2, np, mask))
-        if _has_candle_sequence(np, candidates, image.shape[1]):
-            return ChartImageKind.CANDLESTICK
-        if detect_sparse_candle_sequence(cv2, np, image) is not None:
-            return ChartImageKind.CANDLESTICK
+        if _contains_candles(cv2, np, image): return ChartImageKind.CANDLESTICK  # fmt: skip # noqa: E701
+        if height > width * 1.4:
+            # Market summaries and order controls can occupy both ends of a
+            # portrait capture. Re-evaluate the plot with those panels excluded.
+            h = image.shape[0]
+            if _contains_candles(cv2, np, image[int(h * 0.19) : int(h * 0.68)]):  # fmt: skip # noqa: E701
+                return ChartImageKind.CANDLESTICK
+        # A wrong panel crop can cut through the wicks. Require observed
+        # bodies with wicks in both colors before searching a wider area.
+        if _colored_wick_sequence(cv2, np, image): return ChartImageKind.CANDLESTICK  # fmt: skip # noqa: E701
         return ChartImageKind.REPLACEMENT_REQUIRED
+
+
+def _colored_wick_sequence(cv2, np, image) -> bool:
+    height, width = image.shape[:2]
+    hsv = cv2.cvtColor(
+        image[int(height * 0.12) : int(height * 0.90)], cv2.COLOR_BGR2HSV
+    )
+    red = cv2.bitwise_or(
+        cv2.inRange(hsv, (0, 45, 25), (12, 255, 255)),
+        cv2.inRange(hsv, (155, 45, 25), (179, 255, 255)),
+    )
+    red_bodies = _wicked_bodies(cv2, np, red)
+    if not 3 <= len(red_bodies) <= 256: return False  # fmt: skip # noqa: E701
+    for low, high in [(35, 95), (96, 130)]:
+        mask = cv2.inRange(hsv, (low, 45, 25), (high, 255, 255))
+        other_bodies = _wicked_bodies(cv2, np, mask)
+        if 3 <= len(other_bodies) <= 256 and _has_candle_sequence(
+            np, red_bodies + other_bodies, width
+        ):
+            return True
+    return False
+
+
+def _contains_candles(cv2, np, image) -> bool:
+    region = detect_chart_region(cv2, np, image, 48)
+    y0, y1, x0, x1 = region.region.as_tuple()
+    image = image[y0:y1, x0:x1]
+    hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
+    masks = detect_candle_color_masks(cv2, np, hsv, 48).masks
+    if not region.is_fallback and _dense_candle_evidence(cv2, np, masks):
+        return True
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    masks = [*masks, cv2.inRange(gray, 0, 100), cv2.inRange(gray, 155, 255)]
+    candidates = []
+    for mask in masks:
+        density = cv2.countNonZero(mask) / mask.size
+        if 0.0001 < density < 0.40:
+            candidates.extend(_wicked_bodies(cv2, np, mask))
+    if _has_candle_sequence(np, candidates, image.shape[1]):
+        return True
+    return detect_sparse_candle_sequence(cv2, np, image) is not None
 
 
 def _wicked_bodies(cv2, np, mask) -> list[tuple[float, float, float]]:

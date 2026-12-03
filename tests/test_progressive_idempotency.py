@@ -58,7 +58,7 @@ def test_redis_key_includes_image_analysis_execution_version() -> None:
         "input-pattern",
     )
 
-    assert ":account-policy-v1:" in redis_key
+    assert ":image-metadata-v1:" in redis_key
 
 
 def test_two_coordinators_share_completed_response_and_execute_once() -> None:
@@ -767,7 +767,7 @@ def test_previous_execution_cache_cannot_bypass_image_validation(monkeypatch):
     current_key = _store(redis_client).redis_key(
         "chart-search:old-cache:input-pattern", "input-pattern"
     )
-    previous_key = current_key.replace(":account-policy-v1:", ":image-analysis-v2:")
+    previous_key = current_key.replace(":image-metadata-v1:", ":account-policy-v1:")
     assert previous_key != current_key
     old_record = json.dumps(
         {
@@ -958,7 +958,7 @@ def test_previous_intent_cache_cannot_hide_unsupported_warning(monkeypatch):
     key = _store(redis_client).redis_key(
         "chart-search:old-intent-cache:input-pattern", "input-pattern"
     )
-    previous_key = key.replace(":account-policy-v1:", ":image-analysis-v3:")
+    previous_key = key.replace(":image-metadata-v1:", ":image-analysis-v3:")
     assert previous_key != key
     old_record = json.dumps(
         {

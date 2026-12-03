@@ -2,6 +2,33 @@ from app.chart_interpretation.metadata.chart_metadata_types import OcrTextCandid
 from app.shared.enums import CandleInterval
 
 
+def text_after_pair_switch_icon(cv2, np, image, candidate):
+    """Isolate ticker lettering when the OCR box also contains a three-bar switch icon."""
+    xs, ys = zip(*candidate.box, strict=True)
+    left, top = max(0, int(min(xs))), max(0, int(min(ys)))
+    region = image[top : int(max(ys)) + 1, left : int(max(xs)) + 1]
+    if region.size == 0: return None  # fmt: skip # noqa: E701
+    gray = cv2.cvtColor(region, cv2.COLOR_BGR2GRAY)
+    background = float(np.median(gray))
+    ink = np.abs(gray.astype(float) - background) > 55
+    columns = np.flatnonzero(ink.any(axis=0))
+    if len(columns) < 2: return None  # fmt: skip # noqa: E701
+    breaks = np.flatnonzero(np.diff(columns) > 1)
+    if not len(breaks): return None  # fmt: skip # noqa: E701
+    end = columns[breaks[0]]
+    icon = ink[:, columns[0] : end + 1]
+    rows = np.flatnonzero(icon.any(axis=1))
+    bands = np.split(rows, np.flatnonzero(np.diff(rows) > 1) + 1)
+    if len(bands) != 3 or icon.shape[1] < 7: return None  # fmt: skip # noqa: E701
+    height = rows[-1] - rows[0] + 1
+    if not 0.75 * height <= icon.shape[1] <= 1.8 * height: return None  # fmt: skip # noqa: E701
+    if any(icon[band].sum(axis=1).max() < icon.shape[1] * .75 for band in (bands[0], bands[2])): return None  # fmt: skip # noqa: E701
+    # A separated triangle and dash in the middle distinguish the control from a letter.
+    middle = icon[bands[1]].any(axis=0)
+    if not np.any(~middle[np.flatnonzero(middle)[0] : np.flatnonzero(middle)[-1]]): return None  # fmt: skip # noqa: E701
+    return region[:, end + 1 :]
+
+
 def selected_mobile_timeframe_candidate(cv2, np, image) -> OcrTextCandidate | None:
     """Recognizes the green selected daily/weekly tab used by Korean mobile stock charts."""
     height, width = image.shape[:2]

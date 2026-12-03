@@ -29,13 +29,13 @@ uncertain_fields
 
 ```text
 local_ocr
-  - request field와 filename/prompt hint를 먼저 사용
+  - 구조화된 원본 차트 필드를 사용하고 화면에서 종목과 선택한 봉 주기를 읽음
   - OpenCV로 이미지 decode/debug crop 생성
   - RapidOCR ONNX runtime으로 symbol, interval, x축 tick 텍스트 OCR
   - rule parser로 date_range 추정
 
 hybrid
-  - local_ocr 결과에 누락 필드가 있을 때만 OpenAI vision 호출
+  - 외부 분석이 허용된 요청에서 로컬 OCR 필드가 누락되거나 필수 차트 라벨을 확인할 수 없으면 OpenAI vision 호출
   - OPENAI_API_KEY가 없으면 local_ocr로 안전하게 동작
   - 이미지 외부 전송에 대한 서비스 정책과 사용자 동의가 마련된 경우에만 사용
 
@@ -46,13 +46,9 @@ openai
 
 OpenAI vision prompt는 가상화폐뿐 아니라 주식, ETF, 지수, 원자재, 외환 원본 차트를 지원하며, 원본 종목명과 자산군을 가상화폐 symbol로 변환하지 않는다.
 
-로컬 OCR 원칙:
+첨부 이미지에는 캔들 구조, 식별 가능한 원본 종목, 현재 선택된 지원 봉 주기가 보여야 한다. 요청값과 파일명은 메타데이터 값을 보완할 수 있지만 화면에 해당 정보가 있다는 근거로 쓰지 않는다. 선택이 모호하거나 라벨이 없으면 의도 분석 및 시세 조회 전에 `needs_clarification`, `missing_fields=["image"]`, `image_replacement_required`를 반환한다. 픽셀 기반 형상 추출에는 날짜 범위가 없어도 된다.
 
-```text
-request/UI 구조화 값과 prompt/filename hint를 먼저 신뢰한다.
-이미지에서 읽어야 하는 필드가 남아 있으면 local OCR로 보완한다.
-필수 metadata가 부족해도 이미지 형상 추출이 가능하면 image_extracted 검색을 진행한다.
-```
+원화 마켓 화면에서는 한글 인식기로 일·주 등을 읽을 수 있다. Docker 빌드 시 모델을 준비하며, 로컬 환경에서는 OCR 의존성 설치 후 `python scripts/prepare_korean_ocr.py`를 한 번 실행한다. 차트 범례의 거래소와 주기, 선택 탭 글자의 대비·테두리·밑줄을 판별 근거로 사용한다. 가격 항목이 인도네시아어로 표시되면 `j`를 시간, `H`를 일 단위로 읽는다. 종목 전환 아이콘이 종목명 일부로 읽힐 수 있는 경우 아이콘을 제외한 글자를 다시 인식한다.
 
 로컬 OCR은 프로세스별로 제한된 독립 RapidOCR instance pool을 사용한다. 기본 pool 크기는 1이며 배포 환경에서 `OCR_ENGINE_POOL_SIZE`를 늘리면 변경 가능한 model instance 하나를 공유하지 않고 여러 OCR 호출을 동시에 실행할 수 있다. 요청은 남은 검색 작업 시간 예산 안에서만 pool slot을 기다린다.
 
@@ -68,11 +64,11 @@ OpenAIChartMetadataExtractor
 
 LocalChartMetadataExtractor
   - 모든 metadata backend의 로컬 우선 단계
-  - request field > filename/prompt hint > OCR 결과 순서로 보완
+  - 종목 및 봉 주기는 구조화된 원본 필드, 화면에서 읽은 라벨, 파일명·프롬프트 힌트 순서로 보완
   - x축 tick 위치를 선형 보간해 visible date range 추정
 ```
 
-이미지가 없거나 선택한 검색 범위가 누락 metadata를 실제로 요구할 때만 `needs_clarification`을 반환한다. Extractor 내부에서는 `symbol`, `interval`, `date_range`를 추적하지만 공개 응답 필드는 다음 닫힌 집합만 사용한다.
+첨부 이미지의 필수 시각 근거가 부족하거나 검색에 필요한 metadata가 누락되면 `needs_clarification`을 반환한다. Extractor 내부에서는 `symbol`, `interval`, `date_range`를 추적하지만 공개 응답 필드는 다음 닫힌 집합만 사용한다.
 
 ```text
 missing_fields:
@@ -86,15 +82,15 @@ missing_fields:
 
 공개 응답은 내부 `interval`을 `timeframe`으로 매핑한다. Date range도 없고 query pattern을 복원할 이미지도 없으면 내부 `date_range`를 노출하지 않고 `image`를 사용한다.
 
-로컬 OCR의 종합 confidence는 symbol, interval, 시간 tick, date range를 합친 진단용 요약값으로 유지한다. 필드 채택은 독립적으로 판단한다. 직접 읽은 interval은 일치하는 OCR/visual 후보의 confidence를 사용한다. 날짜 범위 길이와 candle 수로 interval을 추론한 경우 기간 오차·시간 tick confidence로 계산한 적합도 confidence를 로컬 결과에 기록하며, adapter는 존재하지 않는 OCR interval 후보를 찾는 대신 이 명시적 confidence를 평가한다. 추정 date range는 여전히 충분히 신뢰할 수 있는 시간 tick이 최소 두 개 있어야 한다. 종합 점수가 낮으면 `low_metadata_confidence` warning을 추가하지만 자체 근거가 임계값을 넘은 다른 필드까지 폐기하지 않는다. hybrid mode는 여전히 누락된 필드만 OpenAI backend로 보낸다.
+로컬 OCR의 종합 confidence는 symbol, interval, 시간 tick, date range를 합친 진단용 요약값으로 유지한다. 필드 채택은 독립적으로 판단한다. 직접 읽은 interval은 일치하는 OCR/visual 후보의 confidence를 사용한다. 날짜 범위 길이와 candle 수로 interval을 추론한 경우 기간 오차·시간 tick confidence로 계산한 적합도 confidence를 로컬 결과에 기록하며, adapter는 존재하지 않는 OCR interval 후보를 찾는 대신 이 명시적 confidence를 평가한다. 추정 date range는 여전히 충분히 신뢰할 수 있는 시간 tick이 최소 두 개 있어야 한다. 종합 점수가 낮으면 `low_metadata_confidence` warning을 추가하지만 자체 근거가 임계값을 넘은 다른 필드까지 폐기하지 않는다. hybrid mode는 이미지 라벨 확인이 필요할 때도 OpenAI backend를 사용할 수 있다.
 
-`symbol + interval + date_range`가 모두 있고 원본 종목이 지원되는 가상화폐이면 DB OHLCV 조회 단계로 넘어간다. 메타데이터가 일부 누락됐거나 원본이 주식 등 외부 자산이어도 이미지 형상 추출에 성공하면 `query_source=image_extracted`로 검색을 계속한다. 외부 catalog의 nullable `exchange`, `market_type`은 Binance로 강제 변환하지 않고 미확정 상태로 유지하며, 심볼에서 지원되는 가상화폐 identity를 확인할 수 있을 때만 Binance fallback을 사용한다. 이미지가 없거나, 검색 범위가 `SAME_SYMBOL_ONLY`, `EXACT_TIMEFRAME`, `SAME_TIME_UNIT`처럼 누락 필드를 실제로 필요로 할 때만 `needs_clarification`을 반환한다.
+지원하는 상장 종목과 봉 주기, 날짜 범위가 확인되면 DB OHLCV를 조회한다. 이미지에 거래쌍만 있고 거래소나 요청에서 지정한 종목이 없으면 차트 픽셀로 검색한다. 거래소가 일치하지 않거나 날짜 범위가 없는 경우에도 이미지 형상을 사용할 수 있다.
 
 날짜 구간은 예외적으로 추정값을 허용한다. 로컬 보간에는 사용할 수 있는 x축 날짜 tick이 최소 두 개 필요하다. 날짜 parser는 label 전체를 해석한다. 연도가 잘린 `6-09-03 09:00`을 6월 9일로 바꾸거나, 잘못된 전체 날짜에서 유효한 일부만 떼어 해석하지 않는다. 유효한 tick이 두 개 미만이면 로컬 OCR은 날짜 범위를 미확정으로 두며, 두 개 이상이면 `visible_start_time`, `visible_end_time`을 추정하고 `date_range_is_inferred=true`와 `date_range_inference_reason`을 반환할 수 있다. 날짜 범위가 미확정이어도 이미지 형상 경로를 사용할 수 있으며 DB 조회 기간을 임의로 만들지 않는다.
 
 한국 모바일 주식 차트의 `일`/`주` 선택 탭은 각각 `1d`/`1w`로 해석한다. 날짜축의 `YY/MM/DD`, `MM/DD` 형식을 지원하고, 월 순서가 12월에서 1월로 바뀌는 지점에서 연도를 증가시킨다. 고점·저점 주석 날짜가 날짜축으로 섞이지 않도록 동일한 하단 행에 모인 tick만 사용한다.
 
-원본 차트 정보는 `input_pattern.sourceChart`와 `search_context.sourceChart`에 보존한다. `sourceChart`에는 `assetClass`, `instrumentName`, `symbol`, `exchange`, `interval`, `dateRange`, `instrumentType`, `chartType`, `confidence`, `visibleTimeTicks`, `dateRangeIsInferred`가 포함된다. 원본 차트의 symbol과 검색 후보 symbol은 서로 다른 개념이며, 기본 `ANY_SYMBOL` 검색에서 원본 symbol 누락은 차단 사유가 아니다.
+원본 차트 정보는 `input_pattern.sourceChart`와 `search_context.sourceChart`에 보존한다. `sourceChart`에는 `assetClass`, `instrumentName`, `symbol`, `exchange`, `interval`, `dateRange`, `instrumentType`, `chartType`, `confidence`, `visibleTimeTicks`, `dateRangeIsInferred`가 포함된다. 원본 차트의 symbol과 검색 후보 symbol은 서로 다른 개념이며, 화면에서 외부 종목명이 확인되면 catalog symbol 없이도 기본 `ANY_SYMBOL` 검색을 진행할 수 있다.
 
 차트 이미지에 timezone이 명시되지 않으면 기본 timezone은 `OPENAI_METADATA_TIMEZONE`을 사용한다. 기본값은 `Asia/Seoul`이다. Binance 모바일 앱처럼 날짜축이 `09:00`으로 표시되는 daily candle은 이 기본 timezone을 기준으로 해석한다.
 

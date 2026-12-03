@@ -104,6 +104,8 @@ def _input_pattern_from_prepared(
         market_symbol is not None
         and market_symbol.asset_class == "crypto"
         and metadata.symbol
+        and (market_symbol.exchange or metadata.exchange)
+        and _query_market_type(request, market_symbol)
     ):
         legacy_identity = _market_identity(
             market_type=_query_market_type(request, market_symbol),

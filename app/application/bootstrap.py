@@ -169,7 +169,9 @@ def build_analysis_service(
     """Assemble explicit overrides with local defaults; production calls use create_analysis_service."""
     market_data = market_data or InMemoryMarketDataRepository()
     candidate_search = candidate_search or InMemoryCandidateSearchRepository()
-    resolved_metadata_extractor = metadata_extractor or ChartMetadataExtractor()
+    resolved_metadata_extractor = metadata_extractor or LocalChartMetadataExtractor(
+        ocr_engine=get_rapid_ocr_engine_pool(1, 2, 1)
+    )
     resolved_intent_resolver = search_intent_resolver or HeuristicSearchIntentResolver()
     request_resolver = SearchRequestResolver(
         image_validator=image_validator or LocalChartImageValidator(),

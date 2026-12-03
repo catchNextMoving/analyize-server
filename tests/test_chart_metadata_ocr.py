@@ -209,6 +209,130 @@ def test_symbol_parser_extracts_symbol_from_combined_market_label() -> None:
     assert [candidate.text for candidate in symbols] == ["GUAUSDT"]
 
 
+@pytest.mark.parametrize(
+    ("label", "expected"),
+    [
+        ("비트코인 (BTC/KRW)", "BTCKRW"),
+        ("KRW-XRP", "XRPKRW"),
+        ("ETH·GBP", "ETHGBP"),
+        ("BTC-USD", "BTCUSD"),
+        ("BTC_USDC-PERPETUAL", "BTCUSDC"),
+        ("1000PEPEUSDT", "1000PEPEUSDT"),
+        ("BTC USDT Perpetual", "BTCUSDT"),
+        ("三XRPUSD", "XRPUSD"),
+        ("三BTCUSD", "BTCUSD"),
+        ("XRP Swap/USDT", "XRPUSDT"),
+    ],
+)
+def test_displayed_trading_pairs_keep_their_quote_currency(label, expected):
+    assert (
+        symbol_candidates([_candidate(label, 0.98, 10, 20, 140, 40)], 1000)[0].text
+        == expected
+    )
+
+
+def test_won_title_only_accepts_an_aligned_ticker_directly_below():
+    title = _candidate("비트코인(KRW)", 0.98, 70, 10, 170, 30)
+    ticker = _candidate("BTC", 0.99, 108, 36, 134, 52)
+    unrelated = _candidate("ETH", 1, 270, 47, 303, 65)
+    assert symbol_candidates([title, unrelated], 1000) == []
+    assert symbol_candidates([title, ticker, unrelated], 1000)[0].text == "BTCKRW"
+
+
+@pytest.mark.parametrize(
+    "volume,expected", [("ZEC", "ZECUSDT"), ("1ZEC", "1ZECUSDT"), ("ETH", "1ZECUSDT")]
+)
+def test_leading_icon_correction_requires_a_matching_volume_asset(volume, expected):
+    title = _candidate("1ZEC USDT", 0.98, 90, 15, 170, 35)
+    volume_label = _candidate(f"24h Vol({volume})", 0.95, 300, 65, 400, 85)
+    assert symbol_candidates([title, volume_label], 1000)[0].text == expected
+
+
+def test_equal_unselected_timeframe_labels_do_not_prove_a_timeframe():
+    import numpy as np
+
+    image = np.full((200, 500, 3), 245, np.uint8)
+    tabs = [
+        _candidate("1h", 1, 100, 45, 130, 62),
+        _candidate("4h", 1, 175, 45, 205, 62),
+    ]
+    assert interval_candidates(tabs, len(image), image) == []
+
+
+@pytest.mark.parametrize(
+    "label,localized,expected",
+    [
+        ("1H", True, "1d"),
+        ("4j", True, "4h"),
+        ("1H", False, "1h"),
+        ("4j", False, None),
+        ("15min", False, "15m"),
+    ],
+)
+def test_timeframe_units_follow_visible_language(label, localized, expected):
+    tabs = [_candidate(label, 0.99, 100, 75, 130, 95)]
+    if localized: tabs.append(_candidate("Harga Terakhir", .99, 10, 25, 100, 45))  # fmt: skip # noqa: E701
+    selected = interval_candidates(tabs, 500)
+    assert (selected[0].text if selected else None) == expected
+
+
+@pytest.mark.parametrize("switch_icon", [True, False])
+def test_pair_switch_icon_must_have_a_split_middle_bar(switch_icon):
+    import cv2
+    import numpy as np
+
+    from app.chart_interpretation.metadata.chart_layout_recognition import (
+        text_after_pair_switch_icon,
+    )
+
+    image = np.zeros((30, 120, 3), np.uint8)
+    for y in (4, 12, 20): image[y:y+3, 4:24] = 255  # fmt: skip # noqa: E701
+    if switch_icon: image[12:15, 10:14] = 0  # fmt: skip # noqa: E701
+    else: image[4:23, 4:7] = 255  # fmt: skip # noqa: E701
+    cv2.putText(image, "SOL", (30, 22), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255))
+    crop = text_after_pair_switch_icon(
+        cv2, np, image, _candidate("ESOL", 0.92, 0, 0, 115, 28)
+    )
+    if switch_icon: assert np.array_equal(crop, image[:29, 24:116])  # fmt: skip # noqa: E701
+    else: assert crop is None  # fmt: skip # noqa: E701
+
+
+@pytest.mark.parametrize(
+    "selected,expected", [("5m", "5m"), ("Line", None), ("8h", None)]
+)
+def test_selected_underline_can_identify_or_rule_out_a_candle_interval(
+    selected, expected
+):
+    import numpy as np
+
+    image = np.full((300, 400, 3), (45, 31, 24), np.uint8)
+    labels = ["Line", "5m", "8h", "1d"]
+    tabs = [
+        _candidate(label, 0.98, 30 + i * 70, 65, 54 + i * 70, 81)
+        for i, label in enumerate(labels)
+    ]
+    left = 25 + labels.index(selected) * 70
+    image[87:89, left : left + 34] = (75, 40, 112)
+    result = interval_candidates(tabs, len(image), image)
+    assert (result[0].text if result else None) == expected
+
+
+@pytest.mark.parametrize(
+    "text", ["24h Turnover", "1D Range", "24小时最高", "1M Interval"]
+)
+def test_summary_or_unsupported_interval_cannot_supply_chart_timeframe(text):
+    assert interval_candidates([_candidate(text, 1.0, 10, 100, 105, 120)], 550) == []
+
+
+def test_resolution_control_below_market_summary_uses_the_displayed_interval():
+    items = [
+        _candidate("24h High", 1.0, 100, 125, 181, 146),
+        _candidate("4h Interval", 0.99, 60, 205, 180, 231),
+        _candidate("1D Range", 1.0, 220, 205, 320, 231),
+    ]
+    assert [item.text for item in interval_candidates(items, 550)] == ["4h"]
+
+
 def test_local_ocr_parser_extracts_bottom_year_axis_ticks() -> None:
     image_height = 1756
     candidates = [
@@ -586,6 +710,7 @@ def test_confident_fields_survive_low_aggregate_metadata_confidence(
     metadata = LocalChartMetadataExtractor(min_confidence=0.55).extract(
         AnalysisSearchRequest.model_validate({"request_id": "req-partial-local-ocr"}),
         image_bytes=b"image",
+        image_filename="BTCUSDT_1h.png",
     )
 
     assert metadata.symbol == "SYNUSDT"

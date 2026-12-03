@@ -25,4 +25,13 @@ def encode_image(image, extension=".png"):
     return data.tobytes()
 
 
-CANDLE_PNG = encode_image(candle_image())
+def labeled_candle_image():
+    image = candle_image()
+    cv2.putText(
+        image, "BTC/USDT", (28, 46), cv2.FONT_HERSHEY_SIMPLEX, 1, (240, 240, 240), 2
+    )
+    cv2.putText(image, "1h", (30, 105), cv2.FONT_HERSHEY_SIMPLEX, 1, (240, 240, 240), 2)
+    return image
+
+
+CANDLE_PNG = encode_image(labeled_candle_image())
