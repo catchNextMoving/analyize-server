@@ -95,10 +95,10 @@ def test_unexpected_metadata_error_is_not_swallowed() -> None:
 
 def test_market_symbol_repository_failure_returns_structured_failed_response() -> None:
     class FailingMarketSymbolRepository(MarketSymbolRepository):
-        def find_by_symbol(self, symbol):
+        def find_by_symbol(self, symbol, *, exchange=None):
             raise RepositoryUnavailable("market symbol repository unavailable")
 
-        def find_by_base_asset(self, base_asset):
+        def find_by_base_asset(self, base_asset, *, exchange=None):
             raise AssertionError("base-asset fallback must not run")
 
     response = build_analysis_service(

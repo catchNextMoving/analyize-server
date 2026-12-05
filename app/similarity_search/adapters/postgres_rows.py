@@ -1,3 +1,5 @@
+from collections.abc import Iterator
+from itertools import batched
 from typing import Any
 
 from app.candle_features.models import (
@@ -12,29 +14,46 @@ from app.shared.external_io import RepositoryInvalidResponse
 from app.similarity_search.models import CandidateSegment
 
 
+def _window_id(market_id, interval, start, size=None) -> str:
+    suffix = f":{size}" if size is not None else ""
+    return f"{market_id}:{interval}:{start.isoformat()}:{FEATURE_VERSION}{suffix}"
+
+
+def _row_to_listing(row):
+    return candidate_listing_from_market(
+        symbol=row["symbol"],
+        exchange=row.get("exchange"),
+        market_type=row.get("market_type"),
+        market_symbol_id=row["market_symbol_id"],
+        listing_id=row.get("listing_id"),
+        display_name=row.get("display_name"),
+        asset_class=row.get("asset_class") or "unknown",
+        instrument_type=row.get("instrument_type") or "unknown",
+        product_form=row.get("product_form") or "unknown",
+        data_provider=row.get("data_provider"),
+        currency=row.get("currency"),
+    )
+
+
 def _row_to_candidate(
     row: dict[str, Any],
     candles: list[Candle],
+    *,
+    feature: WindowFeature | None = None,
 ) -> CandidateSegment:
-    v2_suffix = f":{row['window_size']}" if row.get("feature_embedding") else ""
+    size = (
+        row["window_size"]
+        if feature is not None or row.get("feature_embedding")
+        else None
+    )
     return CandidateSegment(
-        candidate_id=(
-            f"{row['market_symbol_id']}:{row['interval_code']}:"
-            f"{row['window_start_time'].isoformat()}:{FEATURE_VERSION}{v2_suffix}"
+        candidate_id=_window_id(
+            row["market_symbol_id"],
+            row["interval_code"],
+            row["window_start_time"],
+            size,
         ),
-        listing=candidate_listing_from_market(
-            symbol=row["symbol"],
-            exchange=row.get("exchange"),
-            market_type=row.get("market_type"),
-            market_symbol_id=row["market_symbol_id"],
-            listing_id=row.get("listing_id"),
-            display_name=row.get("display_name"),
-            asset_class=row.get("asset_class") or "unknown",
-            instrument_type=row.get("instrument_type") or "unknown",
-            product_form=row.get("product_form") or "unknown",
-            data_provider=row.get("data_provider"),
-            currency=row.get("currency"),
-        ),
+        listing=_row_to_listing(row),
         interval=CandleInterval(row["interval_code"]),
         search_profile=SearchProfile.FIXED_WINDOW,
         window_size=row["window_size"],
@@ -49,7 +68,7 @@ def _row_to_candidate(
         total_quote_volume=_optional_float(row.get("total_quote_volume")),
         volume_spike_ratio=_optional_float(row.get("volume_spike_ratio")),
         volume_trend_slope=_optional_float(row.get("volume_trend_slope")),
-        persisted_feature=_persisted_feature(row),
+        persisted_feature=feature or _persisted_feature(row),
     )
 
 
@@ -78,6 +97,16 @@ def _persisted_feature(row: dict[str, Any]) -> WindowFeature | None:
         raise RepositoryInvalidResponse(
             "candidate repository returned an invalid fixed feature embedding"
         ) from exc
+
+
+def _iter_completed_candidate_candles(
+    connection: Any, rows: list[dict[str, Any]]
+) -> Iterator[list[Candle]]:
+    # Large unnest joins can switch from per-listing index reads to a full candle scan.
+    for batch in batched(rows, 64, strict=False):
+        yield from _fetch_candidate_candles_batch(
+            connection, list(batch), completed_only=True
+        )
 
 
 def _fetch_candidate_candles_batch(
@@ -127,7 +156,7 @@ def _fetch_candidate_candles_batch(
          and candle.interval_code = candidate_windows.interval_code
          and candle.open_time >= candidate_windows.window_start_time
          and candle.open_time < candidate_windows.window_end_time
-         {"and candle.close_time < CURRENT_TIMESTAMP" if completed_only else ""}
+         {"and candle.close_time < CURRENT_TIMESTAMP and candle.close_time > candle.open_time" if completed_only else ""}
         order by candidate_windows.candidate_index, candle.open_time
         """,
         (

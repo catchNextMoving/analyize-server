@@ -10,6 +10,10 @@
 
 `assetClass`, `instrumentType`, `productForm`은 서로 독립된 분류축이다. 대표 조합은 `equity/common_stock/cash`, `crypto/spot_pair/cash`, `crypto/perpetual_future/derivative`다.
 
+원본 과거 봉은 확정된 거래소·시장 유형·종목·봉 주기·날짜 범위로 조회한다. 거래가 중단된 상장 종목도 해당 기간에 저장된 봉을 원본으로 사용할 수 있다.
+
+원본에 거래소가 지정되면 종목 코드와 기초 자산 모두 해당 거래소 안에서 찾고 조회 개수 제한을 적용한다. 해당 거래소의 봉이 없으면 입력 이미지로 검색할 수 있다. TradingView는 차트 플랫폼이므로 거래소를 한정하지 않는다.
+
 ## Listing ID
 
 각 결과의 정식 식별자는 `candidateListing`이다. 검색과 랭킹은 매칭된 후보의 이 객체를 응답까지 그대로 보존하며, `sourceChart`의 식별 정보를 복사하거나 응답 조립 단계에서 Binance 기본값을 만들지 않는다. `chartTarget.listingId`는 반드시 `candidateListing.listingId`와 같아야 한다.

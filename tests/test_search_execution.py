@@ -9,6 +9,7 @@ from app.contracts.search import (
     SearchResultsRequest,
 )
 from app.core.config import Settings
+from app.core.deadline import SearchDeadlineExceeded
 from app.core.monitoring import SearchMonitoring
 from app.core.monitoring_logging import MonitoringJsonFormatter
 from app.market_data.adapters.memory_candles import InMemoryMarketDataRepository
@@ -132,7 +133,14 @@ def test_candidate_failure_reason_is_preserved_without_changing_wire_contract(
     assert progressive.result_set is None
 
 
-def test_search_execution_maps_expected_ranking_failure() -> None:
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (RankingDataError("incompatible ranking data"), None),
+        (SearchDeadlineExceeded(), "deadline_exhausted"),
+    ],
+)
+def test_search_execution_maps_expected_ranking_failure(error, reason) -> None:
     class CandidateSearch(CandidateSearchRepository):
         def search(self, query_feature, interval, options):
             return [object()]
@@ -146,12 +154,13 @@ def test_search_execution_maps_expected_ranking_failure() -> None:
             query_source,
             query_feature=None,
         ):
-            raise RankingDataError("incompatible ranking data")
+            raise error
 
     result = _execute(CandidateSearch(), InvalidRankingService())
 
     assert result.status == "failed"
     assert [warning.code for warning in result.warnings] == ["ranking_failed"]
+    assert result.failure_reason == reason
 
 
 def test_search_execution_maps_query_candle_repository_failure() -> None:

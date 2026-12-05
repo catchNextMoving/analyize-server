@@ -143,7 +143,7 @@ date_range       이미지 tick에서 추정할 수 있으면 생략 가능
 
 Multipart 검증 오류 상세에는 오류 유형, 필드 위치, 메시지를 포함하고 원본 입력과 내부 예외 context는 제외한다. 날짜 범위와 가중치 검증 실패에도 동일하게 직렬화 가능한 HTTP 400 응답을 반환한다.
 
-V1 rerank 기본값은 `price_shape=0.30`, `candle_shape=0.30`, `wick=0.20`, `volume_pattern=0.15`, `volatility=0.05`다. V2 기본값은 순서대로 `0.50`, `0.07`, `0.07`, `0.30`, `0.06`다. 0을 포함해 명시적으로 전달한 필드는 그대로 보존한다.
+V1 rerank 기본값은 `price_shape=0.30`, `candle_shape=0.30`, `wick=0.20`, `volume_pattern=0.15`, `volatility=0.05`다. V2 기본값은 순서대로 `0.82`, `0.07`, `0.07`, `0.02`, `0.02`다. 0을 포함해 명시적으로 전달한 필드는 그대로 보존한다.
 
 `5m`, `15m`, `30m`은 Binance `BTCUSDT`, `ETHUSDT`의 `SPOT`, `USD_M_FUTURES`만 지원한다.
 
@@ -152,7 +152,7 @@ V1 rerank 기본값은 `price_shape=0.30`, `candle_shape=0.30`, `wick=0.20`, `vo
 현재 지원하는 필터:
 
 ```text
-market_types            USD_M_FUTURES, SPOT 같은 대문자 market type
+market_types            후보 시장 목록(예: USD_M_FUTURES, SPOT). 순서는 무관하며 가상자산 원본 시장은 식별된 sourceChart 상품 분류를 따른다.
 timeframe_mode          ANY_TIMEFRAME, EXACT_TIMEFRAME, SAME_TIME_UNIT
 symbol_mode             ANY_SYMBOL, SAME_SYMBOL_ONLY
 asset_scope             ANY_ASSET_CLASS, SAME_ASSET_CLASS
@@ -315,6 +315,8 @@ Spring과 프론트엔드는 MVP 연동에서 위 필드명과 의미를 고정 
   "missing_fields": []
 }
 ```
+
+V2 이미지 단독 체크포인트의 `imagePriceChannels`에는 시가·고가·저가·종가 순서로 길이가 같은 네 배열이 들어간다. 네 배열의 공통 세로축은 0~1이며 길이는 `windowSize`와 다를 수 있다. 온전한 실측 곡선은 `chart-search-image-turn-v1`을 사용한다. 누락 위치를 처리한 곡선은 `chart-search-observed-slots-v1`과 `imagePriceMask`를 함께 쓴다. `true`는 다음 OHLC 관측값 하나에 대응하고 `false`는 해당 봉의 시간 위치만 차지한다. 마스크는 16~512칸이고 양 끝을 실측해야 한다. 전체의 85% 이상, 최소 16개 관측값이 있어야 하며 시간축을 여덟 구간으로 나눴을 때 각 구간에 관측값이 필요하다. 실측 가격이 없는 체크포인트는 `chart-search-context-v1`을 쓴다. Spring은 JSON 전체를 보존하며 혼합 배포 중에는 각 형식을 지원하는 서버에서 읽어야 한다.
 
 이 예시의 `featureVector` 배열은 축약했다. 실제 길이는 정확히 `windowSize * 4`이며 window size 48이면 192개 값이다. Request/response validation이 이 차원을 강제한다.
 

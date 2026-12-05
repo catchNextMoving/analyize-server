@@ -17,12 +17,14 @@ _TIME_AXIS_ROW_TOLERANCE_RATIO = 0.025
 _CHART_LEFT_X_RATIO = 0.02
 _CHART_RIGHT_X_RATIO = 0.86
 _LEFT_EDGE_TICK_RATIO = 0.12
+_FULL_TIMED_TICK = re.compile(r"20\d{2}[-./]\d{1,2}[-./]\d{1,2}\s*\d{1,2}:\d{2}")
 
 
 def visible_time_ticks(
     candidates: list[OcrTextCandidate],
     image_height: int,
     default_timezone: str,
+    image_width: int | None = None,
 ) -> list[ParsedTimeTick]:
     timezone = ZoneInfo(default_timezone)
     date_candidates = [
@@ -35,6 +37,20 @@ def visible_time_ticks(
         and _is_calendar_valid_time_tick(candidate.text, timezone)
     ]
     axis_candidates = _select_time_axis_row(date_candidates, image_height, timezone)
+    if image_width is not None and any(
+        _FULL_TIMED_TICK.fullmatch(c.text.strip()) for c in axis_candidates
+    ):
+        # A partially visible "2026-06-16 09:00" can be read as the valid
+        # date "2026-06-1". Its text and bounding-box center are both truncated.
+        axis_candidates = [
+            c
+            for c in axis_candidates
+            if _FULL_TIMED_TICK.fullmatch(c.text.strip())
+            or (
+                min(x for x, _ in c.box) > 1
+                and max(x for x, _ in c.box) < image_width - 2
+            )
+        ]
     ticks = _resolve_time_axis_candidates(axis_candidates, timezone)
     return _dedupe_time_ticks(ticks)
 
@@ -268,6 +284,73 @@ def _dedupe_time_ticks(ticks: list[ParsedTimeTick]) -> list[ParsedTimeTick]:
     return sorted(by_timestamp.values(), key=lambda item: item.timestamp)
 
 
+def clipped_time_tick(
+    candidates: list[OcrTextCandidate],
+    anchor: ParsedTimeTick,
+    interval: CandleInterval,
+    first_center: float,
+    last_center: float,
+    pitch: float,
+    image_width: int,
+) -> ParsedTimeTick | None:
+    """Recover a left-clipped time label only when its visible date and clock agree."""
+    if not _FULL_TIMED_TICK.fullmatch(anchor.raw_text.strip()): return None  # fmt: skip # noqa: E701
+    label = next(
+        (
+            c
+            for c in candidates
+            if c.text == anchor.raw_text and c.center_x == anchor.center_x
+        ),
+        None,
+    )
+    if label is None: return None  # fmt: skip # noqa: E701
+    left, right = min(x for x, _ in label.box), max(x for x, _ in label.box)
+    if left <= 1 or right >= image_width - 2: return None  # fmt: skip # noqa: E701
+    height = max(y for _, y in label.box) - min(y for _, y in label.box)
+    anchor_slot = round((anchor.center_x - first_center) / pitch)
+    for c in candidates:
+        if abs(c.center_y - label.center_y) > height * 0.5 or min(x for x, _ in c.box) > 1.5: continue  # fmt: skip # noqa: E701
+        fragment = c.text.strip().replace("/", "-").replace(".", "-")
+        if not re.fullmatch(r"-?\d{1,2}-\d{2}\s+\d{1,2}:\d{2}", fragment): continue  # fmt: skip # noqa: E701
+        # The intact right edge and a complete label from the same row locate
+        # the original center. A clipped bounding box's own center is biased.
+        center = max(x for x, _ in c.box) - (right - left) / 2
+        slot = round((center - first_center) / pitch)
+        if slot >= anchor_slot or not first_center - pitch / 2 <= center <= last_center: continue  # fmt: skip # noqa: E701
+        timestamp = anchor.timestamp + (slot - anchor_slot) * interval_duration(
+            interval
+        )
+        if timestamp.strftime("%Y-%m-%d %H:%M").endswith(fragment):
+            return ParsedTimeTick(c.text, timestamp, c.confidence, center)
+    return None
+
+
+def candle_grid_date_range(
+    ticks: list[ParsedTimeTick],
+    interval: CandleInterval,
+    first_center: float,
+    last_center: float,
+    pitch: float,
+    clipped_tick: ParsedTimeTick | None = None,
+) -> DateRange | None:
+    """Require independent printed times to assign the same timestamp to slot zero."""
+    step = interval_duration(interval)
+    count = round((last_center - first_center) / pitch) + 1
+    timed_ticks = [
+        tick for tick in ticks if _FULL_TIMED_TICK.fullmatch(tick.raw_text.strip())
+    ]
+    if clipped_tick is not None: timed_ticks.append(clipped_tick)  # fmt: skip # noqa: E701
+    anchors = []
+    for tick in timed_ticks:
+        slot = (tick.center_x - first_center) / pitch
+        nearest = round(slot)
+        if not 0 <= nearest < count or abs(slot - nearest) > 0.35: return None  # fmt: skip # noqa: E701
+        anchors.append((nearest, tick.timestamp - nearest * step))
+    if len({slot for slot, _ in anchors}) < 2 or len({t for _, t in anchors}) != 1: return None  # fmt: skip # noqa: E701
+    start = anchors[0][1]
+    return DateRange(start_time=start, end_time=start + count * step)
+
+
 def infer_visible_date_range(
     ticks: list[ParsedTimeTick],
     image_width: int,
@@ -397,6 +480,8 @@ def _round_to_nearest_hour(value: datetime) -> datetime:
 
 
 __all__ = [
+    "candle_grid_date_range",
+    "clipped_time_tick",
     "infer_interval_from_date_range_and_candle_count",
     "infer_visible_date_range",
     "inferred_interval_confidence",

@@ -234,4 +234,14 @@ If process inspection or shutdown is denied, open PowerShell as Administrator, r
 
 V1 and V2 are explicitly registered runtimes in the promotion branch. Spring routes V2 only after its backend-owned artifacts are prepared and activated. New experimental engines stay on local/experiment branches until explicitly promoted through a dedicated branch from develop; never merge local wholesale into develop.
 
+## Compare two local engines on the same chart
+
+From the checkout under evaluation, run the comparison with the project virtual environment and a second checkout at the baseline revision. The script submits the same image and V2 request to the integrated endpoint in separate processes, using the same local PostgreSQL database and search index. The HTML includes the input, response status, elapsed time, ranked periods, price candles and available quote turnover. Historical edits can change results between runs.
+
+```powershell
+python scripts/compare_chart_search.py --baseline ../chart-shape-baseline --image chart.png --request request.json --output comparison.html
+```
+
+Use the original multipart request's JSON part for `request.json`. To try a new screenshot with default options, omit `--request`; add `--symbol`, `--interval` or `--prompt` if you want to supply those inputs. Use `--env-file` to choose a local configuration.
+
 [Korean counterpart](../../../ko/search-engine/operations/SERVER_OPERATIONS_ko.md)

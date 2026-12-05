@@ -1,5 +1,6 @@
 from app.candle_features.models import WindowFeature
 from app.contracts.search import SearchContext, SearchResultsRequest
+from app.market_data.intervals import has_contiguous_opens
 from app.market_data.models import Candle
 from app.market_data.ports import MarketDataRepository
 from app.shared.enums import CandleInterval, QuerySourceType
@@ -35,7 +36,7 @@ class QueryCandleLoader:
             or not source_exchange
         ):
             return []
-        return self.market_data.get_candles(
+        candles = self.market_data.get_candles(
             symbol=search_context.symbol,
             interval=interval,
             start_time=search_context.range_start,
@@ -43,6 +44,7 @@ class QueryCandleLoader:
             exchange=source_exchange,
             market_type=search_context.market_type,
         )
+        return candles if has_contiguous_opens(candles, interval) else []
 
 
 def progressive_interval(request: SearchResultsRequest) -> CandleInterval | None:
@@ -59,6 +61,8 @@ def feature_from_progressive_request(
 ) -> WindowFeature:
     return WindowFeature(
         window_size=request.search_context.window_size,
+        image_price_channels=request.search_context.image_price_channels or (),
+        image_price_mask=request.search_context.image_price_mask or (),
         dimension=len(request.search_context.feature_vector),
         feature_version=request.search_context.feature_version,
         vector=[float(value) for value in request.search_context.feature_vector],

@@ -73,6 +73,10 @@ All search request bodies accept top-level `account_tier: "FREE" | "PAID"`, incl
 
 Local expression coverage is deterministic, not semantic understanding. Unregistered simple wording may produce a restriction warning; combinations of recognized words can also escape detection. Supported expressions include symbol, candle interval, a valid ISO date pair, existing market/exclusion/shape-emphasis hints, and ordinary search-request wording.
 
+When a prompt explicitly lists spot and futures together, both markets participate in candidate ranking. An explicit nonempty `market_types` request filter takes precedence. Conflicting market restrictions and free-text market exclusions use the unsupported-condition warning.
+
+A ticker named only in a candidate exclusion supplies no source-symbol hint. A trailing exclusion applies to each explicit pair in a coordinated list such as `BTCUSDT와 ETHUSDT 제외`. A separate source mention, filename, OCR reading or structured source field can still identify the same instrument. Explicit USDT pairs can have a single-letter base or contain digits, including `WUSDT`, `1INCHUSDT` and `LUNA2USDT`. The same pair can appear in a source label or a candidate exclusion. A numeric USDT amount supplies no ticker hint.
+
 Integrated responses and `/input-pattern` return input warnings. Spring persists them alongside its checkpoint and retains them in final results and subsequent reads. `/results` has no original prompt and does not regenerate input warnings. Response DTOs, `search_context`, and the effective-options hash formula remain unchanged; account tier is not a search option.
 
 [Korean counterpart](../../../ko/search-engine/search_intent/POLICY_ko.md)

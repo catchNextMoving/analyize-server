@@ -3,11 +3,11 @@
 from app.contracts.search import AnalysisSearchRequest, RerankWeights
 
 V2_DEFAULT_RERANK_WEIGHTS = {
-    "price_shape": 0.50,
+    "price_shape": 0.82,
     "candle_shape": 0.07,
     "wick": 0.07,
-    "volume_pattern": 0.30,
-    "volatility": 0.06,
+    "volume_pattern": 0.02,
+    "volatility": 0.02,
 }
 
 

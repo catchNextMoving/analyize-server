@@ -2,6 +2,7 @@ from datetime import datetime, timedelta, timezone
 
 from app.market_data.intervals import interval_duration
 from app.market_data.models import Candle
+from app.market_data.policy import normalize_exchange
 from app.shared.enums import CandleInterval
 
 
@@ -18,7 +19,8 @@ class InMemoryMarketDataRepository:
         exchange: str | None = None,
         market_type: str | None = None,
     ) -> list[Candle]:
-        del exchange, market_type
+        del market_type
+        if normalize_exchange(exchange) not in {None, "BINANCE"}: return []  # fmt: skip # noqa: E701
         if symbol.upper() not in {"BTCUSDT", "ETHUSDT"}:
             return []
         if end_time <= start_time:

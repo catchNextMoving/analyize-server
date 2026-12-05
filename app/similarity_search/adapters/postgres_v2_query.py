@@ -66,6 +66,41 @@ def _v2_sidecar_query(
 ) -> tuple[str, tuple[Any, ...]]:
     if channel not in {"price", "structure"}: raise ValueError("unsupported V2 retrieval channel")  # fmt: skip # noqa: E701
     sidecar_conditions, sidecar_params = _v2_candidate_conditions(interval, options)
+    if channel == "structure" and not exact:
+        # LATERAL prevents the planner from propagating the sidecar partition key.
+        intervals = options.candidate_intervals or (interval,)
+        sidecar_conditions.append(
+            f"feature.interval_code in ({_placeholders(len(intervals))})"
+        )
+        sidecar_params.extend(value.value for value in intervals)
+        # The lateral join equates version and start time. Apply these bounds to
+        # the driving HNSW rows before touching the matching price-side record.
+        sidecar_conditions.append("feature.feature_version = %s")
+        sidecar_params.append(FEATURE_VERSION)
+        if options.start_time_from is not None:
+            sidecar_conditions.append("feature.window_start_time >= %s")
+            sidecar_params.append(options.start_time_from)
+        if options.end_time_to is not None:
+            sidecar_conditions.append("feature.window_start_time < %s")
+            sidecar_params.append(options.end_time_to)
+    if options.start_time_from is not None or options.end_time_to is not None:
+        # Evaluate once per lane on (feature_version, interval_code, window_start_time).
+        # An empty date range otherwise makes filtered HNSW walk the whole index.
+        intervals = options.candidate_intervals or (interval,)
+        bounds = [
+            "period.feature_version = %s",
+            f"period.interval_code in ({_placeholders(len(intervals))})",
+        ]
+        sidecar_params.extend([FEATURE_VERSION, *(item.value for item in intervals)])
+        if options.start_time_from is not None:
+            bounds.append("period.window_start_time >= %s")
+            sidecar_params.append(options.start_time_from)
+        if options.end_time_to is not None:
+            bounds.append("period.window_start_time < %s")
+            sidecar_params.append(options.end_time_to)
+        sidecar_conditions.append(
+            f"exists (select 1 from {_price_feature_table_name(window_size)} period where {' and '.join(bounds)})"
+        )
     feature_join = _v2_feature_join(window_size, channel, exact=exact)
     column = (
         "price_feature.price_embedding" if channel == "price" else "feature.embedding"
@@ -92,7 +127,7 @@ def _v2_sidecar_query(
                 feature.window_start_time,
                 feature.window_end_time,
                 feature.feature_version,
-                feature.embedding::text as feature_embedding,
+                feature.embedding as feature_embedding,
                 feature.price_change_pct,
                 feature.volatility,
                 feature.avg_quote_volume,
@@ -125,7 +160,7 @@ def _v2_sidecar_query(
             price_candidates.window_start_time,
             price_candidates.window_end_time,
             price_candidates.feature_version,
-            price_candidates.feature_embedding,
+            price_candidates.feature_embedding::text as feature_embedding,
             price_candidates.price_change_pct,
             price_candidates.volatility,
             price_candidates.avg_quote_volume,

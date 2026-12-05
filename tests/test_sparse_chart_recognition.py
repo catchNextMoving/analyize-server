@@ -121,6 +121,43 @@ def test_wide_rectangles_without_wicks_do_not_become_candles(overlays):
     )
 
 
+@pytest.mark.parametrize("wick_offset", [0, 6])
+def test_sparse_sequence_needs_centered_strokes_when_wicks_lose_color(wick_offset):
+    panel = np.full((180, 400, 3), 35, np.uint8)
+    for i in range(16):
+        x, y = 15 + 20 * i, 125 - 5 * i
+        color = (80, 180, 45) if i % 2 else (65, 70, 220)
+        stem = x if i < 3 else x + wick_offset
+        cv2.line(
+            panel, (stem, y - 6), (stem, y + 20), color if i < 3 else (95, 95, 95), 1
+        )
+        cv2.rectangle(panel, (x - 8, y), (x + 8, y + 12), color, -1)
+    sequence = detect_sparse_candle_sequence(cv2, np, panel)
+    if wick_offset: assert sequence is None  # fmt: skip # noqa: E701
+    else: assert sequence is not None and sequence.count == 16  # fmt: skip # noqa: E701
+
+
+@pytest.mark.parametrize("light", [False, True])
+@pytest.mark.parametrize("scale", [1.0, 0.51])
+def test_grid_through_floating_bars_does_not_supply_missing_wicks(light, scale):
+    panel = np.full((380, 600, 3), 230 if light else 30, np.uint8)
+    grid = (155,) * 3 if light else (88,) * 3
+    for i in range(18):
+        x = 16 + 30 * i
+        top = round(150 + 86 * np.sin(i / 3.2))
+        bottom = top + 9 + i * 11 % 34
+        color = (48, 183, 111) if i % 2 else (61, 68, 214)
+        cv2.line(panel, (x, 0), (x, 378), grid, 1)
+        if i in (1, 8, 15): cv2.line(panel, (x, top - 7), (x, bottom + 8), color, 2)  # fmt: skip # noqa: E701
+        cv2.rectangle(panel, (x - 10, top), (x + 10, bottom), color, -1)
+    small = cv2.resize(panel, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    _, jpeg = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 65])
+    assert (
+        LocalChartImageValidator().validate(jpeg.tobytes()).kind
+        == ChartImageKind.REPLACEMENT_REQUIRED
+    )
+
+
 def test_few_wide_candles_do_not_bypass_evidence_minimum():
     image = sparse_chart(count=3)
     assert sequence_for(image) is None
@@ -205,6 +242,50 @@ def test_brusdt_analysis_image_variants(scale, quality):
     assert result.is_usable
     assert 15 <= result.quality.candle_count_estimate <= 16
     assert len(result.points) == 12
+
+
+@pytest.mark.local_regression
+def test_compressed_brusdt_retains_the_observed_breakout_and_reversal():
+    import io
+
+    from PIL import Image
+
+    path = Path("testImg/brusdt_daily.jpg")
+    if not path.exists(): pytest.skip("local BRUSDT regression image unavailable")  # fmt: skip # noqa: E701
+    with Image.open(path) as image:
+        resized = image.resize(
+            tuple(round(v * 0.48) for v in image.size), Image.Resampling.LANCZOS
+        )
+    encoded = io.BytesIO()
+    resized.save(encoded, format="JPEG", quality=60)
+    raw = encoded.getvalue()
+    assert LocalChartImageValidator().validate(raw).kind == ChartImageKind.CANDLESTICK
+    result = ImageShapeExtractor().extract_shape_points(
+        ExtractedChartMetadata(None, None, None, []), raw, None
+    )
+    assert result.quality.is_usable and result.quality.candle_count_estimate == 16
+    # Closing body edges measured on the original screenshot, in screen order.
+    closes = [
+        549,
+        454,
+        466,
+        514,
+        547,
+        504,
+        510,
+        465,
+        516,
+        526,
+        537,
+        466,
+        240,
+        531,
+        115,
+        100,
+    ]
+    expected = np.interp(np.linspace(0, 15, 12), np.arange(16), -np.array(closes))
+    expected = (expected - expected.min()) / np.ptp(expected)
+    assert np.max(np.abs([p.price_level for p in result.points] - expected)) < 0.06
 
 
 @pytest.mark.local_regression

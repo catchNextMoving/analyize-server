@@ -3,8 +3,12 @@
 # Only verified Binance spot/perpetual siblings; arbitrary numeric prefixes are
 # part of the asset name and must never be stripped heuristically.
 _BINANCE_SHAPE_ALIASES = {
-    "1000SHIBUSDT": "SHIBUSDT",
+    "1000BONKUSDT": "BONKUSDT",
+    "1000FLOKIUSDT": "FLOKIUSDT",
+    "1000LUNCUSDT": "LUNCUSDT",
     "1000PEPEUSDT": "PEPEUSDT",
+    "1000SHIBUSDT": "SHIBUSDT",
+    "1000XECUSDT": "XECUSDT",
 }
 
 

@@ -99,15 +99,12 @@ def test_analysis_search_needs_clarification_when_metadata_is_missing(
     assert body["warnings"][-1]["code"] == "missing_chart_metadata"
 
 
-def test_short_intervals_share_minute_time_unit() -> None:
-    assert candidate_intervals(
-        TimeframeMode.SAME_TIME_UNIT,
-        CandleInterval.FIFTEEN_MINUTES,
-    ) == (
-        CandleInterval.FIVE_MINUTES,
-        CandleInterval.FIFTEEN_MINUTES,
-        CandleInterval.THIRTY_MINUTES,
-    )
+@pytest.mark.parametrize(
+    "group", [("5m", "15m", "30m"), ("1h", "4h"), ("1d", "3d"), ("1w",)]
+)
+def test_same_time_unit_is_symmetric_for_every_supported_interval(group) -> None:
+    expected = tuple(map(CandleInterval, group))
+    for interval in expected: assert candidate_intervals(TimeframeMode.SAME_TIME_UNIT, interval) == expected  # fmt: skip # noqa: E701
 
 
 def test_short_interval_duration_is_supported() -> None:
@@ -1023,6 +1020,33 @@ def test_feature_table_missing_returns_structured_not_found() -> None:
 
     assert response.status == "not_found"
     assert response.warnings[0].code == "feature_table_not_found"
+
+
+@pytest.mark.parametrize(
+    "venue, expected_source", [("BYBIT", "image_extracted"), ("BINANCE", "db_ohlcv")]
+)
+def test_dated_crypto_chart_preserves_its_source_venue(venue, expected_source):
+    request = AnalysisSearchRequest.model_validate(
+        {
+            "request_id": "req-source-venue",
+            "sourceChart": {
+                "assetClass": "crypto",
+                "exchange": venue,
+                "symbol": "BTCUSDT",
+                "productForm": "derivative",
+                "interval": "1h",
+                "dateRange": {
+                    "start_time": "2024-01-01T00:00:00Z",
+                    "end_time": "2024-01-03T00:00:00Z",
+                },
+            },
+            "search_options": {"search_profile": "fixed_window"},
+        }
+    )
+    response = build_analysis_service().search(request, image_bytes=CANDLE_PNG)
+    assert response.status == "ok"
+    assert response.query_source == expected_source
+    assert response.input_pattern.source_chart.exchange == venue
 
 
 def test_input_pattern_uses_catalog_identity_when_exchange_is_not_market() -> None:

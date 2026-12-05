@@ -1,3 +1,5 @@
+from statistics import mean
+
 from app.market_data.shape_identity import shape_symbol
 from app.similarity_search.models import CandidateSegment, SearchOptions
 from app.similarity_search.policy import is_supported_short_interval_market
@@ -61,6 +63,22 @@ def passes_candidate_filters(
     if not _passes_min(candidate.volume_spike_ratio, options.min_volume_spike_ratio):
         return False
     return True
+
+
+def passes_window_volume_filters(
+    quotes: list[float | None], options: SearchOptions
+) -> bool:
+    """Apply the candle metadata thresholds before building an entire candidate."""
+    if None in quotes: return False  # fmt: skip # noqa: E701
+    peak = max(quotes)
+    if not _passes_min(peak, options.min_max_quote_volume): return False  # fmt: skip # noqa: E701
+    if options.min_total_quote_volume is not None and sum(quotes) < options.min_total_quote_volume: return False  # fmt: skip # noqa: E701
+    if options.min_avg_quote_volume is None and options.min_volume_spike_ratio is None: return True  # fmt: skip # noqa: E701
+    if not _passes_min(peak, options.min_avg_quote_volume): return False  # fmt: skip # noqa: E701
+    avg = mean(quotes)
+    return _passes_min(avg, options.min_avg_quote_volume) and _passes_min(
+        peak / avg if avg > 0 else 0.0, options.min_volume_spike_ratio
+    )
 
 
 def _passes_min(value: float | None, threshold: float | None) -> bool:

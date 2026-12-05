@@ -1,13 +1,27 @@
 """Price-shape-first V2 scoring over the existing four-channel feature."""
 
-from collections.abc import Sequence
-from math import ceil, floor, isfinite, log, log1p, sqrt
+from collections.abc import Callable, Sequence
+from math import ceil, dist, floor, isfinite, log, log1p, sqrt
 from statistics import pstdev
 
-from app.candle_features.encoding import resample_series
+from app.candle_features.encoding import normalize_price_levels, resample_series
 from app.candle_features.models import PER_CANDLE_FEATURE_COUNT, WindowFeature
 from app.market_data.models import Candle
 from app.shared.enums import QuerySourceType
+from app.similarity_search.image_price_shape import (
+    TRACE_SHARE,
+    TURN_SHARE,
+    landmark_error,
+    landmarks,
+    measured_profile_error,
+    price_profile,
+)
+from app.similarity_search.observed_prices import ObservedPricePattern
+from app.similarity_search.turnover import (
+    active_price_error,
+    cumulative_turnover,
+    turnover_penalty,
+)
 
 DIRECTION_POINTS = 12
 
@@ -70,6 +84,7 @@ def price_shape_similarity(
     left: Sequence[float],
     right: Sequence[float],
     *,
+    chart_distance: float | None = None,
     band_fraction: float = 0.1,
     warp_penalty: float = 0.05,
 ) -> float:
@@ -82,8 +97,10 @@ def price_shape_similarity(
     left_samples, right_samples = _aligned_series(left, right)
     coarse_left = resample_series(list(left), DIRECTION_POINTS)
     coarse_right = resample_series(list(right), DIRECTION_POINTS)
-    direction = sum(
-        _sign(right_value - left_value) == _sign(other_right - other_left)
+    # A nearly flat segment can change sign with one pixel of noise. Compare
+    # signed displacements on the common normalized price scale instead.
+    direction_error = sum(
+        min(1.0, abs((right_value - left_value) - (other_right - other_left)))
         for left_value, right_value, other_left, other_right in zip(
             coarse_left,
             coarse_left[1:],
@@ -92,10 +109,40 @@ def price_shape_similarity(
             strict=False,
         )
     ) / (DIRECTION_POINTS - 1)
+    close_score = max(0.0, 1.0 - rms_distance(left_samples, right_samples))
+    chart_score = (
+        close_score if chart_distance is None else max(0.0, 1.0 - chart_distance)
+    )
     return (
-        0.7 * max(0.0, 1.0 - elastic)
-        + 0.2 * max(0.0, 1.0 - rms_distance(left_samples, right_samples))
-        + 0.1 * direction
+        0.2 * max(0.0, 1.0 - elastic)
+        + 0.10 * close_score
+        + 0.60 * chart_score
+        + 0.1 * (1.0 - direction_error)
+    )
+
+
+def chart_price_channels(bars: Sequence[Candle]) -> tuple[tuple[float, ...], ...]:
+    low = log(min(c.low for c in bars))
+    span = log(max(c.high for c in bars)) - low
+    return tuple(
+        tuple((log(getattr(c, name)) - low) / span for c in bars)
+        if span
+        else (0.5,) * len(bars)
+        for name in ("open", "high", "low", "close")
+    )
+
+
+def chart_price_distance(left: Sequence[Candle], right: Sequence[Candle]) -> float:
+    """Compare the four price traces with one log-price axis per chart."""
+
+    return _price_trace_distance(
+        chart_price_channels(left), chart_price_channels(right)
+    )
+
+
+def _price_trace_distance(left, right) -> float:
+    return sqrt(
+        sum(_aligned_rms(a, b) ** 2 for a, b in zip(left, right, strict=True)) / 4
     )
 
 
@@ -108,41 +155,96 @@ def score_components(
     *,
     band_fraction: float,
     warp_penalty: float,
+    volume_price_share: float = 0.0,
 ) -> tuple[dict[str, float], set[str]]:
+    if (
+        query_source == QuerySourceType.IMAGE_EXTRACTED
+        and query_feature.image_price_mask
+        and candidate_candles
+    ):
+        observed = ObservedPricePattern(
+            query_feature.image_price_channels, query_feature.image_price_mask
+        )
+        return observed.score_candles(candidate_candles), {
+            "price_shape",
+            "candle_shape",
+            "wick",
+        }
     query = [_column(query_feature, offset) for offset in range(4)]
     candidate = [_column(candidate_feature, offset) for offset in range(4)]
+    profile_error = None
+    chart_distance = None
+    if query_source == QuerySourceType.DB_OHLCV and query_candles and candidate_candles:
+        query_prices = chart_price_channels(query_candles)
+        candidate_prices = chart_price_channels(candidate_candles)
+        chart_distance = _price_trace_distance(query_prices, candidate_prices)
+    if (
+        query_source == QuerySourceType.IMAGE_EXTRACTED
+        and query_feature.image_price_channels
+        and candidate_candles
+    ):
+        price_channels = chart_price_channels(candidate_candles)
+        chart_distance = _price_trace_distance(
+            query_feature.image_price_channels, price_channels
+        )
+        turn = landmark_error(
+            landmarks(query_feature.image_price_channels[3]),
+            landmarks(price_channels[3]),
+        )
+        chart_distance = TRACE_SHARE * chart_distance + TURN_SHARE * float(turn[0])
+        if len(query_feature.image_price_channels[0]) == query_feature.window_size:
+            profile_error = float(
+                measured_profile_error(
+                    price_profile(query_feature.image_price_channels),
+                    price_channels,
+                    turn,
+                )[0]
+            )
     components = {
         "price_shape": price_shape_similarity(
             query[0],
             candidate[0],
+            chart_distance=chart_distance,
             band_fraction=band_fraction,
             warp_penalty=warp_penalty,
         ),
         "candle_shape": max(0.0, 1.0 - _aligned_rms(query[1], candidate[1]) / 2.0),
-        "wick": max(
-            0.0,
-            1.0
-            - (
-                _aligned_rms(query[2], candidate[2])
-                + _aligned_rms(query[3], candidate[3])
-            )
-            / 2.0,
-        ),
+        "wick": wick_similarity(query[2], query[3], candidate[2], candidate[3]),
         "volume_pattern": 0.0,
         "volatility": 0.0,
     }
+    if profile_error is not None: components["price_shape"] = 0.5 * components["price_shape"] + 0.5 * (1 - profile_error)  # fmt: skip # noqa: E701
     active = {"price_shape", "candle_shape", "wick"}
     if query_source != QuerySourceType.DB_OHLCV:
         return components, active
 
-    query_volume = _volume(query_candles)
-    candidate_volume = _volume(candidate_candles)
+    query_volume = log_quote_volumes(query_candles)
+    candidate_volume = log_quote_volumes(candidate_candles)
     if query_volume is not None and candidate_volume is not None:
-        components["volume_pattern"] = max(
-            0.0,
-            1.0
-            - _aligned_rms(_normalized(query_volume), _normalized(candidate_volume)),
+        similarity = volume_similarity(
+            normalize_price_levels(query_volume), candidate_volume
         )
+        query_turnover = cumulative_turnover(
+            [bar.quote_volume for bar in query_candles]
+        )
+        candidate_turnover = cumulative_turnover(
+            [bar.quote_volume for bar in candidate_candles]
+        )
+        penalty = float(turnover_penalty(query_turnover, candidate_turnover))
+        if volume_price_share and query_turnover[-1] and candidate_turnover[-1]:
+            penalty += (
+                0.25
+                * volume_price_share
+                * float(
+                    active_price_error(
+                        query_prices,
+                        candidate_prices,
+                        query_turnover,
+                        candidate_turnover,
+                    )
+                )
+            )
+        components["volume_pattern"] = max(0.0, similarity - penalty)
         active.add("volume_pattern")
     if len(query_candles) > 1 and len(candidate_candles) > 1:
         query_prices, candidate_prices = _aligned_series(
@@ -178,11 +280,44 @@ def _aligned_series(
     return resample_series(list(left), size), resample_series(list(right), size)
 
 
+def prepare_channel_rms(
+    query: Sequence[float], native_size: int
+) -> Callable[[Sequence[float]], float]:
+    """Align a validated query once for repeated comparisons at one native size."""
+    length = max(len(query), native_size)
+    expected = resample_series(list(query), length)
+    divisor = sqrt(length)
+    if native_size == length: return lambda values: dist(expected, values) / divisor  # fmt: skip # noqa: E701
+    scale = (native_size - 1) / (length - 1)
+    positions = [i * scale for i in range(length)]
+    neighbors = [
+        (int(p), min(int(p) + 1, native_size - 1), p - int(p)) for p in positions
+    ]
+
+    def measure(values):
+        aligned = [
+            values[left] * (1 - weight) + values[right] * weight
+            for left, right, weight in neighbors
+        ]
+        return dist(expected, aligned) / divisor
+
+    return measure
+
+
 def _aligned_rms(left: Sequence[float], right: Sequence[float]) -> float:
-    return rms_distance(*_aligned_series(left, right))
+    left, right = _aligned_series(left, right)
+    return dist(left, right) / sqrt(len(left))
 
 
-def _volume(candles: Sequence[Candle]) -> list[float] | None:
+def wick_similarity(query_upper, query_lower, upper, lower) -> float:
+    return max(
+        0.0,
+        1.0
+        - (_aligned_rms(query_upper, upper) + _aligned_rms(query_lower, lower)) / 2.0,
+    )
+
+
+def log_quote_volumes(candles: Sequence[Candle]) -> list[float] | None:
     if not candles or any(candle.quote_volume is None for candle in candles):
         return None
     return [
@@ -192,12 +327,9 @@ def _volume(candles: Sequence[Candle]) -> list[float] | None:
     ]
 
 
-def _normalized(values: list[float]) -> list[float]:
-    low, high = min(values), max(values)
-    if high == low:
-        return [0.5] * len(values)
-    return [(value - low) / (high - low) for value in values]
-
-
-def _sign(value: float) -> int:
-    return 1 if value > 1e-9 else -1 if value < -1e-9 else 0
+def volume_similarity(
+    normalized_query: Sequence[float], log_volumes: list[float]
+) -> float:
+    return max(
+        0.0, 1.0 - _aligned_rms(normalized_query, normalize_price_levels(log_volumes))
+    )

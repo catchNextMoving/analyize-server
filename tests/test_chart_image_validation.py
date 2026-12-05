@@ -37,6 +37,120 @@ def test_recognizes_candle_structure_across_themes(
     )
 
 
+def test_compressed_price_panel_with_color_bleed_keeps_its_centered_wicks():
+    import io
+
+    from PIL import Image, ImageDraw
+
+    rng = np.random.default_rng(53)
+    image = Image.new("RGB", (1080, 2200), (30, 37, 47))
+    draw = ImageDraw.Draw(image)
+    price = 0.0
+    bars = []
+    for _ in range(48):
+        close = price + rng.normal()
+        low = min(price, close) - rng.uniform(0, 0.62)
+        high = max(price, close) + rng.uniform(0, 0.62)
+        bars.append((price, close, low, high))
+        price = close
+    minimum, spread = np.min(bars), np.ptp(bars)
+
+    def y(value): return round(1450 - 690 * (value - minimum) / spread)  # fmt: skip
+
+    for tick in range(740, 1451, 175): draw.line((0, tick, 1060, tick), fill=(50, 58, 70), width=2)  # fmt: skip # noqa: E701
+    for index, (opening, closing, low, high) in enumerate(bars):
+        x = 51 + 18 * index
+        color = (41, 184, 129) if closing > opening else (242, 66, 91)
+        draw.line((x, y(high), x, y(low)), fill=color, width=2)
+        top, bottom = sorted((y(opening), y(closing)))
+        draw.rectangle((x - 6, top, x + 6, max(top + 1, bottom)), fill=color)
+        draw.rectangle(
+            (x - 6, 1605 - round(rng.uniform(4, 78)), x + 6, 1605), fill=color
+        )
+    compressed = io.BytesIO()
+    image.resize((659, 1342), Image.Resampling.LANCZOS).save(
+        compressed, format="JPEG", quality=65
+    )
+    assert (
+        LocalChartImageValidator().validate(compressed.getvalue()).kind
+        == ChartImageKind.CANDLESTICK
+    )
+
+
+@pytest.mark.parametrize("extension", [".png", ".jpg"])
+@pytest.mark.parametrize("show_bodies", [False, True])
+def test_isolated_high_low_strokes_require_visible_candle_bodies(
+    extension, show_bodies
+):
+    image = np.full((360, 1024, 3), 245, np.uint8)
+    for i in range(72):
+        x = 12 + 14 * i
+        y = round(120 + 80 * np.sin(i / 7))
+        color = (94, 145, 13) if i % 2 else (67, 52, 215)
+        image[y : y + 70, x : x + 2] = color
+        if show_bodies: image[y + 15 : y + 45, x - 3 : x + 5] = color  # fmt: skip # noqa: E701
+    result = LocalChartImageValidator().validate(encode_image(image, extension)).kind
+    expected = (
+        ChartImageKind.CANDLESTICK
+        if show_bodies
+        else ChartImageKind.REPLACEMENT_REQUIRED
+    )
+    assert result == expected
+
+
+def test_jpeg_halos_on_wickless_floating_bars_are_rejected():
+    rng = np.random.default_rng(0)
+    image = np.full((440, 800, 3), 25, np.uint8)
+    for i in range(36):
+        x = 45 + i * 20
+        y = int(170 + 75 * np.sin(i / 6) + rng.uniform(-35, 35))
+        color = (20, 150, 80) if i % 3 else (53, 60, 210)
+        cv2.rectangle(
+            image, (x - 5, y), (x + 5, y + int(rng.uniform(6, 50))), color, -1
+        )
+    _, encoded = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 65])
+    assert (
+        LocalChartImageValidator().validate(encoded.tobytes()).kind
+        == ChartImageKind.REPLACEMENT_REQUIRED
+    )
+
+
+@pytest.mark.parametrize("kind", ["grid", "line", "candles_on_grid", "candles_on_line"])
+@pytest.mark.parametrize("scale,quality", [(1, None), (0.8, 45), (1.3, 65)])
+def test_candles_remain_distinct_from_grid_and_indicator_strokes(kind, scale, quality):
+    image = np.full((300, 600, 3), 30, np.uint8)
+    random = np.random.default_rng(17)
+    colors = ((142, 189, 45), (75, 66, 235))
+
+    def y(x): return int(140 + 100 * np.sin(x / 37) + 22 * np.sin(x / 12))  # fmt: skip
+
+    for x in range(12, 591, 12):
+        color = colors[random.integers(2)]
+        if kind.endswith("grid"):
+            cv2.line(image, (x, 20), (x, 280), color, 1)
+            if x % 48 == 0: cv2.line(image, (0, x // 2), (599, x // 2), color, 1)  # fmt: skip # noqa: E701
+        else: cv2.line(image, (x, y(x)), (x + 12, y(x + 12)), color, 2)  # fmt: skip # noqa: E701
+    if kind.startswith("candles"):
+        for i, x in enumerate(range(18, 580, 18)):
+            level = 155 + int(72 * np.cos(x / 66))
+            color = colors[i % 2]
+            cv2.line(image, (x, level - 9), (x, level + 23), color, 2)
+            cv2.rectangle(image, (x - 4, level), (x + 4, level + 12), color, -1)
+    image = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    encoded = (
+        cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, quality])[1].tobytes()
+        if quality
+        else encode_image(image)
+    )
+    result = LocalChartImageValidator().validate(encoded).kind
+    expected = (
+        ChartImageKind.CANDLESTICK
+        if kind.startswith("candles")
+        else ChartImageKind.REPLACEMENT_REQUIRED
+    )
+    assert result == expected
+
+
 def test_uniform_image_and_tiny_crop_request_the_same_replacement():
     validator = LocalChartImageValidator()
     assert (

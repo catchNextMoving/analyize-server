@@ -17,9 +17,15 @@ from app.contracts.search import (
 )
 from app.search_intent.heuristics import (
     extract_local_interval_hint,
+    extract_local_market_types,
     has_unsupported_local_intent,
 )
 from app.shared.enums import AccountTier, CandleInterval, SearchProfile, WarningCode
+from app.shared.symbol_hints import (
+    USDT_PAIR,
+    excluded_symbols_in_prompt,
+    without_symbol_exclusions,
+)
 
 FREE_SEARCH_INTENT_MESSAGE = "무료 계정에서는 복잡한 자연어 검색 조건을 이용할 수 없어 해당 조건은 검색에 반영되지 않았습니다."
 PAID_SEARCH_INTENT_UNAVAILABLE_MESSAGE = "고급 자연어 조건 처리가 현재 활성화되어 있지 않아 해당 조건은 검색에 반영되지 않았습니다."
@@ -143,7 +149,7 @@ def _metadata_with_prompt_hints(
     metadata: ExtractedChartMetadata,
     prompt: str,
 ) -> ExtractedChartMetadata:
-    symbol = metadata.symbol or _extract_symbol_hint(prompt)
+    symbol = metadata.symbol or _extract_symbol_hint(without_symbol_exclusions(prompt))
     interval = metadata.interval or extract_local_interval_hint(prompt)
     return replace(metadata, symbol=symbol, interval=interval)
 
@@ -155,10 +161,10 @@ def _options_with_prompt_hints(
     filters = options.filters
     market_types = list(filters.market_types)
     if not market_types:
-        market_types = _extract_market_types(prompt)
+        market_types = extract_local_market_types(prompt)
 
     exclude_symbols = sorted(
-        {*filters.exclude_symbols, *_extract_excluded_symbols(prompt)}
+        {*filters.exclude_symbols, *excluded_symbols_in_prompt(prompt)}
     )
     updated_filters = _validated_update(
         filters,
@@ -273,40 +279,13 @@ def _merge_weights_payload(
 
 def _extract_symbol_hint(prompt: str) -> str | None:
     upper = prompt.upper()
-    match = re.search(r"(?<![A-Z0-9])([A-Z]{2,12}USDT)(?![A-Z0-9])", upper)
-    if match:
-        return match.group(1)
+    match = USDT_PAIR.search(upper)
+    if match: return match.group()  # fmt: skip # noqa: E701
     if "비트코인" in prompt or re.search(r"(?<![A-Z0-9])BTC(?![A-Z0-9])", upper):
         return "BTCUSDT"
     if "이더리움" in prompt or re.search(r"(?<![A-Z0-9])ETH(?![A-Z0-9])", upper):
         return "ETHUSDT"
     return None
-
-
-def _extract_market_types(prompt: str) -> list[str]:
-    lower = prompt.lower()
-    if "선물" in prompt or "futures" in lower:
-        return ["USD_M_FUTURES"]
-    if "현물" in prompt or "spot" in lower:
-        return ["SPOT"]
-    return []
-
-
-def _extract_excluded_symbols(prompt: str) -> list[str]:
-    symbols = []
-    upper = prompt.upper()
-    for match in re.finditer(
-        r"([A-Z]{2,12})(USDT)?(?:는|은|를|을)?\s*(?:제외|빼고)", upper
-    ):
-        base = match.group(1)
-        suffix = match.group(2) or ""
-        symbols.append(base if base.endswith("USDT") else base + (suffix or "USDT"))
-    if re.search(r"비트코인(?:은|는|을|를)?\s*(?:제외|빼고)", prompt) or re.search(
-        r"BTC(?:USDT)?(?:는|은|를|을)?\s*(?:제외|빼고)",
-        upper,
-    ):
-        symbols.append("BTCUSDT")
-    return sorted(set(symbols))
 
 
 def _boost_weights_from_prompt(weights: RerankWeights, prompt: str) -> RerankWeights:

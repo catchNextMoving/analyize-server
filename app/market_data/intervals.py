@@ -1,5 +1,7 @@
 from datetime import timedelta
+from itertools import pairwise
 
+from app.market_data.models import Candle
 from app.shared.enums import CandleInterval
 
 _INTERVAL_DURATIONS: dict[CandleInterval, timedelta] = {
@@ -16,3 +18,10 @@ _INTERVAL_DURATIONS: dict[CandleInterval, timedelta] = {
 
 def interval_duration(interval: CandleInterval) -> timedelta:
     return _INTERVAL_DURATIONS[interval]
+
+
+def has_contiguous_opens(candles: list[Candle], interval: CandleInterval) -> bool:
+    step = interval_duration(interval)
+    return all(
+        right.open_time - left.open_time == step for left, right in pairwise(candles)
+    )

@@ -52,6 +52,8 @@ class WindowFeature:
     dimension: int
     feature_version: str
     vector: tuple[float, ...]
+    image_price_channels: tuple[tuple[float, ...], ...] = ()
+    image_price_mask: tuple[bool, ...] = ()
 
     def __post_init__(self) -> None:
         if self.window_size not in SUPPORTED_WINDOW_SIZES:

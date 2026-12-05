@@ -9,8 +9,21 @@ import unicodedata
 from datetime import datetime
 
 from app.shared.enums import CandleInterval
+from app.shared.symbol_hints import USDT_PAIR, without_symbol_exclusions
 
-_SYMBOL = r"(?<![a-z0-9])(?:[a-z]{2,12}usdt|btc|eth)(?![a-z0-9])"
+_BASE_ALIAS = r"(?<![a-z0-9])(?:btc|eth)(?![a-z0-9])"
+_MARKET_TOKENS = (
+    (re.compile(r"현물|\bspot\b", re.IGNORECASE), "SPOT"),
+    (re.compile(r"선물|\bfutures\b", re.IGNORECASE), "USD_M_FUTURES"),
+)
+_MARKET_LIST = re.compile(
+    r"(?:현물|선물)\s*(?:[·,/&]|과|와|및)\s*(?:현물|선물)(?:\s*(?:둘\s*다|모두))?"
+    r"|\b(?:both\s+)?(?:spot|futures)\s*(?:and|[/,&])\s*(?:spot|futures)\b",
+    re.IGNORECASE,
+)
+_MARKET_EXCLUSION = re.compile(
+    r"(?:현물|선물|\bspot\b|\bfutures\b)(?:은|는|을|를)?\s*(?:제외|빼고)", re.IGNORECASE
+)
 _INTERVAL_HINTS = {
     "30m": CandleInterval.THIRTY_MINUTES,
     "15m": CandleInterval.FIFTEEN_MINUTES,
@@ -47,10 +60,20 @@ _NEUTRAL_KOREAN = re.compile(
 )
 
 
+def extract_local_market_types(prompt: str) -> list[str]:
+    return [market for pattern, market in _MARKET_TOKENS if pattern.search(prompt)]
+
+
 def has_unsupported_local_intent(prompt: str | None) -> bool:
     remaining = unicodedata.normalize("NFKC", prompt or "").lower().strip()
     if not remaining:
         return False
+
+    # A candidate-market exclusion cannot be interpreted as a ticker exclusion.
+    if _MARKET_EXCLUSION.search(remaining): return True  # fmt: skip # noqa: E701
+    if len(extract_local_market_types(remaining)) == 2:
+        remaining, lists = _MARKET_LIST.subn(" ", remaining)
+        if not lists or extract_local_market_types(remaining): return True  # fmt: skip # noqa: E701
 
     # Date literals are supported only as a valid pair, as in metadata extraction.
     dates = list(re.finditer(r"(?<!\d)\d{4}-\d{2}-\d{2}(?!\d)", remaining))
@@ -64,9 +87,9 @@ def has_unsupported_local_intent(prompt: str | None) -> bool:
                 remaining = re.sub(r"(?<!\d)\d{4}-\d{2}-\d{2}(?!\d)", " ", remaining)
 
     # Consume supported directives as complete phrases, not their individual words.
+    remaining = USDT_PAIR.sub(" ", without_symbol_exclusions(remaining))
     patterns = (
-        r"(?<![a-z0-9])(?:[a-z]{2,12}(?:usdt)?|비트코인)(?:는|은|를|을)?\s*(?:제외|빼고)",
-        _SYMBOL,
+        _BASE_ALIAS,
         r"비트코인|이더리움",
         r"선물(?:만)?|현물(?:만)?|\bfutures(?:\s+only)?\b|\bspot(?:\s+only)?\b",
         r"거래량\s*모양(?:도)?|거래량도|가격\s*(?:모양|흐름)|꼬리|변동성",

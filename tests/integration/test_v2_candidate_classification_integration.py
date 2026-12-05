@@ -3,6 +3,7 @@
 import os
 import uuid
 from datetime import datetime, timedelta, timezone
+from math import isnan, log
 
 import psycopg
 import pytest
@@ -11,6 +12,7 @@ from psycopg.rows import dict_row
 from app.candle_features.models import FEATURE_VERSION
 from app.shared.enums import CandleInterval, ProductForm
 from app.similarity_search.adapters.postgres_filters import _vector_literal
+from app.similarity_search.adapters.postgres_projected_windows import _read_projections
 from app.similarity_search.adapters.postgres_v2_query import _v2_sidecar_query
 from app.similarity_search.models import SearchOptions
 
@@ -216,3 +218,59 @@ def test_v2_ann_can_use_driving_vector_index_across_intervals(v2_catalog, channe
     assert expected <= index_names
     assert len(rows) == 3
     assert all(row["window_start_time"] == START for row in rows)
+
+
+@pytest.mark.parametrize(
+    ("volume", "price_channels"), [(False, 0), (True, 0), (False, 1), (False, 4)]
+)
+def test_compact_channel_reads_preserve_closed_candles_and_request_order(
+    v2_catalog, volume, price_channels
+):
+    first = datetime(1999, 12, 31, 23, 0, 0, 173, tzinfo=timezone.utc)
+    step = timedelta(hours=1)
+    with v2_catalog.transaction(force_rollback=True):
+        v2_catalog.execute("""create temp table kline_candle (
+            market_symbol_id bigint, interval_code text, open_time timestamptz, close_time timestamptz,
+            open_price numeric, high_price numeric, low_price numeric, close_price numeric, quote_asset_volume numeric)""")
+        for market_id, index, quote in [(1, 2, 11), (2, 0, None), (1, 0, 5), (1, 1, 7)]:
+            start = first + index * step
+            v2_catalog.execute(
+                "insert into kline_candle values (%s,'1h',%s,%s,2,5,1,3,%s)",
+                (market_id, start, start + step - timedelta(milliseconds=1), quote),
+            )
+        batch = [
+            dict(
+                market_symbol_id=i,
+                interval_code="1h",
+                first_open=first,
+                last_open=first + 2 * step,
+            )
+            for i in (2, 3, 1)
+        ]
+        results = list(
+            _read_projections(
+                v2_catalog,
+                batch,
+                volume,
+                first + 2 * step,
+                filter_volume=True,
+                price_channels=price_channels,
+                include_close_time=True,
+            )
+        )
+    assert [len(stamps) for stamps, _, _, _ in results] == [1, 0, 2]
+    assert isnan(results[0][2][0])
+    stamps, columns, quotes, closes = results[2]
+    micros = (first - datetime(1970, 1, 1, tzinfo=timezone.utc)) // timedelta(
+        microseconds=1
+    )
+    assert list(stamps) == [micros, micros + 3_600_000_000]
+    assert list(closes) == [micros + 3_599_999_000, micros + 7_199_999_000]
+    assert list(quotes) == [5.0, 7.0]
+    if price_channels:
+        expected = [3] if price_channels == 1 else [2, 5, 1, 3]
+        assert len(columns) == len(expected)
+        for values, price in zip(columns, expected, strict=True): assert values == pytest.approx([log(price)] * 2)  # fmt: skip # noqa: E701
+    elif not volume:
+        assert list(columns[0]) == [0.5, 0.5]
+        assert list(columns[1]) == [0.25, 0.25]

@@ -88,6 +88,120 @@ def test_heuristic_resolver_extracts_explicit_prompt_slots() -> None:
     assert resolved.request.search_options.rerank_weights.volume_pattern == 0.3
 
 
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "현물과 선물에서 비슷한 차트 찾아줘",
+        "선물 및 현물",
+        "현물·선물 둘 다",
+        "선물 / 현물",
+        "Find similar chart windows in spot and futures",
+        "both futures and spot",
+    ],
+)
+def test_explicit_market_list_keeps_both_markets_and_respects_structured_filters(
+    prompt,
+):
+    metadata = ExtractedChartMetadata(
+        symbol=None, interval=None, date_range=None, warnings=[]
+    )
+    for filters, expected in [
+        ({}, ["SPOT", "USD_M_FUTURES"]),
+        ({"market_types": ["SPOT"]}, ["SPOT"]),
+    ]:
+        request = AnalysisSearchRequest.model_validate(
+            {
+                "request_id": "markets",
+                "prompt_text": prompt,
+                "search_options": {"filters": filters},
+            }
+        )
+        result = HeuristicSearchIntentResolver().resolve(request, metadata)
+        assert result.warnings == []
+        assert result.request.search_options.filters.market_types == expected
+
+
+@pytest.mark.parametrize(
+    ("prompt", "filename", "declared", "expected", "excluded"),
+    [
+        ("ETHUSDT 제외", "chart.png", None, None, ["ETHUSDT"]),
+        ("BTCUSDT와 ETHUSDT 제외", None, None, None, ["BTCUSDT", "ETHUSDT"]),
+        (
+            "1INCHUSDT, C98USDT, WUSDT 제외",
+            None,
+            None,
+            None,
+            ["1INCHUSDT", "C98USDT", "WUSDT"],
+        ),
+        (
+            "SOLUSDT 차트, 비트코인 및 이더리움 제외",
+            None,
+            None,
+            "SOLUSDT",
+            ["BTCUSDT", "ETHUSDT"],
+        ),
+        (
+            "BTCUSDT 차트, ETHUSDT와 BTCUSDT 제외",
+            None,
+            None,
+            "BTCUSDT",
+            ["BTCUSDT", "ETHUSDT"],
+        ),
+        ("BTC and ETH 제외", "KAVAUSDT.png", None, "KAVAUSDT", ["BTCUSDT", "ETHUSDT"]),
+        (
+            "ETHUSDT 제외, 1INCHUSDT/C98USDT는 빼고",
+            None,
+            None,
+            None,
+            ["1INCHUSDT", "C98USDT", "ETHUSDT"],
+        ),
+        ("BTC는 빼고", None, None, None, ["BTCUSDT"]),
+        ("ETHUSDT 제외", "KAVAUSDT-1h.png", None, "KAVAUSDT", ["ETHUSDT"]),
+        ("BTCUSDT는 제외, ETHUSDT 차트", None, None, "ETHUSDT", ["BTCUSDT"]),
+        ("이더리움은 제외, 비트코인 차트", None, None, "BTCUSDT", ["ETHUSDT"]),
+        ("이더리움도 제외", "AVAXUSDT-1d.png", None, "AVAXUSDT", ["ETHUSDT"]),
+        ("BTCUSDT 차트, BTCUSDT는 제외", None, None, "BTCUSDT", ["BTCUSDT"]),
+        ("ETHUSDT 제외", "BTCUSDT.png", "ETHUSDT", "ETHUSDT", ["ETHUSDT"]),
+    ],
+)
+def test_candidate_exclusions_never_supply_the_source_symbol(
+    prompt, filename, declared, expected, excluded
+):
+    from app.chart_interpretation.metadata.chart_metadata import ChartMetadataExtractor
+
+    request = AnalysisSearchRequest(
+        request_id="excluded-source", prompt_text=prompt, symbol=declared
+    )
+    metadata = ChartMetadataExtractor().extract(request, image_filename=filename)
+    result = HeuristicSearchIntentResolver().resolve(request, metadata)
+    assert result.metadata.symbol == expected
+    assert result.request.search_options.filters.exclude_symbols == excluded
+    assert result.warnings == []
+
+
+@pytest.mark.parametrize(
+    "symbol", ["1INCHUSDT", "1000LUNCUSDT", "LUNA2USDT", "C98USDT", "WUSDT"]
+)
+def test_explicit_alphanumeric_pair_can_identify_source_or_exclude_candidate(symbol):
+    metadata = ExtractedChartMetadata(
+        symbol=None, interval=None, date_range=None, warnings=[]
+    )
+    resolver = HeuristicSearchIntentResolver()
+    source = resolver.resolve(
+        AnalysisSearchRequest(
+            request_id="source", prompt_text=symbol.lower() + " 차트"
+        ),
+        metadata,
+    )
+    omitted = resolver.resolve(
+        AnalysisSearchRequest(request_id="exclude", prompt_text=symbol + " 제외"),
+        metadata,
+    )
+    assert source.metadata.symbol == symbol and not source.warnings
+    assert omitted.metadata.symbol is None and not omitted.warnings
+    assert omitted.request.search_options.filters.exclude_symbols == [symbol]
+
+
 def test_heuristic_resolver_extracts_short_interval_hint() -> None:
     request = AnalysisSearchRequest.model_validate(
         {
@@ -323,6 +437,9 @@ def test_supported_local_prompts_have_no_unsupported_warning(prompt):
         "BTC 1h 말고 4h",
         "BTCUSDT만",
         "선물 제외",
+        "futures 제외",
+        "spot only and futures only",
+        "현물과 선물, 마지막에 거래량이 터지는 경우",
         "2024-02-31부터 2024-03-05까지",
         "2024-04-01 ~ 2024-03-01",
         "BTCUSDT 25m",

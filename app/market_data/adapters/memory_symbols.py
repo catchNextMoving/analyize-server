@@ -1,4 +1,5 @@
 from app.market_data.models import MarketSymbol
+from app.market_data.policy import normalize_exchange
 
 
 class InMemoryMarketSymbolRepository:
@@ -38,18 +39,26 @@ class InMemoryMarketSymbolRepository:
             ),
         ]
 
-    def find_by_symbol(self, symbol: str) -> list[MarketSymbol]:
+    def find_by_symbol(
+        self, symbol: str, *, exchange: str | None = None
+    ) -> list[MarketSymbol]:
         normalized = symbol.upper()
+        venue = normalize_exchange(exchange)
         return [
             market_symbol
             for market_symbol in self.symbols
             if market_symbol.symbol.upper() == normalized
+            and (venue is None or normalize_exchange(market_symbol.exchange) == venue)
         ]
 
-    def find_by_base_asset(self, base_asset: str) -> list[MarketSymbol]:
+    def find_by_base_asset(
+        self, base_asset: str, *, exchange: str | None = None
+    ) -> list[MarketSymbol]:
         normalized = base_asset.upper()
+        venue = normalize_exchange(exchange)
         return [
             market_symbol
             for market_symbol in self.symbols
             if (market_symbol.base_asset or "").upper() == normalized
+            and (venue is None or normalize_exchange(market_symbol.exchange) == venue)
         ]

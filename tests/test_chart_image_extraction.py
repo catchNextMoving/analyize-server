@@ -1,3 +1,4 @@
+from math import sin
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -15,6 +16,10 @@ from app.chart_interpretation.image.chart_region import (
     _price_volume_split_row,
     detect_chart_region,
 )
+from app.chart_interpretation.image.regular_candles import (
+    detect_regular_candles,
+    visible_monochrome_candle_lower_bound,
+)
 from app.chart_interpretation.metadata.models import ExtractedChartMetadata
 from app.chart_interpretation.shape import chart_shape
 from app.chart_interpretation.shape.chart_shape import ImageShapeExtractor
@@ -23,6 +28,160 @@ from app.shared.enums import CandleInterval
 
 cv2 = pytest.importorskip("cv2")
 np = pytest.importorskip("numpy")
+
+
+@pytest.mark.parametrize(
+    ("width", "count", "dark", "volume"),
+    [
+        (390, 144, True, False),
+        (1040, 72, False, True),
+        (1040, 72, True, True),
+        (1040, 180, True, False),
+    ],
+)
+def test_regular_sequence_recovers_candle_count_and_closes(width, count, dark, volume):
+    image = np.full((420, width, 3), 24 if dark else 250, np.uint8)
+    levels = [
+        round(165 + 82 * sin(i * 0.3) + 32 * sin(i * 0.89)) for i in range(count + 1)
+    ]
+    pitch = (width - 78) / count
+    half = max(1, int(pitch * 0.29))
+    for i, (opening, closing) in enumerate(zip(levels, levels[1:], strict=False)):
+        x = round(30 + (i + 0.5) * pitch)
+        color = (128, 175, 33) if closing < opening else (77, 79, 223)
+        top, bottom = sorted((opening, closing))
+        cv2.line(image, (x, top - 9), (x, bottom + 8), color, 1)
+        cv2.rectangle(image, (x - half, top), (x + half, bottom), color, -1)
+        if volume: cv2.rectangle(image,(x-half,370-i%25),(x+half,394),color,-1)  # fmt: skip # noqa: E701
+    if width < 400:
+        _, compressed = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 72])
+        image = cv2.imdecode(compressed, cv2.IMREAD_COLOR)
+    sequence = detect_regular_candles(cv2, np, image)
+    assert sequence and sequence.count == count
+    errors = [
+        abs(c.close - level)
+        for c, level in zip(sequence.candles, levels[1:], strict=True)
+        if c
+    ]
+    assert len(errors) >= count * 0.92
+    assert np.quantile(errors, 0.9) <= 4
+    # Request a long native tail grid. Only the matching visible lattice can supply it.
+    png = cv2.imencode(".png", image)[1].tobytes()
+    shape = ImageShapeExtractor().extract_shape_points(_metadata(), png, 180)
+    assert len(shape.points) == (180 if count == 180 else 144)
+
+
+@pytest.mark.parametrize("gap", [False, True])
+def test_monochrome_candle_grid_recovers_pixel_jitter_and_rejects_a_missing_bar(gap):
+    count = 49
+    image = np.full((160, 416, 3), 245, np.uint8)
+    ink = (38, 38, 38)
+    centers = [14 + 8 * i + (1 if i % 2 else -1) for i in range(count)]
+    levels = [round(80 + 29 * sin(i * 0.48)) for i in range(count + 1)]
+    for i, x in enumerate(centers):
+        if gap and i == count // 2: continue  # fmt: skip # noqa: E701
+        opening, closing = levels[i : i + 2]
+        top, bottom = sorted((opening, closing))
+        cv2.line(image, (x, top - 5), (x, bottom + 5), ink, 1)
+        fill = (245, 245, 245) if closing < opening else ink
+        cv2.rectangle(image, (x - 2, top), (x + 2, bottom), fill, -1)
+        cv2.rectangle(image, (x - 2, top), (x + 2, bottom), ink, 1)
+    sequence = detect_regular_candles(cv2, np, image)
+    if gap:
+        assert sequence is None
+    else:
+        assert sequence and [c.x for c in sequence.candles] == centers
+        assert (
+            max(
+                abs(c.close - y)
+                for c, y in zip(sequence.candles, levels[1:], strict=True)
+            )
+            <= 2
+        )
+
+
+def test_measured_prefix_rejects_a_short_fallback_on_an_annotated_monochrome_chart(
+    monkeypatch,
+):
+    image = np.full((200, 820, 3), 245, np.uint8)
+    ink = (38, 38, 38)
+    levels = [round(100 + 38 * sin(i * 0.28)) for i in range(97)]
+    for i, (opening, closing) in enumerate(zip(levels, levels[1:], strict=False)):
+        x = 12 + 8 * i
+        top, bottom = sorted((opening, closing))
+        cv2.line(image, (x, top - 6), (x, bottom + 6), ink, 1)
+        fill = (245, 245, 245) if closing < opening else ink
+        cv2.rectangle(image, (x - 2, top), (x + 2, bottom), fill, -1)
+        cv2.rectangle(image, (x - 2, top), (x + 2, bottom), ink, 1)
+    for y in (30, 60, 90, 120, 150):
+        cv2.putText(image, str(y), (782, y), cv2.FONT_HERSHEY_SIMPLEX, 0.4, ink, 1)
+    assert 60 < visible_monochrome_candle_lower_bound(cv2, np, image) < 96
+    image_bytes = cv2.imencode(".png", image)[1].tobytes()
+    monkeypatch.setattr(chart_shape, "resolve_candle_count_estimate", lambda *args: 24)
+    extractor = ImageShapeExtractor()
+    conflict = extractor.extract_shape_points(_metadata(), image_bytes, None)
+    assert not conflict.quality.is_usable
+    assert "longer than the image estimate" in conflict.warnings[0].message
+    explicit = extractor.extract_shape_points(_metadata(), image_bytes, 24)
+    assert explicit.quality.is_usable
+
+
+@pytest.mark.parametrize("style", ["prices", "large_gap", "capped"])
+def test_padded_prices_with_small_recurring_gaps(style):
+    # Screen coordinates of 18 hourly QNTUSDT bars, including a doji.
+    bars = [
+        (323, 297, 328, 313),
+        (308, 297, 323, 308),
+        (303, 287, 308, 292),
+        (287, 267, 297, 272),
+        (272, 221, 277, 221),
+        (221, 181, 242, 236),
+        (236, 211, 236, 216),
+        (216, 211, 257, 247),
+        (247, 186, 252, 201),
+        (201, 201, 262, 262),
+        (262, 236, 272, 257),
+        (252, 186, 252, 211),
+        (206, 191, 216, 196),
+        (196, 109, 216, 135),
+        (135, 48, 155, 64),
+        (59, 59, 109, 104),
+        (104, 38, 120, 69),
+        (64, 28, 69, 38),
+    ]
+    if style == "large_gap": bars[1] = (289, 287, 323, 308)  # fmt: skip # noqa: E701
+    image = np.full((360, 1160, 3), 245, np.uint8)
+    expected = []
+    for index, (opening, high, low, close) in enumerate(bars):
+        x = 61 + 14 * index
+        color = (94, 145, 13) if close <= opening else (67, 52, 215)
+        cv2.line(image, (x, high), (x, low), color)
+        cv2.rectangle(
+            image, (x - 4, min(opening, close)), (x + 4, max(opening, close)), color, -1
+        )
+        if style == "capped":
+            for tip in (high, low): cv2.line(image, (x - 4, tip), (x + 4, tip), color)  # fmt: skip # noqa: E701
+        expected.append((x, opening, high, low, close))
+    sequence = detect_regular_candles(cv2, np, image)
+    if style != "prices":
+        assert sequence is None
+        return
+    assert sequence is not None
+    assert [(c.x, c.open, c.high, c.low, c.close) for c in sequence.candles] == expected
+
+
+def test_wickless_volume_histogram_has_no_regular_candles():
+    image = np.full((180, 600, 3), 22, np.uint8)
+    for i in range(96):
+        x = 10 + 6 * i
+        cv2.rectangle(
+            image,
+            (x, round(80 + 35 * sin(i * 0.8))),
+            (x + 3, 160),
+            (60, 160, 70) if i % 2 else (80, 70, 200),
+            -1,
+        )
+    assert detect_regular_candles(cv2, np, image) is None
 
 
 def test_wide_connected_candle_run_uses_right_edge_for_last_candle() -> None:
@@ -64,8 +223,8 @@ def test_image_shape_extractor_detects_colored_chart_region() -> None:
 
     assert len(result.points) == 24
     assert result.quality.chart_region_detected is True
-    assert result.quality.chart_region_method == "colored_content"
-    assert result.quality.chart_region_confidence == pytest.approx(0.82)
+    assert result.quality.chart_region_method == "regular_candles"
+    assert result.quality.chart_region_confidence == pytest.approx(0.90)
     assert result.quality.chart_region_fallback_used is False
     assert result.quality.quality_score >= 0.9
 
@@ -189,6 +348,7 @@ def test_candle_count_preprocessing_reuses_probe_region(monkeypatch) -> None:
     image = np.zeros((420, 760, 3), dtype=np.uint8)
     image[:] = (18, 18, 18)
     _draw_colored_candles(image, count=48)
+    monkeypatch.setattr(preprocessing, "detect_regular_candles", lambda *_: None)
     original = preprocessing.detect_chart_region
     region_calls = 0
 
@@ -225,6 +385,14 @@ def test_price_volume_split_uses_inactive_panel_gap() -> None:
 
     assert split_row is not None
     assert 130 <= split_row < 145
+
+
+def test_price_volume_split_keeps_a_steep_move_across_a_color_gap() -> None:
+    mask = np.zeros((240, 200), dtype=np.uint8)
+    mask[18:125, 110:195:6] = 255
+    for i, x in enumerate(range(5, 105, 5)):
+        mask[155 + i : 175 + 2 * i, x : x + 2] = 255
+    assert _price_volume_split_row(np, mask) is None
 
 
 def test_periodic_edge_profile_estimates_dense_candle_count() -> None:

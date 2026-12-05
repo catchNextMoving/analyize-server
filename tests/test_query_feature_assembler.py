@@ -1,6 +1,11 @@
+import pytest
+
 from app.candle_features.models import CandleFeaturePoint
 from app.market_data.adapters.memory_candles import build_fixture_candles
-from app.query_preparation.assembly import QueryFeatureAssembler
+from app.query_preparation.assembly import (
+    QueryFeatureAssembler,
+    _aligned_image_tail_points,
+)
 from app.query_preparation.models import PreparedQuery, ResolvedQuerySource
 from app.shared.enums import CandleInterval, QuerySourceType
 
@@ -51,6 +56,21 @@ def test_assemble_preserves_hybrid_tail_direction_and_candle_shape() -> None:
     assert signed_bodies[-2:] == (-0.3, 0.4)
     assert prepared.detected_candle_count == 12
     assert prepared.warnings[-1].code == "image_tail_patched"
+
+
+@pytest.mark.parametrize("total", [18, 30, 54, 86, 180])
+def test_hybrid_calibrates_breakout_from_shared_prefix_on_native_time_axis(total):
+    base = [_point(4.0 + 0.001 * i) for i in range(total - 2)]
+    # A final breakout extends beyond all known prices. Its magnitude must survive the join.
+    size = min(total, 144)
+    pixels = [_point(0.2 + 0.4 * i / (size - 1)) for i in range(size)]
+    pixels[-1] = _point(0.9)
+    result = _aligned_image_tail_points(
+        db_points=base, image_points=pixels, missing_tail_intervals=2
+    )
+    expected = 4.0 + (0.9 - 0.2) * (total - 1) * 0.001 / 0.4
+    assert result[-1].price_level == pytest.approx(expected, abs=0.001)
+    assert result[-1].volume_ratio == 0.5
 
 
 def test_assemble_anchors_flat_image_tail_to_db_join() -> None:

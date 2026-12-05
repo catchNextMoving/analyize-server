@@ -10,7 +10,7 @@ from app.chart_interpretation.shape.shape_quality import (
     LOW_IMAGE_QUALITY_MESSAGE,
 )
 from app.contracts.search import WarningMessage
-from app.market_data.intervals import interval_duration
+from app.market_data.intervals import has_contiguous_opens, interval_duration
 from app.market_data.models import Candle, ResolvedMarketSymbol
 from app.market_data.ports import MarketDataRepository
 from app.query_preparation.models import PreparationFailure, ResolvedQuerySource
@@ -143,7 +143,7 @@ class QuerySourceResolver:
         shape_result = self.image_shape_extractor.extract_shape_points(
             metadata=metadata,
             image_bytes=image_bytes,
-            target_window_size=window_size,
+            target_window_size=detected_candle_count,
         )
         warnings.extend(shape_result.warnings)
         if shape_result.points and not shape_result.is_usable:
@@ -256,6 +256,9 @@ class QuerySourceResolver:
             missing_tail_intervals=0,
             image_quality_score=shape_result.quality.quality_score,
             warnings=warnings,
+            native_close_levels=shape_result.native_close_levels,
+            image_price_channels=shape_result.image_price_channels,
+            image_price_mask=shape_result.image_price_mask,
         )
 
 
@@ -315,6 +318,14 @@ def _db_coverage(
     if not candles:
         return DbCoverage(usable=False)
 
+    if not has_contiguous_opens(candles, interval):
+        return DbCoverage(
+            usable=False,
+            warning=_warning(
+                WarningCode.DB_OHLCV_PARTIAL_COVERAGE,
+                "db_ohlcv has an internal gap in the requested candle sequence",
+            ),
+        )
     duration = interval_duration(interval)
     expected_count = max(1, int((requested_end - requested_start) / duration))
     actual_count = len(candles)

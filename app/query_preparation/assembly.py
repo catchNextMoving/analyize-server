@@ -1,8 +1,12 @@
+from dataclasses import replace
+from statistics import fmean
+
 from app.candle_features.encoding import (
     build_candle_window_feature,
     build_feature_point_window_feature,
     candle_feature_points,
     choose_window_size,
+    resample_series,
 )
 from app.candle_features.models import SUPPORTED_WINDOW_SIZES, CandleFeaturePoint
 from app.contracts.search import WarningMessage
@@ -66,7 +70,14 @@ class QueryFeatureAssembler:
             feature = build_feature_point_window_feature(
                 source.image_points,
                 window_size=window_size,
+                native_close_levels=source.native_close_levels,
             )
+            if source.image_price_channels:
+                feature = replace(
+                    feature,
+                    image_price_channels=source.image_price_channels,
+                    image_price_mask=source.image_price_mask,
+                )
             extraction_confidence = round(source.image_quality_score, 6)
 
         warnings = list(source.warnings)
@@ -109,6 +120,30 @@ def _aligned_image_tail_points(
     image_points: list[CandleFeaturePoint],
     missing_tail_intervals: int,
 ) -> list[CandleFeaturePoint]:
+    total = len(db_points) + missing_tail_intervals
+    if total > max(SUPPORTED_WINDOW_SIZES) and len(image_points) == max(
+        SUPPORTED_WINDOW_SIZES
+    ):
+        # The extractor caps its sample grid. Match its time axis to native candles before splicing.
+        fields = (
+            "price_level",
+            "signed_body_ratio",
+            "upper_wick_ratio",
+            "lower_wick_ratio",
+        )
+        channels = {
+            field: resample_series([getattr(p, field) for p in image_points], total)
+            for field in fields
+        }
+        image_points = [
+            CandleFeaturePoint(
+                **{field: values[i] for field, values in channels.items()},
+                volume_ratio=image_points[
+                    round(i * (len(image_points) - 1) / (total - 1))
+                ].volume_ratio,
+            )
+            for i in range(total)
+        ]
     tail_start = len(image_points) - missing_tail_intervals
     image_bridge = image_points[tail_start - 1]
     image_tail = image_points[-missing_tail_intervals:]
@@ -123,6 +158,18 @@ def _aligned_image_tail_points(
         if db_price_range > 0 and image_price_range > 0
         else 0.0
     )
+    if tail_start == len(db_points) and tail_start >= 3:
+        # Estimate the pixel-to-log-price slope using only candles observed by both sources.
+        image_overlap = [point.price_level for point in image_points[:tail_start]]
+        db_overlap = [point.price_level for point in db_points]
+        image_mean, db_mean = fmean(image_overlap), fmean(db_overlap)
+        image_var = sum((v - image_mean) ** 2 for v in image_overlap)
+        db_var = sum((v - db_mean) ** 2 for v in db_overlap)
+        covariance = sum(
+            (a - image_mean) * (b - db_mean)
+            for a, b in zip(image_overlap, db_overlap, strict=True)
+        )
+        if covariance > 0 and covariance**2 >= 0.8 * image_var * db_var: price_scale = covariance/image_var  # fmt: skip # noqa: E701
     db_join_price = db_points[-1].price_level
 
     return [

@@ -54,6 +54,8 @@ Run synthetic regressions in CI and the local image corpus when changing admissi
 
 `tests/test_sparse_chart_recognition.py` covers broad short bodies, large breakout candles, indicator crossings, dark/light and alternate-color themes, JPEG compression/downscaling, rectangles without centered wicks, insufficient candle evidence, clipped dates, and integrated/progressive preparation. An optional private fixture at `testImg/brusdt_daily.jpg` covers the reported BRUSDT daily screenshot through real local OCR and input-pattern creation with memory repositories. Keep this screenshot under ignored `testImg`; synthetic fixtures provide the CI coverage. Its original resolves a 16-candle sequence and a 12-point search window, while the clipped date remains unresolved. Successful local preparation is not evidence of production DB results or deployed E2E success.
 
+The BRUSDT test also shrinks the image to 48% with Lanczos and encodes JPEG quality 60. It compares normalized close levels against body edges measured on the original, including the sharp rise and reversal. Synthetic negative cases place a full-height grid line through colored rectangles on light and dark backgrounds.
+
 ## 2. OpenAI Metadata Smoke Test
 
 To test only OpenAI metadata extraction, set these values in `.env`.

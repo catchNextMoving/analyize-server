@@ -143,7 +143,7 @@ Unknown fields are rejected at every request nesting level. JSON endpoints use F
 
 Multipart validation details include the error type, field location, and message, while omitting raw input and internal exception context. Date-range and weight validation failures use the same serializable HTTP 400 response.
 
-V1 rerank defaults are `price_shape=0.30`, `candle_shape=0.30`, `wick=0.20`, `volume_pattern=0.15`, and `volatility=0.05`. V2 defaults are `0.50`, `0.07`, `0.07`, `0.30`, and `0.06`. Explicitly supplied fields, including zero, are preserved.
+V1 rerank defaults are `price_shape=0.30`, `candle_shape=0.30`, `wick=0.20`, `volume_pattern=0.15`, and `volatility=0.05`. V2 defaults are `0.82`, `0.07`, `0.07`, `0.02`, and `0.02`. Explicitly supplied fields, including zero, are preserved.
 
 Intervals `5m`, `15m`, and `30m` support only Binance `BTCUSDT` and `ETHUSDT` for `SPOT` and `USD_M_FUTURES`.
 
@@ -152,7 +152,7 @@ Intervals `5m`, `15m`, and `30m` support only Binance `BTCUSDT` and `ETHUSDT` fo
 Currently supported filters:
 
 ```text
-market_types            uppercase market types, such as USD_M_FUTURES or SPOT
+market_types            candidate markets (e.g. USD_M_FUTURES, SPOT), in any order. A classified crypto sourceChart selects its own source market.
 timeframe_mode          ANY_TIMEFRAME, EXACT_TIMEFRAME, SAME_TIME_UNIT
 symbol_mode             ANY_SYMBOL, SAME_SYMBOL_ONLY
 asset_scope             ANY_ASSET_CLASS, SAME_ASSET_CLASS
@@ -315,6 +315,8 @@ Input pattern response:
   "missing_fields": []
 }
 ```
+
+V2 image-only checkpoints can include `imagePriceChannels`, ordered open, high, low and close. All four arrays have equal length and share a normalized vertical axis from 0 to 1. Their length can differ from `windowSize`. A complete native trace uses `chart-search-image-turn-v1`. A lattice measured through gaps can carry `imagePriceMask` with `chart-search-observed-slots-v1`. Each `true` corresponds to the next OHLC observation, and each `false` occupies time without adding a value. The mask has 16–512 positions, measured endpoints, at least 16 observations and 85% coverage, with observations in each of eight equal-duration bins. A checkpoint without measured prices uses `chart-search-context-v1`. Spring persists and forwards the full JSON. During a mixed-version deployment, route checkpoints to readers that support their schema.
 
 The `featureVector` array is abbreviated in this example. Its actual length is exactly `windowSize * 4` (192 values for window size 48), and response/request validation enforces that dimension.
 

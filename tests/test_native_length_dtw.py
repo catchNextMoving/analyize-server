@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from math import isfinite, sin, sqrt
 
@@ -125,6 +126,26 @@ def test_ranking_accepts_every_supported_native_length_pair(left_size, right_siz
     assert ranked.scores.candle_shape == pytest.approx(1)
     assert ranked.scores.wick == pytest.approx(1)
     assert ranked.scores.volume_pattern > 0.9
+
+
+def test_chart_distance_preserves_price_scale_and_detects_a_misplaced_wick():
+    candles = _candles(24)
+    scaled = [
+        replace(
+            c, open=c.open * 19, high=c.high * 19, low=c.low * 19, close=c.close * 19
+        )
+        for c in candles
+    ]
+    assert scoring_v2.chart_price_distance(candles, scaled) == pytest.approx(
+        0, abs=1e-12
+    )
+    scaled[10] = replace(scaled[10], high=scaled[10].high * 1.2)
+    assert scoring_v2.chart_price_distance(candles, scaled) > 0.15
+
+
+def test_nearly_flat_turns_are_insensitive_to_rounding():
+    left = [0.5 + (index % 2) * 0.0001 for index in range(24)]
+    assert scoring_v2.price_shape_similarity(left, left[::-1]) > 0.999
 
 
 def test_144_point_single_candle_detail_is_not_smoothed_to_96():

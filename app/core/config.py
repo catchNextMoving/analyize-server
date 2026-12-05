@@ -66,6 +66,7 @@ class Settings:
     search_idempotency_completed_ttl_seconds: int = 3600
     search_idempotency_retry_after_seconds: int = 5
     search_retrieval_mode: str = "ann"
+    search_window_index_root: str = "artifacts/window-index"
     search_hnsw_ef_search: int = 200
     search_hnsw_max_scan_tuples: int = 20000
     search_repository_backend: str = "auto"
@@ -591,6 +592,9 @@ def get_settings() -> Settings:
         ),
         search_retrieval_mode=_env(
             "SEARCH_RETRIEVAL_MODE", Settings.search_retrieval_mode
+        ),
+        search_window_index_root=_env(
+            "SEARCH_WINDOW_INDEX_ROOT", Settings.search_window_index_root
         ),
         search_hnsw_ef_search=_int_env(
             "SEARCH_HNSW_EF_SEARCH", str(Settings.search_hnsw_ef_search)

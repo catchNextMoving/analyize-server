@@ -6,7 +6,7 @@ from app.candle_features.models import (
     SUPPORTED_WINDOW_SIZES,
 )
 from app.contracts.search import SearchResultsRequest
-from app.contracts.versions import CONTEXT_SCHEMA_VERSION
+from app.contracts.versions import price_context_schema
 from app.core.canonical import canonical_json_hash
 from app.shared.enums import DistanceMetric, SearchProfile, SearchStatus, WarningCode
 
@@ -195,13 +195,14 @@ def _checkpoint_violations(
     options = request.search_options
     violations: list[ProgressiveContractViolation] = []
 
-    if context.context_schema_version != CONTEXT_SCHEMA_VERSION:
+    expected = price_context_schema(context)
+    if context.context_schema_version != expected:
         violations.append(
             _violation(
                 "CONTEXT_SCHEMA_VERSION_MISMATCH",
                 (
                     "Unsupported context schema version: "
-                    f"expected={CONTEXT_SCHEMA_VERSION}, "
+                    f"expected={expected}, "
                     f"actual={context.context_schema_version}"
                 ),
                 http_conflict=True,

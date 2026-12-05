@@ -1,5 +1,7 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
+from math import isfinite
+from typing import Literal
 
 from app.candle_features.models import SUPPORTED_WINDOW_SIZES, WindowFeature
 from app.market_data.intervals import interval_duration
@@ -12,6 +14,36 @@ from app.shared.limits import (
     ResultLimit,
 )
 from app.shared.validation import require_aware_datetime, require_finite
+
+
+@dataclass(frozen=True)
+class RankingWeights:
+    price_shape: float = 0.3
+    candle_shape: float = 0.3
+    wick: float = 0.2
+    volume_pattern: float = 0.15
+    volatility: float = 0.05
+
+    @property
+    def volume_price_share(self) -> float:
+        if not self.volume_pattern: return 0.0  # fmt: skip # noqa: E701
+        return min(
+            1.0,
+            (self.price_shape + self.candle_shape + self.wick) / self.volume_pattern,
+        )
+
+    def __post_init__(self) -> None:
+        values = (
+            self.price_shape,
+            self.candle_shape,
+            self.wick,
+            self.volume_pattern,
+            self.volatility,
+        )
+        if any(not isfinite(value) or value < 0 for value in values):
+            raise ValueError("rerank weights must be finite and non-negative")
+        if not any(value > 0 for value in values):
+            raise ValueError("at least one rerank weight must be greater than zero")
 
 
 @dataclass(frozen=True)
@@ -44,6 +76,20 @@ class QueryWindowExclusion:
 
 
 @dataclass(frozen=True)
+class ChannelPattern:
+    """V2 retrieval values derived from the trusted input and effective weights."""
+
+    channel: Literal["wick", "volume_pattern", "chart_price", "weighted"]
+    columns: tuple[tuple[float, ...], ...]
+    weights: RankingWeights | None = None
+    quote_pattern: tuple[float, ...] | None = None
+    log_price_std: float | None = None
+    log_close_pattern: tuple[float, ...] | None = None
+    measured_image: bool = False
+    turnover_cdf: tuple[float, ...] | None = None
+
+
+@dataclass(frozen=True)
 class SearchOptions:
     search_profile: SearchProfile = SearchProfile.FIXED_WINDOW
     top_k: ResultLimit = DEFAULT_RESULT_LIMIT
@@ -63,6 +109,7 @@ class SearchOptions:
     min_max_quote_volume: float | None = None
     min_total_quote_volume: float | None = None
     min_volume_spike_ratio: float | None = None
+    channel_pattern: ChannelPattern | None = None
 
     def __post_init__(self) -> None:
         if self.query_window_exclusion is not None and not isinstance(
@@ -125,6 +172,12 @@ class SearchOptions:
 
 
 @dataclass(frozen=True)
+class CandidateNeighborhood:
+    candles: tuple[Candle, ...]
+    options: SearchOptions
+
+
+@dataclass(frozen=True)
 class CandidateSegment:
     candidate_id: str
     listing: CandidateListingRecord
@@ -143,6 +196,9 @@ class CandidateSegment:
     volume_spike_ratio: float | None = None
     volume_trend_slope: float | None = None
     persisted_feature: WindowFeature | None = None
+    neighborhood: CandidateNeighborhood | None = field(
+        default=None, repr=False, compare=False
+    )
 
     def __post_init__(self) -> None:
         require_aware_datetime(self.start_time, "start_time")
@@ -176,3 +232,10 @@ class CandidateSegment:
     @property
     def market_type(self) -> str | None:
         return self.listing.market_type
+
+
+@dataclass(frozen=True)
+class PartialHistoryCandidates:
+    """Verified windows from an incomplete scan, for ordinary candidate reranking."""
+
+    candidates: list[CandidateSegment]

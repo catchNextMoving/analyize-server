@@ -1,6 +1,5 @@
 from dataclasses import dataclass
 
-from app.application.request import query_market_type_hint
 from app.chart_interpretation.metadata.models import ExtractedChartMetadata
 from app.contracts.search import (
     AnalysisSearchRequest,
@@ -10,7 +9,7 @@ from app.contracts.search import (
     SearchContext,
     SourceChart,
 )
-from app.contracts.versions import CONTEXT_SCHEMA_VERSION
+from app.contracts.versions import price_context_schema
 from app.core.canonical import canonical_json_hash
 from app.market_data.listings import product_form_for_instrument_type
 from app.market_data.models import ResolvedMarketSymbol
@@ -83,7 +82,7 @@ class SearchCheckpointBuilder:
         )
         search_context = search_context.model_copy(
             update={
-                "context_schema_version": CONTEXT_SCHEMA_VERSION,
+                "context_schema_version": price_context_schema(search_context),
                 "effective_search_options_hash": effective_options_hash,
             }
         )
@@ -106,7 +105,7 @@ def _input_pattern_from_prepared(
         and metadata.symbol
     ):
         legacy_identity = _market_identity(
-            market_type=_query_market_type(request, market_symbol),
+            market_type=_query_market_type(market_symbol),
             exchange=metadata.exchange,
             market_symbol=market_symbol,
         )
@@ -191,13 +190,10 @@ def _source_chart(
     )
 
 
-def _query_market_type(
-    request: AnalysisSearchRequest,
-    market_symbol: ResolvedMarketSymbol | None = None,
-) -> str | None:
+def _query_market_type(market_symbol: ResolvedMarketSymbol | None) -> str | None:
     if market_symbol is None or market_symbol.asset_class != "crypto":
         return None
-    return query_market_type_hint(request) or market_symbol.market_type
+    return market_symbol.market_type
 
 
 def _search_context_from_prepared(
@@ -212,7 +208,7 @@ def _search_context_from_prepared(
         request_id=request.request_id,
         symbol=metadata.symbol,
         timeframe=metadata.interval.value if metadata.interval else None,
-        market_type=_query_market_type(request, market_symbol),
+        market_type=_query_market_type(market_symbol),
         asset_class=query_asset_class(metadata),
         instrument_type=metadata.instrument_type,
         product_form=query_product_form(metadata),
@@ -224,6 +220,12 @@ def _search_context_from_prepared(
         distance_metric=request.search_options.distance_metric,
         feature_version=prepared.feature.feature_version,
         feature_vector=[float(value) for value in prepared.feature.vector],
+        imagePriceMask=(prepared.feature.image_price_mask or None)
+        if request.search_pipeline_version == "v2"
+        else None,
+        imagePriceChannels=(prepared.feature.image_price_channels or None)
+        if request.search_pipeline_version == "v2"
+        else None,
         source_chart=_source_chart(metadata, market_symbol),
     )
 

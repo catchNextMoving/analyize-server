@@ -54,6 +54,8 @@ uv run --frozen python scripts\search_endpoint_smoke.py testImg\testImg1.jpg --r
 
 `tests/test_sparse_chart_recognition.py`는 넓고 짧은 몸통, 큰 급등 캔들, 겹친 보조선, 다크·라이트 및 다른 색상 테마, JPEG 압축·축소, 중앙 꼬리가 없는 사각형, 캔들 근거 부족, 잘린 날짜, 통합·progressive 준비 흐름을 검증한다. 선택적 비공개 fixture인 `testImg/brusdt_daily.jpg`는 보고된 BRUSDT 일봉 스크린샷을 실제 로컬 OCR과 메모리 저장소 기반 input-pattern 생성까지 검사한다. 해당 스크린샷은 Git에서 제외된 `testImg`에 두고 CI는 합성 fixture를 사용한다. 원본은 16개 캔들 배치와 12-point 검색 window로 해석하며 잘린 날짜는 미확정으로 유지한다. 로컬 준비 성공은 운영 DB 결과나 배포 E2E 성공 근거가 아니다.
 
+BRUSDT 회귀는 원본을 Lanczos로 48% 축소한 JPEG 품질 60 이미지에서도 급등과 반락을 확인한다. 원본 몸통 경계에서 직접 읽은 정규화 종가와 추출값을 비교한다. 합성 음성 사례는 밝은 배경과 어두운 배경에서 세로 격자선이 유색 사각형을 관통하는 화면이다.
+
 ## 2. OpenAI Metadata Smoke Test
 
 OpenAI metadata extraction만 단독으로 확인하려면 아래 환경값을 `.env`에 넣는다.

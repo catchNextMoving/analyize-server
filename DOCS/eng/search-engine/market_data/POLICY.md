@@ -10,6 +10,10 @@ Market and candidate reads use PostgreSQL or memory adapters. User, billing, cha
 
 `assetClass`, `instrumentType`, and `productForm` are independent axes. `equity/common_stock/cash`, `crypto/spot_pair/cash`, and `crypto/perpetual_future/derivative` are representative combinations.
 
+Historical source candles are read by the resolved exchange, market type, symbol, interval and date range. A listing can still supply its stored candles after trading has stopped.
+
+When the source names a venue, exact-symbol and base-asset catalog lookups use that venue before applying row limits. If its candles are unavailable, the source can fall back to the supplied image. TradingView identifies a chart platform and supplies no venue constraint.
+
 ## Listing ID
 
 Each result is identified by `candidateListing`. Search and ranking preserve this object from the matched candidate; they never copy identity fields from `sourceChart` and never invent a Binance default in response assembly. `chartTarget.listingId` must equal `candidateListing.listingId`.

@@ -32,6 +32,9 @@ class ImageShapeExtractionResult:
     points: list[CandleFeaturePoint]
     quality: ImageExtractionQuality
     warnings: list[WarningMessage]
+    native_close_levels: tuple[float, ...] = ()
+    image_price_channels: tuple[tuple[float, ...], ...] = ()
+    image_price_mask: tuple[bool, ...] = ()
 
     @property
     def is_usable(self) -> bool:

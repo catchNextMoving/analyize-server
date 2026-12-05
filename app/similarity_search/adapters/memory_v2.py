@@ -27,7 +27,9 @@ class InMemoryV2CandidateSearchRepository:
     ) -> list[CandidateSegment]:
         lanes = []
         intervals = options.candidate_intervals or (interval,)
-        for size, target_intervals in retrieval_targets(query_feature, intervals):
+        for size, target_intervals in retrieval_targets(
+            query_feature, intervals, options
+        ):
             query = resampled_query(query_feature, size)
             price_lane = []
             structure_lane = []

@@ -15,6 +15,9 @@ class ResolvedQuerySource:
     missing_tail_intervals: int
     image_quality_score: float
     warnings: list[WarningMessage]
+    native_close_levels: tuple[float, ...] = ()
+    image_price_channels: tuple[tuple[float, ...], ...] = ()
+    image_price_mask: tuple[bool, ...] = ()
 
 
 @dataclass(frozen=True)

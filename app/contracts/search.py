@@ -7,6 +7,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    StrictBool,
     StringConstraints,
     field_validator,
     model_validator,
@@ -17,6 +18,7 @@ from app.candle_features.models import (
     PER_CANDLE_FEATURE_COUNT,
     SUPPORTED_WINDOW_SIZES,
 )
+from app.candle_features.observed_slots import supported_observations
 from app.shared.enums import (
     AccountTier,
     AssetScope,
@@ -332,7 +334,23 @@ class SourceChart(ContractModel):
     )
 
 
+ImagePriceTrace = Annotated[
+    tuple[Annotated[float, Field(ge=0, le=1)], ...],
+    Field(min_length=12, max_length=512),
+]
+
+
 class SearchContext(ContractModel):
+    image_price_mask: (
+        Annotated[tuple[StrictBool, ...], Field(min_length=16, max_length=512)] | None
+    ) = Field(
+        default=None, alias="imagePriceMask", exclude_if=lambda value: value is None
+    )
+    image_price_channels: (
+        tuple[ImagePriceTrace, ImagePriceTrace, ImagePriceTrace, ImagePriceTrace] | None
+    ) = Field(
+        default=None, alias="imagePriceChannels", exclude_if=lambda value: value is None
+    )
     search_pipeline_version: SearchPipelineVersion = Field(
         default="v1",
         serialization_alias="searchPipelineVersion",
@@ -403,6 +421,23 @@ class SearchContext(ContractModel):
 
     @model_validator(mode="after")
     def validate_feature_contract(self) -> SearchContext:
+        prices = self.image_price_channels
+        mask = self.image_price_mask
+        if mask is not None and (
+            prices is None or not supported_observations(mask) or sum(mask) != len(prices[0])
+        ): raise ValueError("invalid observed image slots")  # fmt: skip # noqa: E701
+        if prices is not None:
+            if (
+                self.query_source != QuerySourceType.IMAGE_EXTRACTED
+                or self.search_pipeline_version != "v2"
+                or any(len(column) != len(prices[0]) for column in prices)
+            ):
+                raise ValueError("invalid measured image price dimensions or source")
+            if any(
+                not (low <= min(opening, closing) <= max(opening, closing) <= high)
+                for opening, high, low, closing in zip(*prices, strict=True)
+            ):
+                raise ValueError("invalid measured image candle")
         if self.window_size not in SUPPORTED_WINDOW_SIZES:
             raise ValueError(f"window_size must be one of {SUPPORTED_WINDOW_SIZES}")
         expected_dimension = self.window_size * PER_CANDLE_FEATURE_COUNT

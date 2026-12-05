@@ -3,6 +3,9 @@ from collections.abc import Callable
 from time import perf_counter
 
 from app.candle_features.encoding import choose_window_size
+from app.candle_features.models import SUPPORTED_WINDOW_SIZES
+from app.candle_features.observed_slots import supported_observations
+from app.chart_interpretation.image.candle_sequence import read_sparse_candles
 from app.chart_interpretation.image.image_candle_count import estimate_candle_count
 from app.chart_interpretation.image.periodic_candle_count import (
     estimate_periodic_candle_count,
@@ -11,7 +14,13 @@ from app.chart_interpretation.image.preprocessing import (
     ImageCandlePreprocessing,
     estimate_visible_candle_x_range,
 )
-from app.chart_interpretation.metadata.models import ExtractedChartMetadata
+from app.chart_interpretation.image.regular_candles import (
+    visible_monochrome_candle_lower_bound,
+)
+from app.chart_interpretation.metadata.models import (
+    ALIGNED_CANDLE_DATE_RANGE_REASON,
+    ExtractedChartMetadata,
+)
 from app.chart_interpretation.shape.candle_count import (
     resolve_candle_count_estimate,
     temporal_candle_count_estimate_from_metadata,
@@ -124,12 +133,34 @@ class ImageShapeExtractor:
             periodic_count,
             temporal_count,
         )
+        use_measured_count = (
+            target_window_size is None
+            and metadata.date_range_is_inferred
+            and metadata.candle_count_hint is None
+            and metadata.date_range_inference_reason != ALIGNED_CANDLE_DATE_RANGE_REASON
+            and _confirms_conflicting_pixel_count(
+                preprocessing, pixel_count, temporal_count
+            )
+        )
+        if use_measured_count:
+            candle_count = pixel_count
         selected_window_size = _target_window_size(
             target_window_size,
             candle_count,
         )
         if selected_window_size is None:
             return _failed_shape_extraction(IMAGE_FEATURE_EXTRACTION_FAILED_MESSAGE)
+        if selected_window_size > max(SUPPORTED_WINDOW_SIZES):
+            # A long DB prefix can establish a native interval count. Retain it only
+            # when the candle lattice independently accounts for the same slots.
+            sequence = preprocessing.candle_sequence()
+            if (
+                sequence is None
+                or sequence.count != selected_window_size
+                or sum(c is not None for c in sequence.candles)
+                < 0.92 * selected_window_size
+            ):
+                selected_window_size = max(SUPPORTED_WINDOW_SIZES)
         extraction = _extract_with_fallbacks(
             cv2,
             np,
@@ -152,11 +183,104 @@ class ImageShapeExtractor:
                 )
             ]
         )
+        if use_measured_count:
+            warnings.append(
+                WarningMessage(
+                    code=WarningCode.LOW_METADATA_CONFIDENCE,
+                    message="The inferred date range and interval disagree with the visible candle count. The image pattern uses the measured candles.",
+                )
+            )
+        # Preserve the observed price axis when a peak falls between embedding samples.
+        # Only a complete measured lattice can supply unsampled closing prices.
+        native_closes = ()
+        image_prices, observed_mask = (), ()
+        if target_window_size is None:
+            sequence = preprocessing.candle_sequence()
+            if (
+                sequence is not None
+                and sequence.count == candle_count
+                and sequence.pitch >= 3
+            ):
+                candles = sequence.candles
+                if candle_count != selected_window_size and all(c is not None for c in candles): native_closes = tuple(-c.close for c in candles)  # fmt: skip # noqa: E701
+                if quality.is_usable: image_prices, observed_mask = _observed_prices(candles, sequence.recovered_from_gaps)  # fmt: skip # noqa: E701
+        if (
+            target_window_size is None
+            and quality.is_usable
+            and not image_prices
+            and metadata.candle_count_hint is None
+            and (not temporal_count or metadata.date_range_is_inferred)
+            and candle_count
+            and visible_monochrome_candle_lower_bound(cv2, np, image)
+            > 1.5 * candle_count
+        ):
+            return _failed_shape_extraction(
+                "The visible candle sequence is longer than the image estimate. Include the full price panel or specify the candle range."
+            )
         return ImageShapeExtractionResult(
             points=extraction.points,
             quality=quality,
             warnings=warnings,
+            native_close_levels=native_closes,
+            image_price_channels=image_prices,
+            image_price_mask=observed_mask,
         )
+
+
+def _observed_prices(candles, recovered_from_gaps=False):
+    if not 12 <= len(candles) <= 512: return (), ()  # fmt: skip # noqa: E701
+    indices = [i for i, candle in enumerate(candles) if candle is not None]
+    if not indices: return (), ()  # fmt: skip # noqa: E701
+    mask = tuple(c is not None for c in candles[indices[0] : indices[-1] + 1])
+    # Complete captures keep their native turning-point scorer. A capture
+    # with holes, including one completed with compressed doji evidence, uses
+    # the directly supported time slots.
+    observed = (
+        (len(indices) < len(candles) or recovered_from_gaps)
+        and len(indices) >= max(16, 0.85 * len(candles))
+        and indices[0] <= 3
+        and len(candles) - 1 - indices[-1] <= 3
+        and supported_observations(mask)
+    )
+    if not observed and len(indices) != len(candles): return (), ()  # fmt: skip # noqa: E701
+    seen = [candles[i] for i in indices]
+    floor = max(c.low for c in seen)
+    span = floor - min(c.high for c in seen)
+    if span < 32: return (), ()  # fmt: skip # noqa: E701
+    coords = ((c.open, c.high, c.low, c.close) for c in seen)
+    channels = tuple(
+        tuple((floor - y) / span for y in column)
+        for column in zip(*coords, strict=True)
+    )
+    return channels, mask if observed else ()
+
+
+def _confirms_conflicting_pixel_count(
+    preprocessing, pixel_count: int | None, temporal_count: int | None
+) -> bool:
+    if (
+        not pixel_count
+        or not temporal_count
+        or 0.5 <= temporal_count / pixel_count <= 2
+    ):
+        return False
+    sequence = preprocessing.candle_sequence()
+    if (
+        sequence is None
+        or sequence.count != pixel_count
+        or not 12 <= pixel_count <= 512
+        or sequence.pitch < 3
+    ):
+        return False
+    if (
+        pixel_count - 1
+    ) * sequence.pitch < 0.60 * preprocessing.region_detection().region.width:
+        return False
+    candles = [c for c in sequence.candles if c is not None]
+    return (
+        len(candles) == pixel_count
+        and max(c.low for c in candles) - min(c.high for c in candles) >= 32
+    )
 
 
 def _target_window_size(
@@ -178,13 +302,13 @@ def _extract_with_fallbacks(
     *,
     preprocessing: ImageCandlePreprocessing | None = None,
 ) -> ShapePointExtraction:
-    if (
-        preprocessing is not None
-        and (sequence := preprocessing.candle_sequence()) is not None
-    ):
-        return extract_sequence_points(
-            sequence, preprocessing.region_detection(), target_window_size
-        )
+    if preprocessing is not None:
+        region = preprocessing.region_detection()
+        sequence = preprocessing.candle_sequence()
+        if sequence is None and (sparse := preprocessing.sparse_sequence()) is not None:
+            y0, y1, x0, x1 = region.region.as_tuple()
+            sequence = read_sparse_candles(cv2, np, image[y0:y1, x0:x1], sparse)
+        if sequence is not None: return extract_sequence_points(sequence, region, target_window_size)  # fmt: skip # noqa: E701
     extraction = extract_binned_candle_points(
         cv2,
         np,

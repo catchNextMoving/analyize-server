@@ -1,33 +1,10 @@
 from dataclasses import dataclass
-from math import isfinite
 from typing import Protocol
 
 from app.candle_features.models import WindowFeature
 from app.market_data.models import Candle
 from app.shared.enums import QuerySourceType
-from app.similarity_search.models import CandidateSegment
-
-
-@dataclass(frozen=True)
-class RankingWeights:
-    price_shape: float = 0.3
-    candle_shape: float = 0.3
-    wick: float = 0.2
-    volume_pattern: float = 0.15
-    volatility: float = 0.05
-
-    def __post_init__(self) -> None:
-        values = (
-            self.price_shape,
-            self.candle_shape,
-            self.wick,
-            self.volume_pattern,
-            self.volatility,
-        )
-        if any(not isfinite(value) or value < 0 for value in values):
-            raise ValueError("rerank weights must be finite and non-negative")
-        if not any(value > 0 for value in values):
-            raise ValueError("at least one rerank weight must be greater than zero")
+from app.similarity_search.models import CandidateSegment, RankingWeights
 
 
 @dataclass(frozen=True)

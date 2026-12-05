@@ -1,5 +1,8 @@
 from datetime import datetime, timedelta, timezone
 
+import pytest
+from image_support import CANDLE_PNG
+
 from app.candle_features.models import CandleFeaturePoint
 from app.chart_interpretation.metadata.models import ExtractedChartMetadata
 from app.chart_interpretation.shape.chart_shape import (
@@ -11,7 +14,7 @@ from app.contracts.search import DateRange
 from app.market_data.adapters.memory_candles import build_fixture_candles
 from app.market_data.models import ResolvedMarketSymbol
 from app.market_data.ports import MarketDataRepository
-from app.query_preparation.models import PreparationFailure
+from app.query_preparation.models import PreparationFailure, ResolvedQuerySource
 from app.query_preparation.source import QuerySourceResolver
 from app.shared.enums import CandleInterval
 
@@ -41,6 +44,61 @@ def _resolver(
         db_min_coverage_ratio=0.7,
         db_start_tolerance_intervals=2,
     )
+
+
+@pytest.mark.parametrize(
+    "image", [None, CANDLE_PNG], ids=["missing-image", "usable-image"]
+)
+def test_interior_db_gap_uses_image_evidence(image):
+    start = datetime(2025, 1, 1, tzinfo=timezone.utc)
+    interval = CandleInterval.ONE_HOUR
+    candles = build_fixture_candles(
+        symbol="BTCUSDT",
+        interval=interval,
+        start_time=start,
+        step=timedelta(hours=1),
+        count=24,
+    )
+
+    class InterruptedHistory:
+        def get_candles(self, **_kwargs): return candles[:9]+candles[10:]  # fmt: skip
+
+    market = ResolvedMarketSymbol(
+        requested_symbol="BTCUSDT",
+        symbol="BTCUSDT",
+        asset_class="crypto",
+        market_type="SPOT",
+        exchange="BINANCE",
+        base_asset="BTC",
+        quote_asset="USDT",
+        instrument_type="spot",
+        data_provider="binance",
+        listing_id=None,
+    )
+    result = _resolver(
+        market_data=InterruptedHistory(), image_shape_extractor=ImageShapeExtractor()
+    ).resolve(
+        metadata=ExtractedChartMetadata(
+            "BTCUSDT",
+            interval,
+            DateRange(start_time=start, end_time=start + timedelta(hours=24)),
+            [],
+        ),
+        market_symbol=market,
+        image_bytes=image,
+    )
+    assert "db_ohlcv_partial_coverage" in [w.code for w in result.warnings]
+    if image:
+        assert (
+            isinstance(result, ResolvedQuerySource)
+            and result.source == "image_extracted"
+        )
+        assert result.image_points
+    else:
+        assert isinstance(result, PreparationFailure)
+        assert result.status == "needs_clarification" and result.missing_fields == (
+            "image",
+        )
 
 
 def test_resolve_requests_image_reattachment_when_count_is_unknown() -> None:

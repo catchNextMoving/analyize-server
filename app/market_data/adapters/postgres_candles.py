@@ -34,7 +34,6 @@ class PostgresMarketDataRepository:
                     select id
                     from market_symbol
                     where upper(symbol) = upper(%s)
-                      and status in ('TRADING', 'UNKNOWN')
                       and upper(coalesce(to_jsonb(market_symbol) ->> 'market_type', '')) = upper(%s)
                       and upper(coalesce(
                             to_jsonb(market_symbol) ->> 'exchange',
@@ -61,6 +60,7 @@ class PostgresMarketDataRepository:
                 where c.interval_code = %s
                   and c.open_time >= %s
                   and c.open_time < %s
+                  and c.close_time > c.open_time
                 order by c.open_time
                 limit %s
                 """,

@@ -74,6 +74,7 @@ def create_analysis_service(
             v2_candidate_search=PostgresV2CandidateSearchRepository(
                 connection_factory,
                 retrieval_mode=resolved_settings.search_retrieval_mode,
+                window_index_root=resolved_settings.search_window_index_root,
                 hnsw_ef_search=resolved_settings.search_hnsw_ef_search,
                 hnsw_max_scan_tuples=resolved_settings.search_hnsw_max_scan_tuples,
             ),
@@ -192,6 +193,15 @@ def build_analysis_service(
             ),
             RankingService(V2RankingStrategy()),
             result_selector=select_diverse_results,
+            search_for_ranking=v2_candidate_search.search_for_ranking
+            if isinstance(v2_candidate_search, PostgresV2CandidateSearchRepository)
+            else None,
+            history_search=v2_candidate_search.search_price_history
+            if isinstance(v2_candidate_search, PostgresV2CandidateSearchRepository)
+            else None,
+            counterpart_search=v2_candidate_search.counterpart_windows
+            if isinstance(v2_candidate_search, PostgresV2CandidateSearchRepository)
+            else None,
         ),
     )
     search_execution = SearchExecutionService(

@@ -4,6 +4,10 @@ from pathlib import Path
 from statistics import mean
 from time import perf_counter
 
+from app.chart_interpretation.image.candle_sequence import (
+    detect_candle_sequence,
+    time_axis_candle_centers,
+)
 from app.chart_interpretation.image.image_candle_count import estimate_candle_count
 from app.chart_interpretation.image.preprocessing import (
     ImageCandlePreprocessing,
@@ -21,7 +25,10 @@ from app.chart_interpretation.metadata.chart_metadata_types import (
     OcrTextCandidate,
     ParsedTimeTick,
 )
-from app.chart_interpretation.metadata.models import ExtractedChartMetadata
+from app.chart_interpretation.metadata.models import (
+    ALIGNED_CANDLE_DATE_RANGE_REASON,
+    ExtractedChartMetadata,
+)
 from app.chart_interpretation.metadata.ocr_runtime import (
     OcrRunner,
     OcrRuntimeError,
@@ -29,6 +36,7 @@ from app.chart_interpretation.metadata.ocr_runtime import (
 )
 from app.contracts.search import AnalysisSearchRequest, DateRange, WarningMessage
 from app.core.deadline import current_request_id
+from app.market_data.policy import normalize_exchange
 from app.shared.enums import CandleInterval, ProductForm, WarningCode
 
 logger = logging.getLogger(__name__)
@@ -50,6 +58,8 @@ class LocalMetadataExtraction:
     product_form: ProductForm | None = None
     debug_images: tuple[str, ...] = ()
     warnings: tuple[WarningMessage, ...] = ()
+    date_range_reason: str = "local OCR x-axis tick interpolation"
+    exchange: str | None = None
 
 
 class LocalChartMetadataExtractor(ChartMetadataExtractor):
@@ -109,6 +119,23 @@ class LocalChartMetadataExtractor(ChartMetadataExtractor):
         )
 
         symbol = fallback.symbol or (local.symbol if symbol_is_usable else None)
+        same_symbol = symbol_is_usable and (
+            not fallback.symbol or fallback.symbol.upper() == local.symbol
+        )
+        exchange = fallback.exchange
+        if (
+            same_symbol
+            and local.exchange
+            and fallback.asset_class in (None, "unknown", "crypto")
+            and not normalize_exchange(exchange)
+        ):
+            exchange = local.exchange
+        use_local_instrument = (
+            same_symbol
+            and fallback.asset_class in (None, "unknown", local.asset_class)
+            and fallback.instrument_type in (None, "unknown", local.instrument_type)
+            and fallback.product_form in (None, ProductForm.UNKNOWN, local.product_form)
+        )
         interval = fallback.interval or (local.interval if interval_is_usable else None)
         date_range = fallback.date_range or (
             local.date_range if date_range_is_usable else None
@@ -128,13 +155,13 @@ class LocalChartMetadataExtractor(ChartMetadataExtractor):
             date_range=date_range,
             warnings=warnings,
             instrument_name=fallback.instrument_name,
-            asset_class=fallback.asset_class
-            or (local.asset_class if symbol_is_usable else None),
-            instrument_type=fallback.instrument_type
-            or (local.instrument_type if symbol_is_usable else None),
-            product_form=fallback.product_form
-            or (local.product_form if symbol_is_usable else None),
-            exchange=fallback.exchange,
+            asset_class=(local.asset_class if use_local_instrument else None)
+            or fallback.asset_class,
+            instrument_type=(local.instrument_type if use_local_instrument else None)
+            or fallback.instrument_type,
+            product_form=(local.product_form if use_local_instrument else None)
+            or fallback.product_form,
+            exchange=exchange,
             chart_type=fallback.chart_type,
             confidence=local.confidence,
             uncertain_fields=uncertain_fields,
@@ -150,7 +177,7 @@ class LocalChartMetadataExtractor(ChartMetadataExtractor):
                 and fallback.date_range is None
             ),
             date_range_inference_reason=(
-                "local OCR x-axis tick interpolation"
+                local.date_range_reason
                 if (
                     date_range_is_usable
                     and local.date_range is not None
@@ -261,11 +288,13 @@ def _extract_local_chart_metadata(
     candle_count_hint = chart_ocr_candidates.candle_count_badge_hint(
         ocr_candidates, image
     )
-    asset_class, instrument_type, product_form = (
-        chart_ocr_candidates.classify_instrument(ocr_candidates)
-    )
     symbol_candidates = chart_ocr_candidates.symbol_candidates(
-        ocr_candidates, image.shape[0]
+        ocr_candidates, image.shape[0], image.shape[1]
+    )
+    asset_class, instrument_type, product_form = (
+        chart_ocr_candidates.classify_instrument(
+            ocr_candidates, symbol_candidates[0] if symbol_candidates else None
+        )
     )
     interval_candidates = chart_ocr_candidates.interval_candidates(
         ocr_candidates, image.shape[0], image
@@ -288,7 +317,7 @@ def _extract_local_chart_metadata(
         interval_candidates[0].confidence if interval_candidates else None
     )
     time_ticks = chart_time_axis.visible_time_ticks(
-        ocr_candidates, image.shape[0], default_timezone
+        ocr_candidates, image.shape[0], default_timezone, image_width=image.shape[1]
     )
     preprocessing = ImageCandlePreprocessing(cv2, np, image)
     candle_x_range = estimate_visible_candle_x_range(
@@ -304,6 +333,44 @@ def _extract_local_chart_metadata(
         interval,
         last_candle_x=last_candle_x,
     )
+    date_range_reason = "local OCR x-axis tick interpolation"
+    if (
+        interval is not None
+        and symbol is not None
+        and asset_class != "equity"
+        and time_ticks
+    ):
+        sequence = preprocessing.candle_sequence()
+        region = preprocessing.region_detection().region
+        if sequence is None and candle_x_range is None and len(time_ticks) >= 2:
+            sequence = detect_candle_sequence(
+                cv2,
+                np,
+                image[region.y_start : region.y_end, region.x_start : region.x_end],
+                None,
+            )
+        if sequence is not None:
+            first, last = time_axis_candle_centers(
+                cv2, np, image[region.y_start : region.y_end], sequence, region.x_start
+            )
+            clipped = None
+            if len(time_ticks) == 1:
+                clipped = chart_time_axis.clipped_time_tick(
+                    ocr_candidates,
+                    time_ticks[0],
+                    interval,
+                    first,
+                    last,
+                    sequence.pitch,
+                    image.shape[1],
+                )
+            grid_range = chart_time_axis.candle_grid_date_range(
+                time_ticks, interval, first, last, sequence.pitch, clipped
+            )
+            if grid_range is not None:
+                date_range = grid_range
+                if clipped is not None: time_ticks = [clipped, *time_ticks]  # fmt: skip # noqa: E701
+                date_range_reason = ALIGNED_CANDLE_DATE_RANGE_REASON
     if interval is None and date_range is not None and symbol is not None:
         candle_count_estimate = estimate_candle_count(
             cv2,
@@ -342,9 +409,15 @@ def _extract_local_chart_metadata(
         interval_confidence=interval_confidence,
         candle_count_hint=candle_count_hint,
         asset_class=asset_class,
+        exchange=chart_ocr_candidates.qualified_title_exchange(
+            ocr_candidates, symbol_candidates, image.shape
+        )
+        if asset_class != "equity"
+        else None,
         instrument_type=instrument_type,
         product_form=product_form,
         debug_images=tuple(debug_images),
+        date_range_reason=date_range_reason,
     )
 
 

@@ -9,6 +9,8 @@ from enum import StrEnum
 
 from app.chart_interpretation.image.candle_masks import detect_candle_color_masks
 from app.chart_interpretation.image.chart_region import detect_chart_region
+from app.chart_interpretation.image.line_only_panel import line_only_panel
+from app.chart_interpretation.image.regular_candles import detect_regular_candles
 from app.chart_interpretation.image.sparse_candles import detect_sparse_candle_sequence
 from app.core.deadline import current_request_id
 from app.core.monitoring import observed_stage
@@ -62,25 +64,82 @@ class LocalChartImageValidator:
             image = cv2.resize(
                 image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA
             )
+        if line_only_panel(cv2, np, image): return ChartImageKind.REPLACEMENT_REQUIRED  # fmt: skip # noqa: E701
+        full_image = image
         region = detect_chart_region(cv2, np, image, 48)
         y0, y1, x0, x1 = region.region.as_tuple()
         image = image[y0:y1, x0:x1]
         hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
-        masks = detect_candle_color_masks(cv2, np, hsv, 48).masks
-        if not region.is_fallback and _dense_candle_evidence(cv2, np, masks):
-            return ChartImageKind.CANDLESTICK
+        # JPEG halos around wide bars can imitate narrow, regularly spaced wicks
+        # in a hue mask. Measure color strength across the whole panel so a
+        # mask consisting only of these halos cannot set its own threshold.
+        _, color_core = cv2.threshold(
+            np.ptp(image, axis=2), 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU
+        )
+        colors = detect_candle_color_masks(cv2, np, hsv, 48).masks
+        cores = [cv2.bitwise_and(mask, color_core) for mask in colors]
         gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-        masks = [*masks, cv2.inRange(gray, 0, 100), cv2.inRange(gray, 155, 255)]
-        candidates = []
-        for mask in masks:
-            density = cv2.countNonZero(mask) / mask.size
-            if 0.0001 < density < 0.40:
-                candidates.extend(_wicked_bodies(cv2, np, mask))
-        if _has_candle_sequence(np, candidates, image.shape[1]):
-            return ChartImageKind.CANDLESTICK
+        mono_bodies = _mask_bodies(
+            cv2, np, (cv2.inRange(gray, 0, 100), cv2.inRange(gray, 155, 255))
+        )
+
+        def has_candles(masks):
+            if not region.is_fallback and _dense_candle_evidence(cv2, np, masks): return True  # fmt: skip # noqa: E701
+            return _has_candle_sequence(
+                np, mono_bodies + _mask_bodies(cv2, np, masks), image.shape[1]
+            )
+
+        if has_candles(cores): return ChartImageKind.CANDLESTICK  # fmt: skip # noqa: E701
         if detect_sparse_candle_sequence(cv2, np, image) is not None:
             return ChartImageKind.CANDLESTICK
+        if detect_regular_candles(cv2, np, full_image) is not None: return ChartImageKind.CANDLESTICK  # fmt: skip # noqa: E701
+
+        # Compression can erase wick color or create halos along a line plot.
+        # A broad-mask wick still needs a body in the original color core.
+        if not _solid_bar_panel(cv2, np, color_core):
+            if not region.is_fallback and _dense_candle_evidence(cv2, np, colors): return ChartImageKind.CANDLESTICK  # fmt: skip # noqa: E701
+            colored = [
+                body
+                for body in _mask_bodies(cv2, np, colors)
+                if _center_has_color(color_core, *body)
+            ]
+            if _has_candle_sequence(np, mono_bodies + colored, image.shape[1]): return ChartImageKind.CANDLESTICK  # fmt: skip # noqa: E701
         return ChartImageKind.REPLACEMENT_REQUIRED
+
+
+def _center_has_color(core, x: float, y: float, width: float) -> bool:
+    center, row, radius = int(x), int(y), max(1, int(width * 0.35))
+    patch = core[
+        max(0, row - 1) : row + 2, max(0, center - radius) : center + radius + 1
+    ]
+    return bool(patch.size and (patch > 0).mean() >= 0.6)
+
+
+def _mask_bodies(cv2, np, masks):
+    candidates = []
+    for mask in masks:
+        if 0.0001 < cv2.countNonZero(mask) / mask.size < 0.40: candidates.extend(_wicked_bodies(cv2, np, mask))  # fmt: skip # noqa: E701
+    return candidates
+
+
+def _solid_bar_panel(cv2, np, core):
+    _, _, stats, _ = cv2.connectedComponentsWithStats(core, connectivity=8)
+    x, _, width, height, area = stats[1:].T
+    bodies = (
+        (width >= 5)
+        & (width <= core.shape[1] // 16)
+        & (height >= 4)
+        & (width <= 2 * height)
+    )
+    if np.count_nonzero(bodies) < 8: return False  # fmt: skip # noqa: E701
+    fills = area[bodies] / (width[bodies] * height[bodies])
+    solid = fills >= 0.85
+    # A handful of genuine wicks among otherwise solid rectangles still
+    # cannot establish the eight-body sequence required for broad candles.
+    predominantly_solid = np.mean(solid) >= 0.85 or (
+        np.mean(solid) >= 0.70 and np.count_nonzero(~solid) < 8
+    )
+    return np.ptp(x[bodies]) >= 0.4 * core.shape[1] and predominantly_solid
 
 
 def _wicked_bodies(cv2, np, mask) -> list[tuple[float, float, float]]:
@@ -177,6 +236,13 @@ def _dense_candle_evidence(cv2, np, masks) -> bool:
     if len(groups) < 2 or any(len(group) < 6 for group in groups):
         return False
     points = np.asarray([point for group in groups for point in group])
+    # Horizontal rules split a vertical grid line into pieces that share a
+    # column and repeatedly end at the same two rows.
+    _, bottom_counts = np.unique(points[:, 1], return_counts=True)
+    if (
+        len(np.unique(points[:, 0])) <= 0.65 * len(points)
+        and np.sort(bottom_counts)[-2:].sum() >= 0.65 * len(points)
+    ): return False  # fmt: skip # noqa: E701
     height, width = masks[0].shape
     return bool(
         len(points) >= 24

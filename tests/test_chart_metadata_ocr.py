@@ -26,12 +26,15 @@ from app.chart_interpretation.metadata.chart_ocr_candidates import (
     candle_count_badge_hint,
     classify_instrument,
     interval_candidates,
+    qualified_title_exchange,
     symbol_candidates,
 )
 from app.chart_interpretation.metadata.chart_ocr_candidates import (
     parse_interval as parse_ocr_interval,
 )
 from app.chart_interpretation.metadata.chart_time_axis import (
+    candle_grid_date_range,
+    clipped_time_tick,
     infer_interval_from_date_range_and_candle_count,
     infer_visible_date_range,
     looks_like_time_tick,
@@ -67,6 +70,78 @@ def local_chart_regression_results():
         name: extract_local_chart_metadata(path.read_bytes())
         for name, path in paths.items()
     }
+
+
+@pytest.mark.parametrize(
+    ("label", "symbol"),
+    [
+        ("1000LUNCUSDT", "1000LUNCUSDT"),
+        ("LUNA2 USDT", "LUNA2USDT"),
+        ("1INCHUSDT Perp", "1INCHUSDT"),
+        ("wusdt", "WUSDT"),
+        ("250 USDT", None),
+        ("250USDT", None),
+        ("2e5USDT", None),
+        ("PRICE 250 USDT", None),
+        ("15M USDT", None),
+    ],
+)
+def test_ocr_accepts_explicit_trading_pairs_without_reinterpreting_quantities(
+    label, symbol
+):
+    rows = symbol_candidates([_candidate(label, 0.98, 20, 10, 130, 32)], 640)
+    assert [row.text for row in rows] == ([symbol] if symbol else [])
+
+
+@pytest.mark.parametrize(
+    "label,expected",
+    [
+        ("BYBIT:1INCH/USDT", ("1INCHUSDT", "BYBIT")),
+        ("OKX: 1000LUNC-USDT", ("1000LUNCUSDT", "OKX")),
+        ("BINANCE：W / USDT", ("WUSDT", "BINANCE")),
+        ("w-usdt", ("WUSDT", None)),
+        ("KRAKEN:WUSDT", ("WUSDT", "KRAKEN")),
+        ("KRAKEN:W/USDT", ("WUSDT", "KRAKEN")),
+        ("25 / USDT", None),
+        ("2E5-USDT", None),
+        ("15m / USDT", None),
+        ("VOLUME/USDT", None),
+        ("PnL / USDT", None),
+        ("15%/USDT", None),
+        ("Index W / USDT - BTCUSDT", None),
+        ("Watchlist BTC/USDT", None),
+        (":BTC/USDT", None),
+        ("BTC/USDT + ETH/USDT", None),
+    ],
+)
+def test_complete_pair_title_preserves_the_venue_and_rejects_non_pair_labels(
+    label, expected
+):
+    boxes = [_candidate(label, 0.97, 18, 12, 260, 52)]
+    symbols = symbol_candidates(boxes, 720, 900)
+    observed = (
+        (symbols[0].text, qualified_title_exchange(boxes, symbols, (720, 900)))
+        if symbols
+        else None
+    )
+    assert observed == expected
+
+
+@pytest.mark.parametrize("label", ["BYBIT:BTCUSDT", "BTC/USDT"])
+def test_qualified_and_separated_sidebar_pairs_do_not_identify_the_chart(label):
+    boxes = [_candidate(label, 0.99, 610, 20, 800, 52)]
+    assert symbol_candidates(boxes, 720, 900) == []
+
+
+@pytest.mark.parametrize("caption", ["Compare:", "Watchlist", "관심종목", "BYBIT:"])
+def test_separate_title_prefix_prevents_binding_an_unrelated_pair(caption):
+    pair = _candidate("BAT / USDT", 0.96, 158, 8, 307, 37)
+    prefix = _candidate(caption, 0.99, 12, 10, 130, 39)
+    other_row = _candidate(caption, 0.99, 12, 70, 130, 99)
+    assert symbol_candidates([pair, prefix], 456, 900) == []
+    assert [r.text for r in symbol_candidates([other_row, pair], 456, 900)] == [
+        "BATUSDT"
+    ]
 
 
 def test_candle_count_badge_hint_reads_chart_top_right_counter() -> None:
@@ -282,6 +357,31 @@ def test_visible_date_range_rejects_last_candle_left_of_rightmost_time_tick() ->
     assert date_range.end_time > datetime(2026, 6, 24, 17, tzinfo=timezone)
 
 
+@pytest.mark.parametrize("offset", [-2.0, 0.0, 2.0])
+def test_printed_dates_align_with_observed_candle_slots(offset):
+    zone = ZoneInfo("Asia/Seoul")
+    ticks = [
+        _parsed_tick(
+            "2026-06-17 21:00", datetime(2026, 6, 17, 21, tzinfo=zone), 104.0 + offset
+        ),
+        _parsed_tick(
+            "2026-06-18 05:00", datetime(2026, 6, 18, 5, tzinfo=zone), 124.0 - offset
+        ),
+    ]
+    result = candle_grid_date_range(ticks, CandleInterval.FOUR_HOURS, 4.0, 144.0, 10.0)
+    assert result == DateRange(
+        start_time=datetime(2026, 6, 16, 5, tzinfo=zone),
+        end_time=datetime(2026, 6, 18, 17, tzinfo=zone),
+    )
+    assert (
+        candle_grid_date_range(ticks, CandleInterval.ONE_HOUR, 4.0, 144.0, 10.0) is None
+    )
+    assert (
+        candle_grid_date_range(ticks[:1], CandleInterval.FOUR_HOURS, 4.0, 144.0, 10.0)
+        is None
+    )
+
+
 def test_interval_candidates_prefer_visually_selected_text() -> None:
     np = pytest.importorskip("numpy")
     image = np.zeros((200, 500, 3), dtype=np.uint8)
@@ -342,6 +442,58 @@ def test_interval_candidates_ignore_price_label_outside_timeframe_bar() -> None:
 )
 def test_volume_axis_labels_are_not_time_ticks(text: str) -> None:
     assert looks_like_time_tick(text) is False
+
+
+def test_clipped_labels_cannot_anchor_a_timed_axis():
+    candidates = [
+        _candidate("6-03 09:00", 0.96, 0, 1710, 75, 1733),
+        _candidate("2026-05-25 09:00", 0.97, 293, 1710, 543, 1733),
+        _candidate("2026-06-1", 0.99, 662, 1710, 809, 1733),
+    ]
+    ticks = visible_time_ticks(candidates, 2340, "Asia/Seoul", image_width=810)
+    assert [tick.raw_text for tick in ticks] == ["2026-05-25 09:00"]
+    assert infer_visible_date_range(ticks, 810, CandleInterval.ONE_DAY) is None
+    # A date-only axis still accepts a complete label at the frame edge.
+    assert (
+        len(visible_time_ticks(candidates[2:], 2340, "Asia/Seoul", image_width=810))
+        == 1
+    )
+
+
+@pytest.mark.parametrize(
+    ("fragment", "right", "y", "accept"),
+    [
+        ("-05-03 09:00", 175, 1710, True),
+        ("-05-04 09:00", 175, 1710, False),
+        ("-05-03 08:00", 175, 1710, False),
+        ("-05-03", 175, 1710, False),
+        ("09:00", 175, 1710, False),
+        ("-05-03 09:00", 181, 1710, True),
+        ("-05-03 09:00", 183, 1710, False),
+        ("-05-03 09:00", 175, 1680, False),
+    ],
+)
+def test_independent_clipped_date_and_clock_must_match_the_candle_grid(
+    fragment, right, y, accept
+):
+    anchor = _candidate("2026-05-25 09:00", 0.99, 293, 1710, 543, 1733)
+    clipped = _candidate(fragment, 0.93, 0, y, right, y + 23)
+    ticks = visible_time_ticks([anchor, clipped], 2340, "Asia/Seoul", image_width=810)
+    assert len(ticks) == 1
+    first, last, pitch = 1, 801, 50 / 3
+    observed = clipped_time_tick(
+        [anchor, clipped], ticks[0], CandleInterval.ONE_DAY, first, last, pitch, 810
+    )
+    result = candle_grid_date_range(
+        ticks, CandleInterval.ONE_DAY, first, last, pitch, observed
+    )
+    if accept:
+        assert observed.raw_text == fragment
+        assert result == DateRange(
+            start_time=datetime(2026, 4, 30, tzinfo=ZoneInfo("UTC")),
+            end_time=datetime(2026, 6, 18, tzinfo=ZoneInfo("UTC")),
+        )
+    else: assert result is None  # fmt: skip # noqa: E701
 
 
 def test_time_axis_row_ignores_volume_legend_with_more_numeric_labels() -> None:
@@ -431,6 +583,98 @@ def test_selected_korean_mobile_daily_tab_is_recognized_from_highlight() -> None
 
     assert candidate is not None
     assert candidate.text == "1d"
+
+
+@pytest.mark.parametrize(
+    ("title", "instrument", "form"),
+    [
+        ("XRPUSDT Spot", "spot_pair", ProductForm.CASH),
+        ("XRPUSDT 현물", "spot_pair", ProductForm.CASH),
+        ("XRPUSDT Perp", "perpetual_future", ProductForm.DERIVATIVE),
+        ("XRPUSDT perpetual", "perpetual_future", ProductForm.DERIVATIVE),
+        ("XRPUSDT", None, None),
+        ("XRPUSDT Spot Perp", None, None),
+    ],
+)
+def test_market_label_belongs_to_the_selected_crypto_title(title, instrument, form):
+    candidates = [
+        _candidate(title, 0.98, 20, 30, 220, 60),
+        _candidate("Spot", 0.99, 20, 900, 80, 940),
+        _candidate("ABCUSDT Perp", 0.86, 300, 100, 550, 130),
+    ]
+    header = symbol_candidates(candidates, 1200)[0]
+    assert classify_instrument(candidates, header) == (
+        "crypto" if form else None,
+        instrument,
+        form,
+    )
+
+
+@pytest.mark.parametrize(
+    ("labels", "form"),
+    [
+        ([("Spot", 129, 51)], ProductForm.CASH),
+        ([("Perp", 129, 51)], ProductForm.DERIVATIVE),
+        ([("Spot", 129, 51), ("Perp", 171, 51)], None),
+        ([("Price", 129, 51), ("Spot", 171, 51)], None),
+        ([("Spot", 129, 120)], None),
+        ([("Spot", 207, 51)], None),
+    ],
+)
+def test_detached_market_badge_must_be_alone_next_to_the_ticker(labels, form):
+    ticker = _candidate("BRUSDT", 0.99, 20, 40, 120, 80)
+    candidates = [
+        ticker,
+        *[_candidate(word, 0.95, x, y, x + 35, y + 21) for word, x, y in labels],
+    ]
+    assert classify_instrument(candidates, ticker)[2] == form
+
+
+@pytest.mark.parametrize(
+    "label, expected",
+    [
+        ("BYBIT:ORCAUSDT", "BYBIT"),
+        ("okx: JASMYUSDT", "OKX"),
+        ("BINANCE：BTCUSDT", "BINANCE"),
+        ("Index BTCUSDT / OKX:ETHUSDT", None),
+        ("Chart source:BTCUSDT", None),
+        ("BYBIT:BTCUSDT watchlist", None),
+        ("BTCUSDT", None),
+    ],
+)
+def test_only_a_venue_qualified_symbol_title_supplies_the_source_exchange(
+    label, expected
+):
+    candidates = [
+        _candidate(label, 0.95, 10, 8, 280, 45),
+        _candidate("OKX", 0.99, 12, 570, 100, 610),
+    ]
+    assert (
+        qualified_title_exchange(
+            candidates, symbol_candidates(candidates, 720), (720, 900)
+        )
+        == expected
+    )
+
+
+@pytest.mark.parametrize(
+    "score,left,top,extra",
+    [
+        (0.65, 8, 8, False),
+        (0.98, 650, 8, False),
+        (0.98, 10, 170, False),
+        (0.98, 10, 8, True),
+    ],
+)
+def test_weak_displaced_or_competing_venue_labels_do_not_bind_a_source_exchange(
+    score, left, top, extra
+):
+    labels = [_candidate("BYBIT:BTCUSDT", score, left, top, left + 160, top + 30)]
+    if extra: labels.append(_candidate("OKX:BTCUSDT", 0.99, 260, 10, 400, 47))  # fmt: skip # noqa: E701
+    assert (
+        qualified_title_exchange(labels, symbol_candidates(labels, 720), (720, 900))
+        is None
+    )
 
 
 def test_korean_stock_screen_is_classified_as_cash_common_stock() -> None:
@@ -536,6 +780,74 @@ def test_low_confidence_local_ocr_does_not_confirm_required_metadata(
     assert metadata.warnings[-1].code == "low_metadata_confidence"
 
 
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ({"symbol": "BTCUSDT"}, ("spot_pair", ProductForm.CASH)),
+        ({"symbol": "ETHUSDT"}, (None, None)),
+        ({"instrumentType": "perpetual_future"}, ("perpetual_future", None)),
+        ({"productForm": "derivative"}, (None, ProductForm.DERIVATIVE)),
+    ],
+)
+def test_ocr_spot_title_respects_structured_source_fields(
+    monkeypatch, source, expected
+):
+    local = LocalMetadataExtraction(
+        symbol="BTCUSDT",
+        interval=None,
+        date_range=None,
+        confidence=0.95,
+        symbol_candidates=(_candidate("BTCUSDT", 0.99, 20, 30, 160, 60),),
+        interval_candidates=(),
+        visible_time_ticks=(),
+        candle_count_hint=None,
+        asset_class="crypto",
+        instrument_type="spot_pair",
+        product_form=ProductForm.CASH,
+    )
+    monkeypatch.setattr(
+        chart_metadata_ocr, "extract_local_chart_metadata", lambda **_: local
+    )
+    request = AnalysisSearchRequest.model_validate(
+        {"request_id": "source", "sourceChart": source}
+    )
+    metadata = LocalChartMetadataExtractor().extract(request, image_bytes=b"image")
+    assert (metadata.instrument_type, metadata.product_form) == expected
+
+
+@pytest.mark.parametrize(
+    "source,expected",
+    [
+        ({"symbol": "BTCUSDT"}, "BYBIT"),
+        ({"exchange": "TradingView"}, "BYBIT"),
+        ({"exchange": "OKX"}, "OKX"),
+        ({"symbol": "ETHUSDT"}, None),
+        ({"assetClass": "equity"}, None),
+    ],
+)
+def test_ocr_venue_requires_a_compatible_source(monkeypatch, source, expected):
+    local = LocalMetadataExtraction(
+        symbol="BTCUSDT",
+        interval=None,
+        date_range=None,
+        exchange="BYBIT",
+        confidence=0.98,
+        symbol_candidates=(_candidate("BTCUSDT", 0.98, 10, 10, 160, 45),),
+        interval_candidates=(),
+        visible_time_ticks=(),
+    )
+    monkeypatch.setattr(
+        chart_metadata_ocr, "extract_local_chart_metadata", lambda **_: local
+    )
+    request = AnalysisSearchRequest.model_validate(
+        {"request_id": "venue-title", "sourceChart": source}
+    )
+    assert (
+        LocalChartMetadataExtractor().extract(request, image_bytes=b"image").exchange
+        == expected
+    )
+
+
 def test_inferred_interval_survives_local_metadata_adapter(monkeypatch) -> None:
     monkeypatch.setattr(
         chart_metadata_ocr,
@@ -619,8 +931,13 @@ def test_test6_adapter_keeps_confident_metadata_and_date_range(
     assert metadata.interval == CandleInterval.FOUR_HOURS
     assert metadata.date_range == local.date_range
     assert metadata.date_range is not None
+    # The first center is 55 four-hour slots before the June 13 05:00 KST tick.
+    assert (
+        metadata.date_range_inference_reason
+        == "local OCR time ticks aligned to visible candle centers"
+    )
     assert metadata.date_range.start_time == datetime(
-        2026, 6, 4, 8, tzinfo=ZoneInfo("UTC")
+        2026, 6, 3, 16, tzinfo=ZoneInfo("UTC")
     )
     assert metadata.date_range.end_time == datetime(
         2026, 6, 30, 0, tzinfo=ZoneInfo("UTC")

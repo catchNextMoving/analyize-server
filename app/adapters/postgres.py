@@ -31,13 +31,16 @@ class DeadlineConnection:
         self.max_statement_timeout_seconds = max_statement_timeout_seconds
 
     @observed_stage("postgres_execute")
-    def execute(self, query: Any, params: Any | None = None) -> Any:
+    def execute(
+        self, query: Any, params: Any | None = None, *, binary: bool = False
+    ) -> Any:
         timeout = remaining_timeout_seconds(self.max_statement_timeout_seconds)
         timeout_ms = max(1, int(timeout * 1000))
         self.raw_connection.execute(
             "select set_config('statement_timeout', %s, true)",
             (f"{timeout_ms}ms",),
         )
+        if binary: return self.raw_connection.execute(query, params, binary=True)  # fmt: skip # noqa: E701
         if params is None:
             return self.raw_connection.execute(query)
         return self.raw_connection.execute(query, params)

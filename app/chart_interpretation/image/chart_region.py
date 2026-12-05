@@ -8,6 +8,7 @@ from app.chart_interpretation.image.candle_masks import (
     detect_candle_color_masks,
     remove_horizontal_overlay_lines,
 )
+from app.chart_interpretation.image.candle_sequence import detect_candle_sequence
 from app.chart_interpretation.image.sparse_candles import detect_sparse_candle_sequence
 
 _MIN_PANEL_GAP_HEIGHT_RATIO = 0.03
@@ -47,6 +48,56 @@ class ChartRegionDetection:
 
 
 def detect_chart_region(
+    cv2, np, image, target_window_size: int, read_full_frame=None
+) -> ChartRegionDetection:
+    detected = _detect_layout_region(cv2, np, image, target_window_size)
+    height, width = image.shape[:2]
+    if (
+        height > 1.25 * width
+        or detected.region.height >= 0.90 * height
+        or max(height, width) > 2400
+    ):
+        return detected
+    # A price-only screenshot can have a wide blank band around a sharp move.
+    # Override the layout crop only if it cuts off identifiable price candles.
+    sequence = (
+        read_full_frame()
+        if read_full_frame is not None
+        else detect_candle_sequence(cv2, np, image, None)
+    )
+    if sequence is None or sequence.pitch < 3: return detected  # fmt: skip # noqa: E701
+    visible = [c for c in sequence.candles if c is not None]
+    if (
+        len(visible) < max(24, 0.90 * sequence.count)
+        or visible[-1].x - visible[0].x < 0.48 * width
+    ):
+        return detected
+    outside = sum(
+        c.body_bottom < detected.region.y_start or c.body_top >= detected.region.y_end
+        for c in visible
+    )
+    if outside < max(4, 0.10 * len(visible)): return detected  # fmt: skip # noqa: E701
+    span = max(c.low for c in visible) - min(c.high for c in visible)
+    centers = [(c.body_top + c.body_bottom) / 2 for c in visible]
+    if span < 0.45 * height or max(centers) - min(centers) < 0.45 * span: return detected  # fmt: skip # noqa: E701
+    wick_count = sum(
+        c.body_top - c.high >= 2 or c.low - c.body_bottom >= 2 for c in visible
+    )
+    if wick_count < max(8, 0.06 * len(visible)): return detected  # fmt: skip # noqa: E701
+    # A shared lower edge is characteristic of a volume histogram.
+    # Compression can move the colored edge of histogram bars by a pixel.
+    # A stepped baseline still holds while the heights of adjacent bars vary.
+    level_bottoms = np.abs(np.diff([c.body_bottom for c in visible])) <= 2
+    varying_tops = np.abs(np.diff([c.body_top for c in visible])) >= 6
+    if level_bottoms.mean() >= 0.75 and (level_bottoms & varying_tops).mean() >= 0.5: return detected  # fmt: skip # noqa: E701
+    _, low_counts = np.unique([c.low for c in visible], return_counts=True)
+    if max(low_counts) > 0.25 * len(visible): return detected  # fmt: skip # noqa: E701
+    return ChartRegionDetection(
+        ChartRegion(0, height, 0, width), 0.85, "observed_candle_panel"
+    )
+
+
+def _detect_layout_region(
     cv2, np, image, target_window_size: int
 ) -> ChartRegionDetection:
     height, width = image.shape[:2]
@@ -137,7 +188,14 @@ def _refine_price_volume_split(
         for mask in selection.masks
     ]
     combined = combine_masks(cv2, np, masks, crop_height, crop_width)
-    split_row = _price_volume_split_row(np, combined)
+
+    def isolates_sparse_candles(split):
+        return (
+            detect_sparse_candle_sequence(cv2, np, crop[:split]) is not None
+            and detect_sparse_candle_sequence(cv2, np, crop) is None
+        )
+
+    split_row = _price_volume_split_row(np, combined, isolates_sparse_candles)
     if split_row is None:
         return detection
 
@@ -156,7 +214,9 @@ def _refine_price_volume_split(
     )
 
 
-def _price_volume_split_row(np, candle_mask) -> int | None:
+def _price_volume_split_row(
+    np, candle_mask, isolates_sparse_candles=None
+) -> int | None:
     if candle_mask.size == 0:
         return None
     height, width = candle_mask.shape[:2]
@@ -199,14 +259,30 @@ def _price_volume_split_row(np, candle_mask) -> int | None:
             continue
         candidates.append((start, end))
 
-    if not candidates:
-        return None
-    start, end = max(candidates, key=lambda gap: gap[1] - gap[0])
-    margin = min(
-        max(4, int(height * 0.015)),
-        max(4, (end - start) // 4),
-    )
-    return min(height, start + margin)
+    for start, end in sorted(candidates, key=lambda gap: gap[1] - gap[0], reverse=True):
+        margin = min(max(4, int(height * 0.015)), max(4, (end - start) // 4))
+        split = min(height, start + margin)
+        if _has_volume_baseline(np, candle_mask, active_rows, end, minimum_gap_height): return split  # fmt: skip # noqa: E701
+        # A clipped or compressed volume panel may lose its visible baseline.
+        if isolates_sparse_candles is not None and isolates_sparse_candles(split): return split  # fmt: skip # noqa: E701
+    return None
+
+
+def _has_volume_baseline(np, mask, active_rows, first, minimum_gap):
+    # A steep price move can leave two vertically separated groups of candles.
+    # Unlike those candles, volume bars end along a common horizontal baseline.
+    rows = np.flatnonzero(active_rows[first:]) + first
+    if not len(rows): return False  # fmt: skip # noqa: E701
+    gaps = np.flatnonzero(np.diff(rows) > minimum_gap)
+    last = rows[gaps[0]] if len(gaps) else rows[-1]
+    panel = mask[first : last + 1] > 0
+    occupied = panel.any(axis=0)
+    bottoms = len(panel) - 1 - np.argmax(panel[::-1, occupied], axis=0)
+    histogram = np.bincount(bottoms, minlength=len(panel))
+    tolerance = max(1, round(len(mask) * 0.002))
+    lower_half = histogram[len(panel) // 2 :]
+    aligned = np.convolve(lower_half, np.ones(2 * tolerance + 1), mode="full").max()
+    return aligned >= len(bottoms) / 3
 
 
 def _detect_grid_price_panel(cv2, np, image) -> ChartRegionDetection | None:

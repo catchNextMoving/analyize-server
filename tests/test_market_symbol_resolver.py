@@ -27,6 +27,48 @@ def test_market_symbol_resolver_prefers_catalog_over_hardcoded_usdt() -> None:
     assert resolved.listing_id == "binance-spot-btcusdc"
 
 
+def test_explicit_source_market_never_uses_an_available_sibling_market():
+    catalog = InMemoryMarketSymbolRepository(
+        [
+            MarketSymbol(
+                "ETHUSDT", market_type="SPOT", exchange="BINANCE", base_asset="ETH"
+            )
+        ]
+    )
+    resolver = MarketSymbolResolver(catalog)
+    for symbol in ("ETHUSDT", "ETH"):
+        resolved = resolver.resolve(
+            symbol, exchange_hint="BINANCE", source_markets=("USD_M_FUTURES",)
+        )
+        assert resolved.market_type == "USD_M_FUTURES"
+
+
+def test_source_venue_applies_to_exact_symbol_and_base_asset_matches():
+    catalog = InMemoryMarketSymbolRepository(
+        [
+            MarketSymbol(
+                "BTCUSDT", exchange="BINANCE", market_type="SPOT", base_asset="BTC"
+            ),
+            MarketSymbol(
+                "BTCUSDC", exchange="BYBIT", market_type="SPOT", base_asset="BTC"
+            ),
+        ]
+    )
+    resolver = MarketSymbolResolver(catalog)
+    for symbol in ("BTC", "BTCUSDC"):
+        resolved = resolver.resolve(symbol, exchange_hint="bybit")
+        assert (resolved.symbol, resolved.exchange) == ("BTCUSDC", "BYBIT")
+
+    missing = resolver.resolve("BTCUSDT", exchange_hint="OKX", source_markets=("SPOT",))
+    assert (missing.symbol, missing.exchange, missing.market_type) == (
+        "BTCUSDT",
+        "OKX",
+        "SPOT",
+    )
+    for alias in ("Binance Futures", "TradingView", None):
+        assert resolver.resolve("BTCUSDT", exchange_hint=alias).exchange == "BINANCE"
+
+
 def test_market_symbol_resolver_infers_base_symbol_from_catalog() -> None:
     resolved = MarketSymbolResolver(InMemoryMarketSymbolRepository()).resolve("btc")
 

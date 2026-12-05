@@ -3,6 +3,10 @@ from dataclasses import dataclass
 from app.contracts.search import DateRange, WarningMessage
 from app.shared.enums import CandleInterval, ProductForm
 
+ALIGNED_CANDLE_DATE_RANGE_REASON = (
+    "local OCR time ticks aligned to visible candle centers"
+)
+
 
 @dataclass(frozen=True)
 class ExtractedChartMetadata:

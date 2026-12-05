@@ -5,6 +5,7 @@ from app.chart_interpretation.image.image_input import detect_image_dimensions
 from app.chart_interpretation.metadata.models import ExtractedChartMetadata
 from app.contracts.search import AnalysisSearchRequest, DateRange, WarningMessage
 from app.shared.enums import CandleInterval, WarningCode
+from app.shared.symbol_hints import USDT_PAIR, without_symbol_exclusions
 
 
 class ChartMetadataExtractor:
@@ -22,16 +23,16 @@ class ChartMetadataExtractor:
         image_filename: str | None = None,
     ) -> ExtractedChartMetadata:
         source_chart = request.source_chart
-        text_context = " ".join(
-            value
-            for value in (request.prompt_text, request.image_ref, image_filename)
-            if value
+        prompt = request.prompt_text or ""
+        file_context = " ".join(
+            value for value in (request.image_ref, image_filename) if value
         )
+        text_context = f"{prompt} {file_context}"
         warnings = _image_quality_warnings(image_bytes)
         return ExtractedChartMetadata(
             symbol=request.symbol
             or (source_chart.symbol if source_chart else None)
-            or _extract_symbol(text_context),
+            or _extract_symbol(f"{without_symbol_exclusions(prompt)} {file_context}"),
             interval=request.interval
             or (source_chart.interval if source_chart else None)
             or _extract_interval(text_context),
@@ -57,8 +58,8 @@ class ChartMetadataExtractor:
 
 
 def _extract_symbol(text: str) -> str | None:
-    match = re.search(r"(?<![A-Z0-9])([A-Z]{2,12}USDT)(?![A-Z0-9])", text.upper())
-    return match.group(1) if match else None
+    match = USDT_PAIR.search(text)
+    return match.group().upper() if match else None
 
 
 def _extract_interval(text: str) -> CandleInterval | None:

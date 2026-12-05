@@ -25,6 +25,14 @@ _MARKET_TYPE_RANK = {
 }
 
 
+def normalize_exchange(exchange: str | None) -> str | None:
+    if exchange is None: return None  # fmt: skip # noqa: E701
+    normalized = exchange.strip().replace(" ", "_").upper()
+    if normalized == "BINANCE_FUTURES": return "BINANCE"  # fmt: skip # noqa: E701
+    if normalized in {"TRADINGVIEW", "TRADING_VIEW"}: return None  # fmt: skip # noqa: E701
+    return normalized or None
+
+
 def quote_asset_rank(value: str | None) -> int:
     return _QUOTE_ASSET_RANK.get((value or "").upper(), len(QUOTE_ASSET_PRIORITY) + 1)
 

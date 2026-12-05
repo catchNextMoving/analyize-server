@@ -45,6 +45,7 @@ class V2RankingStrategy:
             query_source,
             band_fraction=self.dtw_band_fraction,
             warp_penalty=self.dtw_warp_penalty,
+            volume_price_share=weights.volume_price_share,
         )
         total_weight = sum(getattr(weights, name) for name in active)
         final_score = (

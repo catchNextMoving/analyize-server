@@ -1,3 +1,5 @@
+from functools import cache
+
 from app.chart_interpretation.image.candle_detection import (
     ColorCandleDetection,
     has_sufficient_candle_mask,
@@ -6,11 +8,25 @@ from app.chart_interpretation.image.candle_detection import (
 from app.chart_interpretation.image.candle_sequence import (
     CandleSequence,
     detect_candle_sequence,
+    reversed_panel_extension,
 )
 from app.chart_interpretation.image.chart_region import (
+    ChartRegion,
     ChartRegionDetection,
     detect_chart_region,
 )
+from app.chart_interpretation.image.full_frame_price_track import (
+    full_frame_price_track,
+    has_partial_landscape_crop,
+)
+from app.chart_interpretation.image.histogram_panel import (
+    HistogramPricePanel,
+    confirms_wider_price_track,
+    detect_histogram_price_panel,
+    extend_price_panel_sequence,
+    recover_volume_aligned_ends,
+)
+from app.chart_interpretation.image.regular_candles import detect_regular_candles
 from app.chart_interpretation.image.sparse_candles import (
     SparseCandleSequence,
     detect_sparse_candle_sequence,
@@ -34,9 +50,9 @@ class ImageCandlePreprocessing:
         self._candle_sequence_checked = False
 
     def candle_sequence(self) -> CandleSequence | None:
+        region = self.region_detection().region
         if not self._candle_sequence_checked:
             self._candle_sequence_checked = True
-            region = self.region_detection().region
             bounds = _legacy_visible_candle_x_range(
                 self.cv2, self.np, self.image, preprocessing=self
             )
@@ -62,13 +78,86 @@ class ImageCandlePreprocessing:
 
     def region_detection(self) -> ChartRegionDetection:
         if self._region_detection is None:
-            self._region_detection = detect_chart_region(
-                self.cv2,
-                self.np,
-                self.image,
-                _PROBE_WINDOW_SIZE,
+
+            @cache
+            def read_full_frame(): return detect_candle_sequence(self.cv2, self.np, self.image, None)  # fmt: skip
+
+            sequence = detect_regular_candles(self.cv2, self.np, self.image)
+            if sequence is not None:
+                self._candle_sequence = sequence
+                self._candle_sequence_checked = True
+                height, width = self.image.shape[:2]
+                self._region_detection = ChartRegionDetection(
+                    ChartRegion(0, height, 0, width), 0.9, "regular_candles"
+                )
+            else:
+                self._region_detection = detect_chart_region(
+                    self.cv2, self.np, self.image, _PROBE_WINDOW_SIZE, read_full_frame
+                )
+            histogram = detect_histogram_price_panel(
+                self.cv2, self.np, self.image, full_frame_sequence=sequence
             )
+            if histogram is not None: self._select_price_panel(histogram)  # fmt: skip # noqa: E701
+            elif has_partial_landscape_crop(self._region_detection, self.image.shape):
+                wider = full_frame_price_track(
+                    self.np,
+                    self.image,
+                    self._region_detection.region,
+                    self.candle_sequence(),
+                    read_full_frame,
+                )
+                if wider:
+                    height, width = self.image.shape[:2]
+                    self._set_price_sequence(
+                        wider,
+                        ChartRegionDetection(
+                            ChartRegion(0, height, 0, width),
+                            self._region_detection.confidence,
+                            "wider_price_track",
+                        ),
+                    )
         return self._region_detection
+
+    def _select_price_panel(self, histogram: HistogramPricePanel) -> None:
+        current = self.candle_sequence()
+        region = self._region_detection.region
+        edge = histogram.edge
+        prices = None
+        if current and all(
+            c.body_top + region.y_start < edge for c in current.candles if c
+        ):
+            if not confirms_wider_price_track(
+                self.np, histogram.prices, current, region.x_start, region.y_start, edge
+            ):
+                left = region.x_start + current.x_start - 0.5 * current.pitch
+                prices = reversed_panel_extension(
+                    histogram.prices, left, left + current.count * current.pitch
+                )
+                if not prices or not confirms_wider_price_track(self.np, prices, current, region.x_start, region.y_start, edge): return  # fmt: skip # noqa: E701
+        if prices is None:
+            panel = self.image[:edge]
+            prices = extend_price_panel_sequence(
+                self.cv2, self.np, panel, histogram.prices
+            )
+            prices = recover_volume_aligned_ends(
+                self.cv2, self.np, panel, prices, histogram.adjacent_volume_centers
+            )
+        self._set_price_sequence(
+            prices,
+            ChartRegionDetection(
+                ChartRegion(0, edge, 0, self.image.shape[1]),
+                0.9,
+                "histogram_price_panel",
+            ),
+        )
+
+    def _set_price_sequence(self, sequence, detection) -> None:
+        self._candle_sequence = sequence
+        self._candle_sequence_checked = True
+        self._region_detection = detection
+        self._color_detections.clear()
+        self._sparse_sequence = None
+        self._sparse_sequence_checked = False
 
     def color_detection(
         self,

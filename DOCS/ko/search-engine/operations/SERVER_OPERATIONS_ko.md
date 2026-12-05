@@ -242,4 +242,14 @@ http://127.0.0.1:8000/api/v1/health
 
 승격 브랜치는 V1·V2 runtime을 명시적으로 등록한다. Spring은 backend artifact 준비·활성화 후 V2로 요청을 전달한다. 새로운 실험 엔진은 명시적으로 승격하기 전까지 local/experiment 브랜치에 두고 develop에서 만든 전용 브랜치로만 옮긴다. local 전체를 develop로 병합하지 않는다.
 
+## 같은 차트로 두 엔진 비교하기
+
+개선본 작업 폴더에서 프로젝트 가상환경을 활성화하고 비교할 기준 버전의 작업 폴더를 지정한다. 도구가 같은 이미지와 V2 요청을 두 프로세스의 통합 검색 API에 각각 보낸다. 두 엔진은 같은 로컬 PostgreSQL과 검색 인덱스를 사용한다. HTML에서 입력 원본, 응답 상태와 시간, 후보 순위와 기간, 가격 봉, 저장된 거래대금을 비교할 수 있다. 실행 사이에 과거 봉이 정정되면 결과가 달라질 수 있다.
+
+```powershell
+python scripts/compare_chart_search.py --baseline ../chart-shape-baseline --image chart.png --request request.json --output comparison.html
+```
+
+`request.json`에는 기존 multipart 검색 요청의 JSON 부분을 사용한다. 새 스크린샷을 기본 옵션으로 검색하려면 `--request`를 생략한다. 종목, 주기, 설명을 직접 주려면 `--symbol`, `--interval`, `--prompt`를 사용한다. 로컬 환경 파일은 `--env-file`로 지정할 수 있다.
+
 [영문 문서](../../../eng/search-engine/operations/SERVER_OPERATIONS.md)

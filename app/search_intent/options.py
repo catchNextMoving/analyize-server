@@ -1,7 +1,6 @@
 from app.chart_interpretation.metadata.models import ExtractedChartMetadata
 from app.market_data.listings import product_form_for_instrument_type
 from app.shared.enums import (
-    MINUTE_CANDLE_INTERVALS,
     CandleInterval,
     ProductForm,
     TimeframeMode,
@@ -25,7 +24,7 @@ def candidate_intervals(
     return tuple(
         interval
         for interval in CandleInterval
-        if _time_unit(interval) == _time_unit(query_interval)
+        if interval.value[-1] == query_interval.value[-1]
     )
 
 
@@ -66,13 +65,3 @@ def normalize_asset_class(value: str | None) -> str | None:
         "crypto_asset": "crypto",
         "cryptocurrency": "crypto",
     }.get(normalized, normalized)
-
-
-def _time_unit(interval: CandleInterval) -> str:
-    if interval in MINUTE_CANDLE_INTERVALS:
-        return "minute"
-    if interval == CandleInterval.ONE_HOUR or interval == CandleInterval.FOUR_HOURS:
-        return "hour"
-    if interval == CandleInterval.ONE_DAY:
-        return "day"
-    return "week"

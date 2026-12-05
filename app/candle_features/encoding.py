@@ -45,13 +45,19 @@ def candle_feature_points(candles: list[Candle]) -> list[CandleFeaturePoint]:
 def build_feature_point_window_feature(
     points: list[CandleFeaturePoint],
     window_size: int | None = None,
+    *,
+    native_close_levels: tuple[float, ...] = (),
 ) -> WindowFeature:
     if not points:
         raise ValueError("feature points must not be empty")
 
     target_window_size = window_size or choose_window_size(len(points))
     dimension = embedding_dimension(target_window_size)
-    price_levels = _normalize_minmax([point.price_level for point in points])
+    price_levels = normalize_price_levels(
+        list(native_close_levels)
+        if native_close_levels
+        else [point.price_level for point in points]
+    )
     signed_bodies = [point.signed_body_ratio for point in points]
     upper_wicks = [point.upper_wick_ratio for point in points]
     lower_wicks = [point.lower_wick_ratio for point in points]
@@ -79,31 +85,27 @@ def _extract_per_candle_feature(candle: Candle) -> CandleFeaturePoint:
     if candle.close <= 0:
         raise ValueError("candle close price must be greater than zero")
 
-    price_level = log(candle.close)
-    price_range = candle.high - candle.low
-    if price_range <= 0 or not isfinite(price_range):
-        return CandleFeaturePoint(
-            price_level=price_level,
-            signed_body_ratio=0.0,
-            upper_wick_ratio=0.0,
-            lower_wick_ratio=0.0,
-            volume_ratio=None,
-        )
-
-    signed_body_ratio = (candle.close - candle.open) / price_range
-    upper_wick_ratio = (candle.high - max(candle.open, candle.close)) / price_range
-    lower_wick_ratio = (min(candle.open, candle.close) - candle.low) / price_range
-
+    body, upper, lower = candle_body_and_wicks(candle)
     return CandleFeaturePoint(
-        price_level=price_level,
-        signed_body_ratio=clamp(signed_body_ratio, -1.0, 1.0),
-        upper_wick_ratio=clamp(upper_wick_ratio, 0.0, 1.0),
-        lower_wick_ratio=clamp(lower_wick_ratio, 0.0, 1.0),
+        price_level=log(candle.close),
+        signed_body_ratio=body,
+        upper_wick_ratio=upper,
+        lower_wick_ratio=lower,
         volume_ratio=None,
     )
 
 
-def _normalize_minmax(values: list[float]) -> list[float]:
+def candle_body_and_wicks(candle: Candle) -> tuple[float, float, float]:
+    price_range = candle.high - candle.low
+    if price_range <= 0 or not isfinite(price_range): return 0.0, 0.0, 0.0  # fmt: skip # noqa: E701
+    return (
+        clamp((candle.close - candle.open) / price_range, -1.0, 1.0),
+        clamp((candle.high - max(candle.open, candle.close)) / price_range, 0.0, 1.0),
+        clamp((min(candle.open, candle.close) - candle.low) / price_range, 0.0, 1.0),
+    )
+
+
+def normalize_price_levels(values: list[float]) -> list[float]:
     min_value = min(values)
     max_value = max(values)
     if max_value == min_value:

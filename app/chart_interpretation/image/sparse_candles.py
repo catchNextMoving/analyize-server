@@ -19,6 +19,7 @@ _MAX_BODY_WIDTH_RATIO = 0.08
 class SparseCandleSequence:
     centers: tuple[float, ...]
     pitch: float
+    body_widths: tuple[tuple[int, float], ...]
 
     @property
     def count(self) -> int:
@@ -35,6 +36,7 @@ def detect_sparse_candle_sequence(cv2, np, image) -> SparseCandleSequence | None
     hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
     foreground = cv2.inRange(hsv, np.array([0, 80, 70]), np.array([179, 255, 255]))
     candidates = []
+    masks = []
     for hue in dominant_hue_peaks(np, hsv, foreground, max_peaks=4):
         mask = hue_band_mask(
             cv2, np, hsv, hue, radius=4, saturation_floor=80, value_floor=70
@@ -44,11 +46,45 @@ def detect_sparse_candle_sequence(cv2, np, image) -> SparseCandleSequence | None
         wick_mask = hue_band_mask(
             cv2, np, hsv, hue, radius=9, saturation_floor=45, value_floor=45
         )
-        candidates.extend(_body_wick_candidates(cv2, np, mask, wick_mask))
-    return _fit_sequence(np, candidates, image.shape[1])
+        masks.append((hue, mask, wick_mask))
+        candidates.extend(
+            (*body, hue) for body in _body_wick_candidates(cv2, np, mask, wick_mask)
+        )
+    sequence = _fit_sequence(np, candidates, image.shape[1])
+    if sequence is not None or not 2 <= len(candidates) <= _MAX_CANDIDATES: return sequence  # fmt: skip # noqa: E701
+
+    # JPEG often keeps a one-pixel wick in luminance after its hue disappears.
+    # Require a local peak or trough on both sides of the stroke and retry
+    # the same geometry on the original colored bodies.
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY).astype(np.int16)
+    center = gray[:, 3:-3]
+    left = center - gray[:, :-6]
+    right = center - gray[:, 6:]
+    thin_strokes = np.zeros(image.shape[:2], dtype=np.uint8)
+    thin_strokes[:, 3:-3] = 255 * (
+        (np.minimum(left, right) >= 16) | (np.maximum(left, right) <= -16)
+    )
+    # A vertical grid line through a wickless bar also has bilateral contrast.
+    # Discard columns carrying that stroke above and below the price bodies.
+    quarter = max(1, len(thin_strokes) // 4)
+    weak_strokes = (np.minimum(left, right) >= 5) | (np.maximum(left, right) <= -5)
+    grid = (np.count_nonzero(weak_strokes[:quarter], axis=0) >= 0.5 * quarter) & (
+        np.count_nonzero(weak_strokes[-quarter:], axis=0) >= 0.5 * quarter
+    )
+    thin_strokes[:, 3:-3][:, grid] = 0
+    corroborated = set(candidates)
+    for hue, mask, wick_mask in masks:
+        extended = cv2.bitwise_or(wick_mask, thin_strokes)
+        corroborated.update(
+            (*body, hue)
+            for body in _body_wick_candidates(cv2, np, mask, extended, finite=True)
+        )
+    return _fit_sequence(np, corroborated, image.shape[1])
 
 
-def _body_wick_candidates(cv2, np, mask, wick_mask) -> list[tuple[float, float, int]]:
+def _body_wick_candidates(
+    cv2, np, mask, wick_mask, *, finite=False
+) -> list[tuple[float, float, int]]:
     height, width = mask.shape
     body_kernel_width = max(5, 2 * (width // 192) + 1)
     bodies = cv2.morphologyEx(
@@ -96,6 +132,7 @@ def _body_wick_candidates(cv2, np, mask, wick_mask) -> list[tuple[float, float, 
             (bottom, min(height, bottom + extension), 1),
         ):
             gaps = 0
+            side_rows = []
             for row in range(start, stop, step):
                 columns = np.flatnonzero(wick_mask[row, x : x + w])
                 centered = 0 < len(columns) <= w * 0.45 and abs(
@@ -107,7 +144,9 @@ def _body_wick_candidates(cv2, np, mask, wick_mask) -> list[tuple[float, float, 
                         break
                     continue
                 gaps = 0
-                narrow_rows.append(row)
+                side_rows.append(row)
+            # A grayscale grid through a rectangle has no visible wick endpoint.
+            if not finite or gaps > 2: narrow_rows.extend(side_rows)  # fmt: skip # noqa: E701
         if len(narrow_rows) < max(2, w * 0.10):
             continue
         candidates.append((x + (w - 1) / 2, (top + bottom) / 2, w))
@@ -143,6 +182,11 @@ def _fit_sequence(np, candidates, width) -> SparseCandleSequence | None:
                 continue
             if best is None or len(run) > len(best.centers):
                 best = SparseCandleSequence(
-                    tuple(float(x) for x in run[:, 0]), float(pitch)
+                    tuple(float(x) for x in run[:, 0]),
+                    float(pitch),
+                    tuple(
+                        (int(hue), float(np.median(run[run[:, 3] == hue, 2])))
+                        for hue in np.unique(run[:, 3])
+                    ),
                 )
     return best

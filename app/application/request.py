@@ -17,7 +17,11 @@ from app.contracts.search import (
 )
 from app.core.monitoring import measure_stage
 from app.market_data.models import ResolvedMarketSymbol
-from app.market_data.resolver import MarketSymbolResolver
+from app.market_data.resolver import (
+    MarketSymbolResolver,
+    is_stablecoin_pair,
+    source_market_types,
+)
 from app.search_intent.resolution import SearchIntentResolver
 from app.shared.enums import (
     DistanceMetric,
@@ -117,16 +121,34 @@ class SearchRequestResolver:
 
         market_symbol = None
         if metadata.symbol:
-            source_market_type_hint = (
-                query_market_type_hint(request)
-                if (metadata.asset_class or "crypto").lower() == "crypto"
+            asset = (metadata.asset_class or "").lower()
+            crypto = not asset or asset == "crypto"
+            known_crypto = asset == "crypto" or (
+                asset in {"", "unknown"}
+                and (
+                    (metadata.exchange or "").upper() in {"BINANCE", "BINANCE_FUTURES"}
+                    or is_stablecoin_pair(metadata.symbol)
+                )
+            )
+            source_markets = (
+                source_market_types(metadata.instrument_type, metadata.product_form)
+                if known_crypto
+                else ()
+            )
+            filter_markets = {
+                m.upper() for m in request.search_options.filters.market_types
+            }
+            legacy_hint = (
+                next(iter(filter_markets))
+                if crypto and not source_markets and len(filter_markets) == 1
                 else None
             )
             try:
                 market_symbol = self.market_symbol_resolver.resolve(
                     metadata.symbol,
-                    market_type_hint=source_market_type_hint,
+                    market_type_hint=legacy_hint,
                     exchange_hint=metadata.exchange,
+                    source_markets=source_markets,
                 )
             except RepositoryError:
                 return RequestResolutionFailure(
@@ -140,7 +162,9 @@ class SearchRequestResolver:
             metadata = replace(
                 metadata,
                 symbol=market_symbol.symbol,
-                asset_class=metadata.asset_class or market_symbol.asset_class,
+                asset_class=market_symbol.asset_class
+                if known_crypto and asset in {"", "unknown"}
+                else metadata.asset_class or market_symbol.asset_class,
                 instrument_type=metadata.instrument_type
                 or market_symbol.instrument_type,
                 exchange=market_symbol.exchange or metadata.exchange,
@@ -154,11 +178,6 @@ class SearchRequestResolver:
             metadata=metadata,
             market_symbol=market_symbol,
         )
-
-
-def query_market_type_hint(request: AnalysisSearchRequest) -> str | None:
-    market_types = request.search_options.filters.market_types
-    return market_types[0].upper() if market_types else None
 
 
 def _validate_search_request(

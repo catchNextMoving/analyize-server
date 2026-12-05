@@ -2,7 +2,15 @@ from typing import Any
 
 from app.adapters.postgres import PostgresConnectionFactory
 from app.market_data.models import MarketSymbol
-from app.market_data.policy import QUOTE_ASSET_PRIORITY
+from app.market_data.policy import QUOTE_ASSET_PRIORITY, normalize_exchange
+
+_EXCHANGE_COLUMNS = (
+    "exchange",
+    "exchange_code",
+    "exchange_name",
+    "venue",
+    "data_provider",
+)
 
 
 class PostgresMarketSymbolRepository:
@@ -10,19 +18,22 @@ class PostgresMarketSymbolRepository:
         self.connection_factory = connection_factory
         self._columns: set[str] | None = None
 
-    def find_by_symbol(self, symbol: str) -> list[MarketSymbol]:
+    def find_by_symbol(
+        self, symbol: str, *, exchange: str | None = None
+    ) -> list[MarketSymbol]:
         def read(connection: Any) -> list[MarketSymbol]:
             columns = self._market_symbol_columns(connection)
+            venue_sql, venue_params = _exchange_filter(columns, exchange)
             rows = connection.execute(
                 f"""
                 select {_select_clause(columns)}
                 from market_symbol
                 where upper(symbol) = upper(%s)
-                  and {_status_predicate(columns)}
+                  and {_status_predicate(columns)} {venue_sql}
                 order by {_order_clause(columns)}
                 limit 10
                 """,
-                (symbol,),
+                (symbol, *venue_params),
             ).fetchall()
             return [_row_to_market_symbol(row, columns) for row in rows]
 
@@ -31,9 +42,12 @@ class PostgresMarketSymbolRepository:
             operation_name="market_symbol_find_by_symbol",
         )
 
-    def find_by_base_asset(self, base_asset: str) -> list[MarketSymbol]:
+    def find_by_base_asset(
+        self, base_asset: str, *, exchange: str | None = None
+    ) -> list[MarketSymbol]:
         def read(connection: Any) -> list[MarketSymbol]:
             columns = self._market_symbol_columns(connection)
+            venue_sql, venue_params = _exchange_filter(columns, exchange)
             if base_column := _first_existing(
                 columns, ("base_asset", "base_symbol", "base")
             ):
@@ -42,11 +56,11 @@ class PostgresMarketSymbolRepository:
                     select {_select_clause(columns)}
                     from market_symbol
                     where upper({base_column}) = upper(%s)
-                      and {_status_predicate(columns)}
+                      and {_status_predicate(columns)} {venue_sql}
                     order by {_order_clause(columns)}
                     limit 20
                     """,
-                    (base_asset,),
+                    (base_asset, *venue_params),
                 ).fetchall()
             else:
                 candidate_symbols = [
@@ -58,11 +72,11 @@ class PostgresMarketSymbolRepository:
                     select {_select_clause(columns)}
                     from market_symbol
                     where upper(symbol) in ({placeholders})
-                      and {_status_predicate(columns)}
+                      and {_status_predicate(columns)} {venue_sql}
                     order by {_order_clause(columns)}
                     limit 20
                     """,
-                    tuple(candidate_symbols),
+                    (*candidate_symbols, *venue_params),
                 ).fetchall()
             return [_row_to_market_symbol(row, columns) for row in rows]
 
@@ -106,6 +120,16 @@ def _select_clause(columns: set[str]) -> str:
         if column in columns:
             select_columns.append(column)
     return ", ".join(select_columns)
+
+
+def _exchange_filter(columns: set[str], exchange: str | None) -> tuple[str, tuple]:
+    venue = normalize_exchange(exchange)
+    if venue is None: return "", ()  # fmt: skip # noqa: E701
+    available = [column for column in _EXCHANGE_COLUMNS if column in columns]
+    if not available: return "and false", ()  # fmt: skip # noqa: E701
+    value = "coalesce(" + ", ".join(available) + ")"
+    aliases = ["BINANCE", "BINANCE_FUTURES"] if venue == "BINANCE" else [venue]
+    return f"and replace(upper(trim({value})), ' ', '_') = any(%s)", (aliases,)
 
 
 def _status_predicate(columns: set[str]) -> str:
@@ -152,7 +176,7 @@ def _row_to_market_symbol(row: dict[str, Any], columns: set[str]) -> MarketSymbo
     exchange = _first_value(
         row,
         columns,
-        ("exchange", "exchange_code", "exchange_name", "venue", "data_provider"),
+        _EXCHANGE_COLUMNS,
     )
     base_asset = _first_value(row, columns, ("base_asset", "base_symbol", "base"))
     quote_asset = _first_value(row, columns, ("quote_asset", "quote_symbol", "quote"))
