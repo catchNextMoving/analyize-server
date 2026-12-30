@@ -10,6 +10,10 @@
 
 `assetClass`, `instrumentType`, `productForm`은 서로 독립된 분류축이다. 대표 조합은 `equity/common_stock/cash`, `crypto/spot_pair/cash`, `crypto/perpetual_future/derivative`다.
 
+요청에서 심볼을 지정하지 않았고 이미지에서 거래소 없이 심볼만 읽혔다면 정규화한 심볼과 정확히 일치하는 행을 모두 조회한다. 거래소와 지원하는 시장 유형이 확인된 가상자산 상장 종목 중 원본의 신뢰할 수 있는 `instrumentType`과 `productForm`에 맞는 종목만 남긴다. 한 건이면 원본으로 확정하고, 없거나 여러 건이면 이미지 경로를 유지한다. 이때 기초자산으로 검색을 확대하거나 거래소를 추정하거나 호가 자산·시장 우선순위로 선택하지 않는다.
+
+거래소가 없는 이미지의 원본을 식별할 때 검색 대상 필터 `market_types`는 사용하지 않는다. 필터의 첫 항목이 다른 시장이어도 입력 패턴과 체크포인트에는 원본으로 확정한 시장을 기록한다. 이미지에 거래소가 명시되면 기존처럼 해당 거래소에 같은 거래쌍이 있어야 한다.
+
 ## Listing ID
 
 각 결과의 정식 식별자는 `candidateListing`이다. 검색과 랭킹은 매칭된 후보의 이 객체를 응답까지 그대로 보존하며, `sourceChart`의 식별 정보를 복사하거나 응답 조립 단계에서 Binance 기본값을 만들지 않는다. `chartTarget.listingId`는 반드시 `candidateListing.listingId`와 같아야 한다.

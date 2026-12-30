@@ -20,7 +20,6 @@ class PostgresMarketSymbolRepository:
                 where upper(symbol) = upper(%s)
                   and {_status_predicate(columns)}
                 order by {_order_clause(columns)}
-                limit 10
                 """,
                 (symbol,),
             ).fetchall()
@@ -91,6 +90,7 @@ def _select_clause(columns: set[str]) -> str:
     for column in (
         "market_type",
         "status",
+        "asset_class",
         "exchange",
         "exchange_code",
         "exchange_name",
@@ -163,6 +163,9 @@ def _row_to_market_symbol(row: dict[str, Any], columns: set[str]) -> MarketSymbo
         base_asset=_optional_upper(base_asset),
         quote_asset=_optional_upper(quote_asset),
         status=_optional_upper(row.get("status")),
+        asset_class=(row.get("asset_class") or "unknown")
+        if "asset_class" in columns
+        else None,
     )
 
 

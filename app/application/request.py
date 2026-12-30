@@ -18,6 +18,7 @@ from app.contracts.search import (
 from app.core.monitoring import measure_stage
 from app.market_data.models import ResolvedMarketSymbol
 from app.market_data.resolver import MarketSymbolResolver
+from app.search_intent.options import known_instrument_type, normalize_asset_class
 from app.search_intent.resolution import SearchIntentResolver
 from app.shared.enums import (
     DistanceMetric,
@@ -120,30 +121,11 @@ class SearchRequestResolver:
             return validation_failure
 
         market_symbol = None
-        # A pair alone is shared by many venues. Preserve externally captured
-        # chart pixels when no listing or venue was supplied or identified.
-        image_only_identity = image_bytes is not None and not (
-            metadata.exchange
-            or request.symbol
-            or (request.source_chart and request.source_chart.symbol)
-        )
-        if metadata.symbol and not image_only_identity:
-            source_market_type_hint = (
-                query_market_type_hint(request)
-                if (metadata.asset_class or "crypto").lower() == "crypto"
-                else None
-            )
+        if metadata.symbol:
             try:
-                if image_bytes is not None and metadata.exchange:
-                    market_symbol = self.market_symbol_resolver.resolve_image_listing(
-                        metadata.symbol, metadata.exchange, source_market_type_hint
-                    )
-                else:
-                    market_symbol = self.market_symbol_resolver.resolve(
-                        metadata.symbol,
-                        market_type_hint=source_market_type_hint,
-                        exchange_hint=metadata.exchange,
-                    )
+                market_symbol = self._resolve_market_symbol(
+                    request, metadata, image_bytes is not None
+                )
             except RepositoryError:
                 return RequestResolutionFailure(
                     request=request,
@@ -170,6 +152,44 @@ class SearchRequestResolver:
             request=request,
             metadata=metadata,
             market_symbol=market_symbol,
+        )
+
+    def _resolve_market_symbol(
+        self,
+        request: AnalysisSearchRequest,
+        metadata: ExtractedChartMetadata,
+        has_image: bool,
+    ) -> ResolvedMarketSymbol | None:
+        assert metadata.symbol is not None
+        market_hint = (
+            query_market_type_hint(request)
+            if (metadata.asset_class or "crypto").lower() == "crypto"
+            else None
+        )
+        if has_image and metadata.exchange:
+            return self.market_symbol_resolver.resolve_image_listing(
+                metadata.symbol, metadata.exchange, market_hint
+            )
+        if has_image and not (
+            request.symbol or (request.source_chart and request.source_chart.symbol)
+        ):
+            # Candidate filters cannot identify the source of an unlabeled pair.
+            uncertain = {field.strip().lower() for field in metadata.uncertain_fields}
+            asset_class = normalize_asset_class(metadata.asset_class)
+            if "symbol" in uncertain or asset_class not in (None, "crypto"): return None  # fmt: skip # noqa: E701
+            return self.market_symbol_resolver.resolve_unique_image_listing(
+                metadata.symbol,
+                instrument_type=None
+                if "instrument_type" in uncertain
+                else known_instrument_type(metadata.instrument_type),
+                product_form=None
+                if "product_form" in uncertain
+                else metadata.product_form,
+            )
+        return self.market_symbol_resolver.resolve(
+            metadata.symbol,
+            market_type_hint=market_hint,
+            exchange_hint=metadata.exchange,
         )
 
 

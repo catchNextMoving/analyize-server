@@ -1,3 +1,4 @@
+from bisect import bisect_right
 from math import isfinite, log
 
 from app.candle_features.models import (
@@ -45,6 +46,8 @@ def candle_feature_points(candles: list[Candle]) -> list[CandleFeaturePoint]:
 def build_feature_point_window_feature(
     points: list[CandleFeaturePoint],
     window_size: int | None = None,
+    *,
+    interval_offsets: tuple[int, ...] = (),
 ) -> WindowFeature:
     if not points:
         raise ValueError("feature points must not be empty")
@@ -57,10 +60,8 @@ def build_feature_point_window_feature(
     lower_wicks = [point.lower_wick_ratio for point in points]
 
     resampled_columns = [
-        resample_series(price_levels, target_window_size),
-        resample_series(signed_bodies, target_window_size),
-        resample_series(upper_wicks, target_window_size),
-        resample_series(lower_wicks, target_window_size),
+        resample_series(channel, target_window_size, interval_offsets=interval_offsets)
+        for channel in (price_levels, signed_bodies, upper_wicks, lower_wicks)
     ]
 
     vector: list[float] = []
@@ -111,20 +112,31 @@ def _normalize_minmax(values: list[float]) -> list[float]:
     return [(value - min_value) / (max_value - min_value) for value in values]
 
 
-def resample_series(values: list[float], target_length: int) -> list[float]:
-    if len(values) == target_length:
+def resample_series(
+    values: list[float], target_length: int, *, interval_offsets: tuple[int, ...] = ()
+) -> list[float]:
+    if not interval_offsets and len(values) == target_length:
         return list(values)
     if len(values) == 1:
         return [values[0] for _ in range(target_length)]
     if target_length == 1:
         return [values[0]]
 
-    scale = (len(values) - 1) / (target_length - 1)
+    last = interval_offsets[-1] if interval_offsets else len(values) - 1
+    scale = last / (target_length - 1)
     result: list[float] = []
     for target_index in range(target_length):
         source_position = target_index * scale
-        left_index = int(source_position)
-        right_index = min(left_index + 1, len(values) - 1)
-        ratio = source_position - left_index
+        if interval_offsets:
+            right_index = min(
+                bisect_right(interval_offsets, source_position), len(values) - 1
+            )
+            left_index = right_index - 1
+            left, right = interval_offsets[left_index], interval_offsets[right_index]
+            ratio = (source_position - left) / (right - left)
+        else:
+            left_index = int(source_position)
+            right_index = min(left_index + 1, len(values) - 1)
+            ratio = source_position - left_index
         result.append(values[left_index] * (1 - ratio) + values[right_index] * ratio)
     return result
