@@ -15,6 +15,8 @@ class ResolvedQuerySource:
     missing_tail_intervals: int
     image_quality_score: float
     warnings: list[WarningMessage]
+    # Interval offsets for DB rows followed by any image tail, only for sparse series.
+    interval_offsets: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)

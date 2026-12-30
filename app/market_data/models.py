@@ -57,6 +57,7 @@ class MarketSymbol:
     base_asset: str | None = None
     quote_asset: str | None = None
     status: str | None = None
+    asset_class: str | None = None
 
 
 @dataclass(frozen=True)

@@ -71,6 +71,10 @@ DB candle이 아예 없음
 
 운영에서는 수집 지연으로 DB가 제출된 차트보다 뒤처질 수 있다. DB coverage가 설정된 최소값 이상이면 별도의 tail 길이 제한을 적용하지 않고, 사용자가 보낸 이미지에서 누락 tail 구조를 추출해 DB 기반 query feature 뒤에 붙인다.
 
+DB 중간에 누락된 봉이 있으면 검색 벡터의 네 채널과 표시용 차트 모두 첫 봉의 시작 시각부터 경과한 봉 주기를 기준으로 계산한다. 누락 구간은 양쪽 관측값 사이에서 선형 보간하며 실제 봉의 윗꼬리와 아랫꼬리는 원래 시각에 표시한다. OHLCV 행을 새로 만들지 않는다. 시작 시각이 중복되거나 역순이거나 봉 주기에 맞지 않으면 구간 부족으로 처리해 이미지 경로를 시도한다.
+
+마지막 DB 봉 이후의 누락 구간만 이미지로 보강한다. 예를 들어 일봉 218개 중 158번째와 218번째가 빠져도 전체 시간축은 218일로 유지한다. 이미지로는 218번째 봉만 보강하고 혼합 추출 신뢰도는 실제 DB 봉 216개와 이미지 1개를 기준으로 계산한다.
+
 접합 과정에서는 DB에서 만든 모든 feature point를 변경하지 않고 그대로 유지한다. 누락 tail이 `N`개면 이미지 추출 결과에는 누락 구간 직전 point 1개와 누락된 `N`개 point가 있어야 한다. 직전 image point를 마지막 DB point에 맞춘 뒤, image 가격 범위를 DB 가격 범위로 scale하여 각 누락 image point가 직전 point에서 움직인 가격 차이를 보존한다. DB 뒤에는 누락된 `N`개 point만 추가한다. 따라서 DB 구간은 authoritative data로 그대로 남고 첫 누락 구간의 상승·하락과 이후 image tail 움직임도 유지된다. 두 가격 범위 중 하나가 flat이면 추가 point의 가격은 마지막 DB 가격에 고정하되 추출된 body, wick, volume ratio는 보존한다.
 
 확정한 projection은 prepared query에 저장한다. 순수 DB와 hybrid의 DB 구간은 실제 OHLC의 절대 꼬리 확장을 사용한다. 보이는 몸통 가격 범위가 평평하면 전부 `0.5`인 선을 반환하지 않고 전체 OHLC high/low 범위를 정규화 span으로 사용한다. 이미지 꼬리 비율만으로 전역 최고·최저점을 만들지 않는다. 전체 image fallback은 측정한 이미지 좌표의 표시값이 있으면 사용하고, 없으면 종가 채널을 사용한다. hybrid image tail은 접합한 종가를 유지한다. `extractionConfidence`도 이 단계에서 확정한다. 순수 DB는 `1.0`, hybrid는 DB candle 수와 image tail 품질의 가중값, image fallback은 image shape 품질을 사용한다.

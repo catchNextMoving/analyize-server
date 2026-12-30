@@ -84,7 +84,7 @@ missing_fields:
 
 로컬 OCR의 종합 confidence는 symbol, interval, 시간 tick, date range를 합친 진단용 요약값으로 유지한다. 필드 채택은 독립적으로 판단한다. 직접 읽은 interval은 일치하는 OCR/visual 후보의 confidence를 사용한다. 날짜 범위 길이와 candle 수로 interval을 추론한 경우 기간 오차·시간 tick confidence로 계산한 적합도 confidence를 로컬 결과에 기록하며, adapter는 존재하지 않는 OCR interval 후보를 찾는 대신 이 명시적 confidence를 평가한다. 추정 date range는 여전히 충분히 신뢰할 수 있는 시간 tick이 최소 두 개 있어야 한다. 종합 점수가 낮으면 `low_metadata_confidence` warning을 추가하지만 자체 근거가 임계값을 넘은 다른 필드까지 폐기하지 않는다. hybrid mode는 이미지 라벨 확인이 필요할 때도 OpenAI backend를 사용할 수 있다.
 
-지원하는 상장 종목과 봉 주기, 날짜 범위가 확인되면 DB OHLCV를 조회한다. 이미지에 거래쌍만 있고 거래소나 요청에서 지정한 종목이 없으면 차트 픽셀로 검색한다. 거래소가 일치하지 않거나 날짜 범위가 없는 경우에도 이미지 형상을 사용할 수 있다.
+지원하는 상장 종목과 봉 주기, 날짜 범위가 확인되면 DB OHLCV를 조회한다. 이미지에서 거래소 없이 거래쌍만 읽혀도 [카탈로그에서 상장 종목을 하나로 확정](../market_data/POLICY_ko.md#원본-식별자)할 수 있다. 종목을 확정할 수 없거나 표시된 거래소가 일치하지 않거나 날짜 범위가 없으면 이미지 형상을 사용한다. 종목이 확정되면 기존 [DB 구간 충족률과 꼬리 보강 규칙](../query_preparation/POLICY_ko.md)을 적용한다.
 
 날짜 구간은 예외적으로 추정값을 허용한다. 로컬 보간에는 사용할 수 있는 x축 날짜 tick이 최소 두 개 필요하다. 날짜 parser는 label 전체를 해석한다. 연도가 잘린 `6-09-03 09:00`을 6월 9일로 바꾸거나, 잘못된 전체 날짜에서 유효한 일부만 떼어 해석하지 않는다. 유효한 tick이 두 개 미만이면 로컬 OCR은 날짜 범위를 미확정으로 두며, 두 개 이상이면 `visible_start_time`, `visible_end_time`을 추정하고 `date_range_is_inferred=true`와 `date_range_inference_reason`을 반환할 수 있다. 날짜 범위가 미확정이어도 이미지 형상 경로를 사용할 수 있으며 DB 조회 기간을 임의로 만들지 않는다.
 

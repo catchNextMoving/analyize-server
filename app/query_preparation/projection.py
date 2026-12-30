@@ -18,13 +18,18 @@ class _DbWickCandidate:
 def project_db_input_pattern(
     candles: list[Candle],
     target_window_size: int,
+    *,
+    interval_offsets: tuple[int, ...] = (),
 ) -> list[float]:
     close_levels = [log(candle.close) for candle in candles]
-    display_levels = resample_series(close_levels, target_window_size)
+    display_levels = resample_series(
+        close_levels, target_window_size, interval_offsets=interval_offsets
+    )
     _apply_db_wicks(
         display_levels,
         candles=candles,
-        source_length=len(candles),
+        source_length=interval_offsets[-1] + 1 if interval_offsets else len(candles),
+        interval_offsets=interval_offsets,
         normalized_base=False,
     )
     return _normalize_levels(display_levels)
@@ -49,6 +54,7 @@ def project_hybrid_input_pattern(
     candles: list[Candle],
     feature_vector: Sequence[float],
     detected_candle_count: int,
+    interval_offsets: tuple[int, ...] = (),
 ) -> list[float]:
     price_levels = [float(value) for value in feature_vector[0::4]]
     if not price_levels:
@@ -59,6 +65,7 @@ def project_hybrid_input_pattern(
         display_levels,
         candles=candles,
         source_length=max(detected_candle_count, len(candles)),
+        interval_offsets=interval_offsets,
         normalized_base=True,
     )
     display_levels = _normalize_levels(display_levels)
@@ -71,6 +78,7 @@ def _apply_db_wicks(
     *,
     candles: list[Candle],
     source_length: int,
+    interval_offsets: tuple[int, ...],
     normalized_base: bool,
 ) -> None:
     if not candles or not display_levels:
@@ -88,7 +96,7 @@ def _apply_db_wicks(
     candidates_by_target: dict[int, list[_DbWickCandidate]] = {}
     for source_index, candle in enumerate(candles):
         target_index = _resampled_index(
-            source_index,
+            interval_offsets[source_index] if interval_offsets else source_index,
             source_length,
             len(display_levels),
         )
