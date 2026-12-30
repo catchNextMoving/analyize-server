@@ -1,6 +1,7 @@
 from app.market_data.listings import (
     instrument_type_for_market_type,
     listing_id_for_market,
+    product_form_for_instrument_type,
 )
 from app.market_data.models import MarketSymbol, ResolvedMarketSymbol
 from app.market_data.policy import (
@@ -10,6 +11,7 @@ from app.market_data.policy import (
     quote_asset_rank,
 )
 from app.market_data.ports import MarketSymbolRepository
+from app.shared.enums import ProductForm
 
 
 class MarketSymbolResolver:
@@ -30,6 +32,23 @@ class MarketSymbolResolver:
         if not matches: return None  # fmt: skip # noqa: E701
         chosen = _choose_best_match(matches, market_type_hint, exchange)
         return _resolved_from_market_symbol(normalized, chosen, is_inferred=False)
+
+    def resolve_unique_image_listing(
+        self,
+        symbol: str,
+        *,
+        instrument_type: str | None = None,
+        product_form: ProductForm | None = None,
+    ) -> ResolvedMarketSymbol | None:
+        """Resolve a pair without a venue using only exact, eligible catalog rows."""
+        normalized = _normalize_symbol(symbol)
+        matches = [
+            item
+            for item in self.repository.find_by_symbol(normalized)
+            if _matches_image_source(item, instrument_type, product_form)
+        ]
+        if len(matches) != 1: return None  # fmt: skip # noqa: E701
+        return _resolved_from_market_symbol(normalized, matches[0], is_inferred=False)
 
     def resolve(
         self,
@@ -59,6 +78,32 @@ class MarketSymbolResolver:
             )
 
         return _fallback_from_symbol(normalized_symbol, market_type_hint, exchange_hint)
+
+
+def _matches_image_source(
+    item: MarketSymbol,
+    instrument_type: str | None,
+    product_form: ProductForm | None,
+) -> bool:
+    exchange = _normalize_exchange(item.exchange)
+    instrument = instrument_type_for_market_type((item.market_type or "").upper())
+    if (
+        not exchange
+        or exchange == "UNKNOWN"
+        or not instrument
+        or item.asset_class not in (None, "crypto")
+        or _asset_class(exchange, item.symbol) != "crypto"
+        or (item.status and item.status.upper() not in {"TRADING", "UNKNOWN"})
+    ):
+        return False
+    form = product_form_for_instrument_type(instrument)
+    if product_form not in (None, ProductForm.UNKNOWN, form): return False  # fmt: skip # noqa: E701
+    if instrument_type in (None, instrument): return True  # fmt: skip # noqa: E701
+    if instrument_type == "perpetual": return instrument == "perpetual_future"  # fmt: skip # noqa: E701
+    return (
+        instrument_type in {"spot", "cash", "future", "futures", "derivative"}
+        and product_form_for_instrument_type(instrument_type) == form
+    )
 
 
 def _choose_best_match(

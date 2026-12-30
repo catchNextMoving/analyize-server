@@ -1,5 +1,4 @@
 from app.candle_features.encoding import (
-    build_candle_window_feature,
     build_feature_point_window_feature,
     candle_feature_points,
     choose_window_size,
@@ -28,12 +27,10 @@ class QueryFeatureAssembler:
         self,
         source: ResolvedQuerySource,
     ) -> PreparedQuery | PreparationFailure:
-        if source.source == QuerySourceType.DB_OHLCV:
-            window_size = choose_window_size(len(source.candles))
-        elif source.source == QuerySourceType.DB_OHLCV_WITH_IMAGE_TAIL:
-            window_size = choose_window_size(source.detected_candle_count)
-        else:
+        if source.source == QuerySourceType.IMAGE_EXTRACTED:
             window_size = len(source.image_points)
+        else:
+            window_size = choose_window_size(source.detected_candle_count)
 
         if window_size not in SUPPORTED_WINDOW_SIZES:
             return PreparationFailure(
@@ -50,25 +47,18 @@ class QueryFeatureAssembler:
             )
 
         if source.source == QuerySourceType.DB_OHLCV:
-            feature = build_candle_window_feature(
-                source.candles,
-                window_size=window_size,
-            )
+            points = candle_feature_points(source.candles)
             extraction_confidence = 1.0
         elif source.source == QuerySourceType.DB_OHLCV_WITH_IMAGE_TAIL:
-            combined_points = _hybrid_feature_points(source)
-            feature = build_feature_point_window_feature(
-                combined_points,
-                window_size=window_size,
-            )
+            points = _hybrid_feature_points(source)
             extraction_confidence = _hybrid_extraction_confidence(source)
         else:
-            feature = build_feature_point_window_feature(
-                source.image_points,
-                window_size=window_size,
-            )
+            points = source.image_points
             extraction_confidence = round(source.image_quality_score, 6)
 
+        feature = build_feature_point_window_feature(
+            points, window_size=window_size, interval_offsets=source.interval_offsets
+        )
         warnings = list(source.warnings)
         if source.source == QuerySourceType.DB_OHLCV_WITH_IMAGE_TAIL:
             warnings.append(
@@ -158,12 +148,15 @@ def _display_price_levels(
 ) -> list[float]:
     window_size = len(feature_vector) // 4
     if source.source == QuerySourceType.DB_OHLCV:
-        return project_db_input_pattern(source.candles, window_size)
+        return project_db_input_pattern(
+            source.candles, window_size, interval_offsets=source.interval_offsets
+        )
     if source.source == QuerySourceType.DB_OHLCV_WITH_IMAGE_TAIL:
         return project_hybrid_input_pattern(
             candles=source.candles,
             feature_vector=feature_vector,
             detected_candle_count=source.detected_candle_count,
+            interval_offsets=source.interval_offsets,
         )
     return project_feature_input_pattern(
         feature_vector, image_points=source.image_points

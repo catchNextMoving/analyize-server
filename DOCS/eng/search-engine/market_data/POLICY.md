@@ -10,6 +10,10 @@ Market and candidate reads use PostgreSQL or memory adapters. User, billing, cha
 
 `assetClass`, `instrumentType`, and `productForm` are independent axes. `equity/common_stock/cash`, `crypto/spot_pair/cash`, and `crypto/perpetual_future/derivative` are representative combinations.
 
+When the image supplies a symbol without a venue and the request specifies no symbol, look up all exact matches for the normalized symbol. Only eligible crypto listings with a known exchange and supported market type count. Use reliable source `instrumentType` and `productForm` values to narrow the rows. Resolve the source only if one row remains. Zero or multiple rows keep the image path. This lookup never expands base assets, invents a venue, or chooses by quote or market priority.
+
+Candidate `market_types` filters do not disambiguate an image without a venue. The input pattern and checkpoint preserve the resolved source market even when the first filter names another market. An explicit image venue still requires an exact pair on that venue.
+
 ## Listing ID
 
 Each result is identified by `candidateListing`. Search and ranking preserve this object from the matched candidate; they never copy identity fields from `sourceChart` and never invent a Binance default in response assembly. `chartTarget.listingId` must equal `candidateListing.listingId`.

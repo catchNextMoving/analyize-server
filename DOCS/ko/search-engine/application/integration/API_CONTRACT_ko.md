@@ -324,7 +324,9 @@ Spring과 프론트엔드는 MVP 연동에서 위 필드명과 의미를 고정 
 
 `input_pattern.extractionMethod`는 프론트 표시용 데이터 출처다. 새 클라이언트는 이 값을 사용해 DB 원본, DB 원본과 image tail의 혼합, 이미지 fallback 중 어느 경로인지 표시한다. `input_pattern.extractionConfidence`는 최종 패턴 자체의 신뢰도다. 순수 authoritative DB 패턴은 `1.0`, hybrid 패턴은 DB 구간과 이미지 품질을 candle 수로 가중한 값, 일반 image fallback은 image shape 품질 점수를 사용한다. Metadata OCR 신뢰도는 `input_pattern.sourceChart.confidence`에 별도로 남으며 DB에서 성공적으로 복원한 패턴 신뢰도를 낮추지 않는다. 기존 내부 검색 계약인 `search_context.querySource`는 그대로 유지한다.
 
-`assetClass`, `market`, `exchange`, `instrumentType`, `listingId`는 가능한 경우 `market_symbol` catalog 기준으로 결정한다. 예를 들어 이미지 source가 TradingView여도 `BTCUSDT`가 catalog에서 Binance crypto market으로 확인되면 `assetClass=crypto`, `exchange=BINANCE`로 반환한다. `BTC`처럼 quote asset이 없는 base symbol은 catalog 후보를 조회해 보정하며, 명시 힌트가 없으면 기본 quote 우선순위는 `USDT > USDC > USD > FDUSD > BUSD > BTC > ETH`다. 외부 종목의 catalog `exchange`, `market_type`은 nullable이다. 해석할 수 없는 값은 nullable 상태로 유지하며 임의의 Binance identity를 만들지 않는다. 심볼 자체에서 지원되는 가상화폐 market identity를 확인할 수 있을 때만 Binance fallback을 적용한다.
+`assetClass`, `market`, `exchange`, `instrumentType`, `listingId`는 가능한 경우 `market_symbol` catalog 기준으로 결정한다. 예를 들어 이미지 source가 TradingView여도 `BTCUSDT`가 catalog에서 Binance crypto market으로 확인되면 `assetClass=crypto`, `exchange=BINANCE`로 반환한다. 요청에 지정된 `BTC`처럼 quote asset이 없는 base symbol은 catalog 후보를 조회해 보정하며, 명시 힌트가 없으면 기본 quote 우선순위는 `USDT > USDC > USD > FDUSD > BUSD > BTC > ETH`다. 외부 종목의 catalog `exchange`, `market_type`은 nullable이다. 해석할 수 없는 값은 nullable 상태로 유지하며 임의의 Binance identity를 만들지 않는다. 심볼 자체에서 지원되는 가상화폐 market identity를 확인할 수 있을 때만 Binance fallback을 적용한다.
+
+거래소 없이 이미지에서만 심볼을 읽은 경우 [원본 식별 규칙](../../market_data/POLICY_ko.md#원본-식별자)에 따라 정확히 일치하는 종목이 하나일 때만 DB 캔들을 조회할 수 있다. 원본을 확정하지 못하고 이미지 추출에 성공하면 `extractionMethod=image_fallback`, `querySource=image_extracted`를 반환한다.
 
 검색 결과 응답:
 

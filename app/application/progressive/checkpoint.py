@@ -199,7 +199,7 @@ def _query_market_type(
 ) -> str | None:
     if market_symbol is None or market_symbol.asset_class != "crypto":
         return None
-    return query_market_type_hint(request) or market_symbol.market_type
+    return market_symbol.market_type or query_market_type_hint(request)
 
 
 def _search_context_from_prepared(

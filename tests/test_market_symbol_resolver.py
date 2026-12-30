@@ -44,6 +44,14 @@ def test_image_venue_must_have_the_displayed_pair_in_the_catalog():
     assert listing and listing.listing_id == "binance-spot-btcusdc"
 
 
+def test_image_pair_without_exchange_requires_exact_catalog_symbol():
+    resolver = MarketSymbolResolver(InMemoryMarketSymbolRepository())
+    assert resolver.resolve_unique_image_listing("BTC") is None
+    assert resolver.resolve_unique_image_listing("BTC/DAI") is None
+    listing = resolver.resolve_unique_image_listing(" btc-usdc ")
+    assert listing and listing.listing_id == "binance-spot-btcusdc"
+
+
 def test_market_symbol_resolver_preserves_nullable_external_market_type() -> None:
     resolver = MarketSymbolResolver(
         InMemoryMarketSymbolRepository(

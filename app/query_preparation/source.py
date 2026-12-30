@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from itertools import pairwise
 from math import ceil
 
 from app.candle_features.encoding import choose_window_size
@@ -28,6 +29,8 @@ class DbCoverage:
     usable: bool
     warning: WarningMessage | None = None
     missing_tail_intervals: int = 0
+    interval_offsets: tuple[int, ...] = ()
+    detected_candle_count: int = 0
 
 
 class QuerySourceResolver:
@@ -116,7 +119,8 @@ class QuerySourceResolver:
                 source=QuerySourceType.DB_OHLCV,
                 candles=candles,
                 image_points=[],
-                detected_candle_count=len(candles),
+                detected_candle_count=coverage.detected_candle_count,
+                interval_offsets=coverage.interval_offsets,
                 missing_tail_intervals=0,
                 image_quality_score=1.0,
                 warnings=warnings,
@@ -125,7 +129,7 @@ class QuerySourceResolver:
             metadata=metadata,
             candles=candles,
             image_bytes=image_bytes,
-            missing_tail_intervals=coverage.missing_tail_intervals,
+            coverage=coverage,
             warnings=warnings,
         )
 
@@ -135,10 +139,11 @@ class QuerySourceResolver:
         metadata: ExtractedChartMetadata,
         candles: list[Candle],
         image_bytes: bytes | None,
-        missing_tail_intervals: int,
+        coverage: DbCoverage,
         warnings: list[WarningMessage],
     ) -> ResolvedQuerySource | PreparationFailure:
-        detected_candle_count = len(candles) + missing_tail_intervals
+        missing_tail_intervals = coverage.missing_tail_intervals
+        detected_candle_count = coverage.detected_candle_count
         window_size = choose_window_size(detected_candle_count)
         shape_result = self.image_shape_extractor.extract_shape_points(
             metadata=metadata,
@@ -181,6 +186,7 @@ class QuerySourceResolver:
             candles=candles,
             image_points=list(shape_result.points),
             detected_candle_count=detected_candle_count,
+            interval_offsets=coverage.interval_offsets,
             missing_tail_intervals=missing_tail_intervals,
             image_quality_score=shape_result.quality.quality_score,
             warnings=warnings,
@@ -341,17 +347,38 @@ def _db_coverage(
                 ),
             ),
         )
-    if end_gap > timedelta(0):
-        return DbCoverage(
-            usable=True,
-            missing_tail_intervals=max(1, missing_tail_intervals),
-            warning=_warning(
-                WarningCode.DB_OHLCV_RECENT_LAG,
-                "db_ohlcv coverage is sufficient but tail data is missing: "
-                f"end_gap={end_gap}",
-            ),
+    offsets = ()
+    db_length = actual_count
+    if any(b.open_time - a.open_time != duration for a, b in pairwise(candles)):
+        elapsed = [c.open_time - first_open for c in candles]
+        if any(delta % duration for delta in elapsed) or any(
+            b <= a for a, b in pairwise(elapsed)
+        ):
+            return DbCoverage(
+                usable=False,
+                warning=_warning(
+                    WarningCode.DB_OHLCV_PARTIAL_COVERAGE,
+                    "db_ohlcv timestamps are not on a strictly increasing interval grid",
+                ),
+            )
+        db_length = elapsed[-1] // duration + 1
+        offsets = tuple(delta // duration for delta in elapsed) + tuple(
+            range(db_length, db_length + missing_tail_intervals)
         )
-    return DbCoverage(usable=True)
+    warning = None
+    if missing_tail_intervals:
+        warning = _warning(
+            WarningCode.DB_OHLCV_RECENT_LAG,
+            "db_ohlcv coverage is sufficient but tail data is missing: "
+            f"end_gap={end_gap}",
+        )
+    return DbCoverage(
+        usable=True,
+        detected_candle_count=db_length + missing_tail_intervals,
+        interval_offsets=offsets,
+        missing_tail_intervals=missing_tail_intervals,
+        warning=warning,
+    )
 
 
 def _warning(code: WarningCode, message: str | None = None) -> WarningMessage:
